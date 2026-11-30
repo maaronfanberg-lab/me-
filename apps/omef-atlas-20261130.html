@@ -23,7 +23,7 @@ p.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
 code{font:12px ui-monospace,monospace;color:#cfe3e2}
 .sw{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:4px;vertical-align:-1px}
 </style></head><body><main>
-<header><h1>OMEF / ATLAS</h1><small>Every cell is OMEF itself, run to its settled form and drawn</small></header>
+<header><h1>OMEF / ATLAS</h1><small>Every cell is OMEF itself, run to its settled form and drawn · version 5 (colour)</small></header>
 <nav id="tabs"><button data-v="atlas">Atlas</button><button data-v="form">Form</button><button data-v="glass">Glass</button></nav>
 <div class="stage"><canvas id="atlasC" width="960" height="960"></canvas><canvas id="formC" width="1000" height="1000" style="display:none"></canvas><canvas id="glassC" width="860" height="860" style="display:none"></canvas></div>
 <div id="status"></div>
@@ -51,6 +51,7 @@ code{font:12px ui-monospace,monospace;color:#cfe3e2}
 </div>
 
 <div class="panel" id="glassP">
+<section><h2>Colour</h2><select id="colorSel2" aria-label="Colour by"></select><p class="note">Same choices as the Form tab; the glass uses the same colours.</p></section>
 <section><h2>Turn</h2><div class="row"><button id="yawL">◀</button><button id="yawR">▶</button><button id="pitU">▲</button><button id="pitD">▼</button><button id="spin">Spin</button></div></section>
 <section><h2>Depth</h2><div class="row" id="depthSeg"><button data-v="0.25">Thin</button><button data-v="0.55">Medium</button><button data-v="1">Deep</button></div>
 <p class="note">The form sits in a glass block with the hidden strain <code>h</code> as its depth, so the coordinate OMEF never shows becomes the third dimension.</p></section>
@@ -180,18 +181,18 @@ function runForm(m){
   const s=Math.max(x1-x0,y1-y0,1e-12),cx=(x0+x1)/2,cy=(y0+y1)/2,sc=W*.86/s;
   const bins=new Uint32Array(W*W),hsum=new Float32Array(W*W),csum=new Float32Array(W*W);
   const useV=!!axisSrc||src==='speed',vsum=useV?new Float32Array(W*W):null,reg=src==='regime'?new Uint16Array(4*W*W):null,regTot=[0,0,0,0];
-  const KMAX=160000,stride=Math.max(1,Math.floor(total/KMAX)),pts=new Float32Array(3*Math.ceil(total/stride));let k=0;
+  const KMAX=160000,stride=Math.max(1,Math.floor(total/KMAX)),pts=new Float32Array(5*Math.ceil(total/stride));let k=0;
   let last=performance.now();const hR=Math.max(1e-9,hHi-hLo),cR=Math.max(1e-9,cHi-cLo),vR=Math.max(1e-12,vHi-vLo);
   for(let i=0;i<total;i++){
     const a=A(),c=C(),d=D(),xv=X?X():null;
     if(!Number.isFinite(a[0]+a[1])){postMessage({id,error:'Non-finite state'});return}
-    const ev=useV?extraVal(a,c,d,xv):0;
+    const ev=useV?extraVal(a,c,d,xv):0;let rb=0;if(reg){const r=[c[1],d[0],d[1],1-c[1]-d[0]-d[1]];for(let q=1;q<4;q++)if(r[q]>r[rb])rb=q}
     const x=Math.floor(W/2+(a[0]-cx)*sc),y=Math.floor(W/2-(a[1]-cy)*sc);
     if(x>=0&&x<W&&y>=0&&y<W){const j=y*W+x;bins[j]++;
       hsum[j]+=Math.min(1,Math.max(0,(c[0]-hLo)/hR));csum[j]+=Math.min(1,Math.max(0,(confOf(c,d)-cLo)/cR));
       if(useV)vsum[j]+=Math.min(1,Math.max(0,(ev-vLo)/vR));
-      if(reg){const r=[c[1],d[0],d[1],1-c[1]-d[0]-d[1]];let b=0;for(let q=1;q<4;q++)if(r[q]>r[b])b=q;regTot[b]++;const o=4*j+b;if(reg[o]<65535)reg[o]++}}
-    if(i%stride===0&&k<pts.length){pts[k++]=a[0];pts[k++]=a[1];pts[k++]=c[0]}
+      if(reg){const o=4*j+rb;regTot[rb]++;if(reg[o]<65535)reg[o]++}}
+    if(i%stride===0&&k<pts.length){pts[k++]=a[0];pts[k++]=a[1];pts[k++]=c[0];pts[k++]=Math.min(1,Math.max(0,(confOf(c,d)-cLo)/cR));pts[k++]=reg?rb:useV?Math.min(1,Math.max(0,(ev-vLo)/vR)):0}
     if((i&8191)===8191&&performance.now()-last>700||i===total-1){
       const fin=i===total-1;
       postMessage({id,src,done:i+1,total,bins:bins.slice(),hsum:hsum.slice(),csum:csum.slice(),vsum:vsum?vsum.slice():null,reg:reg?reg.slice():null,final:fin,
@@ -229,7 +230,7 @@ async function offer(name,blob,okMsg){
 function save(canvas,name){canvas.toBlob(b=>offer(name,b,'Saved '+name),'image/png')}
 const lerp=(a,b,t)=>a+(b-a)*t;
 function ramp(stops,t){t=Math.min(1,Math.max(0,t))*(stops.length-1);const i=Math.min(stops.length-2,Math.floor(t)),f=t-i;return[0,1,2].map(c=>lerp(stops[i][c],stops[i+1][c],f))}
-const DIMRAMP=[[70,110,235],[45,185,170],[245,170,85]],STRAIN=[[60,170,255],[185,110,255],[255,165,70]];
+const DIMRAMP=[[70,110,235],[45,185,170],[245,170,85]],STRAIN=[[30,150,255],[200,90,255],[255,150,40]];
 
 // ---------- tabs ----------
 function tab(t){S.tab=t;for(const x of ['atlas','form','glass']){$(x+'C').style.display=x===t?'block':'none';$(x+'P').style.display=x===t?'block':'none'}
@@ -283,9 +284,9 @@ $('atlasC').addEventListener('click',e=>{const cv=$('atlasC'),b=cv.getBoundingCl
 // ---------- form ----------
 const COLORS=[['white','White'],['strain','Hidden strain · h (U10)'],['humility','Humility · regime confidence'],['regime','Dominant regime'],['speed','Speed · step length'],['p1','Golden cycle phase'],['d0','Fibonacci echo · h, 8 steps back'],
  ['u0','U1 · r'],['u1','U2 · m'],['u2','U3 · d'],['u3','U4 · p'],['u4','U5 · f'],['u5','U6 · ℓ'],['u6','U7 · π'],['u7','U8 · s'],['u8','U9 · g']];
-const FIELD=[[28,30,105],[35,140,185],[240,195,85],[255,248,232]],REG=[[80,205,190],[238,96,132],[245,190,70],[150,120,255]];
+const FIELD=[[90,50,235],[20,160,255],[40,225,150],[255,215,40],[255,70,90]],REG=[[40,220,200],[255,80,130],[255,200,40],[150,110,255]];
 const needSrc=c=>['white','strain','humility'].includes(c)?null:c;
-{const s=$('colorSel');for(const [v,t] of COLORS)s.add(new Option(t,v));s.value=S.color;s.onchange=()=>{S.color=s.value;const n=needSrc(S.color);if(R&&(!n||R.src===n))paintForm();else if(sel)renderForm()}}
+for(const sid of ['colorSel','colorSel2']){const s=$(sid);for(const [v,t] of COLORS)s.add(new Option(t,v));s.value=S.color;s.onchange=()=>{S.color=s.value;$('colorSel').value=$('colorSel2').value=S.color;const n=needSrc(S.color);if(R&&(!n||R.src===n)){paintForm();drawGlass()}else if(sel)renderForm()}}
 seg('totSeg','total',null,()=>{if(sel)renderForm()});
 $('back').onclick=()=>tab('atlas');
 $('pngForm').onclick=()=>save($('formC'),'omef-form.png');
@@ -304,7 +305,7 @@ function renderForm(){
 function colorLegend(){
   const el=$('colorTxt');if(!R||!R.info){el.textContent='';return}const i=R.info,name=(COLORS.find(c=>c[0]===S.color)||['',''])[1];
   if(S.color==='regime'&&R.reg){const t=i.regTot.reduce((a,b)=>a+b,0)||1;el.innerHTML=i.regTot.map((n,q)=>`<span class="sw" style="background:rgb(${REG[q]})"></span>Regime ${q+1} ${(100*n/t).toFixed(0)}%`).join(' &nbsp; ');return}
-  if(R.vsum&&needSrc(S.color)){const u=S.color==='speed'?'per step':'';el.textContent=`${name}: ${i.vLo.toFixed(3)} → ${i.vHi.toFixed(3)}${u?' '+u:''} across this form (2nd–98th percentile). Indigo is low, then teal and gold, white is high.`;return}
+  if(R.vsum&&needSrc(S.color)){const u=S.color==='speed'?'per step':'';el.textContent=`${name}: ${i.vLo.toFixed(3)} → ${i.vHi.toFixed(3)}${u?' '+u:''} across this form (2nd–98th percentile). Violet is low, then blue, green and gold, red is high.`;return}
   if(S.color==='strain'){el.textContent=`h runs ${i.hLo.toFixed(3)} → ${i.hHi.toFixed(3)} in this form. Blue is low, violet middle, amber high.`;return}
   el.textContent=''}
 function paintForm(){
@@ -312,10 +313,10 @@ function paintForm(){
   let mx=0;for(let i=0;i<b.length;i++)if(b[i]>mx)mx=b[i];const L=Math.log1p(mx);
   for(let i=0;i<b.length;i++){const c=b[i],o=4*i;d[o+3]=255;if(!c)continue;const v=Math.pow(Math.log1p(c)/L,.8);
     if(S.color==='white'){d[o]=d[o+1]=d[o+2]=255*v}
-    else if(S.color==='strain'){const col=ramp(STRAIN,R.hsum[i]/c),g=Math.min(1,v*1.15);d[o]=col[0]*g;d[o+1]=col[1]*g;d[o+2]=col[2]*g}
+    else if(S.color==='strain'){const col=ramp(STRAIN,R.hsum[i]/c),g=Math.min(1,.4+.8*v);d[o]=col[0]*g;d[o+1]=col[1]*g;d[o+2]=col[2]*g}
     else if(S.color==='humility'){const cf=R.csum[i]/c,g=v*(.1+.9*cf*cf);d[o]=d[o+1]=d[o+2]=255*Math.min(1,g*1.25)}
-    else if(S.color==='regime'&&R.reg){let r=0,gg=0,bb=0,t=0;for(let q=0;q<4;q++){const n=R.reg[4*i+q];t+=n;r+=n*REG[q][0];gg+=n*REG[q][1];bb+=n*REG[q][2]}const g=Math.min(1,v*1.15)/Math.max(1,t);d[o]=r*g;d[o+1]=gg*g;d[o+2]=bb*g}
-    else if(R.vsum){const col=ramp(FIELD,R.vsum[i]/c),g=Math.min(1,.25+v);d[o]=col[0]*g;d[o+1]=col[1]*g;d[o+2]=col[2]*g}
+    else if(S.color==='regime'&&R.reg){let r=0,gg=0,bb=0,t=0;for(let q=0;q<4;q++){const n=R.reg[4*i+q];t+=n;r+=n*REG[q][0];gg+=n*REG[q][1];bb+=n*REG[q][2]}const g=Math.min(1,.4+.8*v)/Math.max(1,t);d[o]=r*g;d[o+1]=gg*g;d[o+2]=bb*g}
+    else if(R.vsum){const col=ramp(FIELD,R.vsum[i]/c),g=Math.min(1,.4+.8*v);d[o]=col[0]*g;d[o+1]=col[1]*g;d[o+2]=col[2]*g}
     else{d[o]=d[o+1]=d[o+2]=255*v}}
   ctx.putImageData(im,0,0);colorLegend();
 }
@@ -331,11 +332,12 @@ let G=null; // normalized cloud
 function autoSelect(){const n=S.n,k=Math.floor(n/2)*n+Math.floor(n/2),c=cells[k];if(!c)return;sel=c;paintMap();renderForm()}
 function cloud(){
   if(!R||!R.pts)return null;if(G&&G.src===R.pts&&G.depth===S.depth)return G;
-  const p=R.pts,K=p.length/3;let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,h0=Infinity,h1=-Infinity;
-  for(let i=0;i<K;i++){const x=p[3*i],y=p[3*i+1],h=p[3*i+2];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;if(h<h0)h0=h;if(h>h1)h1=h}
+  const p=R.pts,K=p.length/5;let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,h0=Infinity,h1=-Infinity;
+  for(let i=0;i<K;i++){const x=p[5*i],y=p[5*i+1],h=p[5*i+2];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;if(h<h0)h0=h;if(h>h1)h1=h}
   const s=2/Math.max(x1-x0,y1-y0,1e-12),cx=(x0+x1)/2,cy=(y0+y1)/2,hc=(h0+h1)/2,hs=2*S.depth/Math.max(h1-h0,1e-12),q=new Float32Array(3*K);
-  for(let i=0;i<K;i++){q[3*i]=(p[3*i]-cx)*s;q[3*i+1]=(p[3*i+1]-cy)*s;q[3*i+2]=(p[3*i+2]-hc)*hs}
-  return G={src:R.pts,depth:S.depth,q,K,bx:(x1-x0)*s/2,by:(y1-y0)*s/2,bz:S.depth};
+  const hn=new Float32Array(K),cf=new Float32Array(K),ex=new Float32Array(K);
+  for(let i=0;i<K;i++){q[3*i]=(p[5*i]-cx)*s;q[3*i+1]=(p[5*i+1]-cy)*s;q[3*i+2]=(p[5*i+2]-hc)*hs;hn[i]=(p[5*i+2]-h0)/Math.max(h1-h0,1e-12);cf[i]=p[5*i+3];ex[i]=p[5*i+4]}
+  return G={src:R.pts,depth:S.depth,q,K,hn,cf,ex,rsrc:R.src,bx:(x1-x0)*s/2,by:(y1-y0)*s/2,bz:S.depth};
 }
 function proj(x,y,z,W){const cy=Math.cos(S.yaw),sy=Math.sin(S.yaw),cp=Math.cos(S.pitch),sp=Math.sin(S.pitch);
   const X=x*cy+z*sy,Z1=-x*sy+z*cy,Y=y*cp-Z1*sp,Z=y*sp+Z1*cp,f=6/(6+Z),k=W*GK;return[W/2+X*f*k,W/2-Y*f*k,Z]}
@@ -344,10 +346,12 @@ function drawGlass(){
   const cv=$('glassC'),W=cv.width,ctx=cv.getContext('2d');const g=cloud();
   if(!g||g.K<50){ctx.fillStyle='#04060c';ctx.fillRect(0,0,W,W);ctx.fillStyle='#8fa6c4';ctx.font='26px system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('Settling the orbit…',W/2,W/2);return}
   {const m=.12;GK=1;let e=0;for(let i=0;i<8;i++){const p=proj(i&1?g.bx+m:-g.bx-m,i&2?g.by+m:-g.by-m,i&4?g.bz+m:-g.bz-m,1);e=Math.max(e,Math.abs(p[0]-.5),Math.abs(p[1]-.5))}GK=.45/e}
-  const buf=new Float32Array(W*W),q=g.q;let mx=0;
-  for(let i=0;i<g.K;i++){const p=proj(q[3*i],q[3*i+1],q[3*i+2],W),x=p[0]|0,y=p[1]|0;if(x>=0&&x<W&&y>=0&&y<W){const v=(buf[y*W+x]+=1);if(v>mx)mx=v}}
+  const buf=new Float32Array(W*W),cr=new Float32Array(W*W),cg=new Float32Array(W*W),cb=new Float32Array(W*W),q=g.q;let mx=0;
+  const mode=S.color,n=needSrc(mode),has=!n||g.rsrc===n;
+  const colOf=i=>{if(!has||mode==='white')return[225,238,255];if(mode==='strain')return ramp(STRAIN,g.hn[i]);if(mode==='humility'){const t=.15+.85*g.cf[i]*g.cf[i];return[225*t,238*t,255*t]}if(mode==='regime')return REG[g.ex[i]|0];return ramp(FIELD,g.ex[i])};
+  for(let i=0;i<g.K;i++){const p=proj(q[3*i],q[3*i+1],q[3*i+2],W),x=p[0]|0,y=p[1]|0;if(x>=0&&x<W&&y>=0&&y<W){const j=y*W+x,v=(buf[j]+=1),col=colOf(i);cr[j]+=col[0];cg[j]+=col[1];cb[j]+=col[2];if(v>mx)mx=v}}
   const im=ctx.createImageData(W,W),d=im.data,L=Math.log1p(mx);
-  for(let i=0;i<W*W;i++){const o=4*i,c=buf[i];d[o]=4;d[o+1]=6;d[o+2]=12;d[o+3]=255;if(c){const v=Math.pow(Math.log1p(c)/L,.75);d[o]=4+221*v;d[o+1]=6+232*v;d[o+2]=12+243*v}}
+  for(let i=0;i<W*W;i++){const o=4*i,c=buf[i];d[o]=4;d[o+1]=6;d[o+2]=12;d[o+3]=255;if(c){const v=Math.min(1,.35+.85*Math.pow(Math.log1p(c)/L,.75))/c;d[o]=Math.max(4,cr[i]*v);d[o+1]=Math.max(6,cg[i]*v);d[o+2]=Math.max(12,cb[i]*v)}}
   ctx.putImageData(im,0,0);
   // the glass block itself
   const m=.12,B=[g.bx+m,g.by+m,g.bz+m],V=[];for(let i=0;i<8;i++)V.push(proj(i&1?B[0]:-B[0],i&2?B[1]:-B[1],i&4?B[2]:-B[2],W));
