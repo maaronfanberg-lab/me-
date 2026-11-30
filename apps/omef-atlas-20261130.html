@@ -21,6 +21,7 @@ p.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
 #legend{display:none;align-items:center;gap:8px;margin-top:8px;font:12px ui-monospace,monospace;color:var(--muted)}
 #legend i{flex:1;height:10px;border-radius:5px;background:linear-gradient(90deg,rgb(70,110,235),rgb(45,185,170),rgb(245,170,85))}
 code{font:12px ui-monospace,monospace;color:#cfe3e2}
+.sw{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:4px;vertical-align:-1px}
 </style></head><body><main>
 <header><h1>OMEF / ATLAS</h1><small>Every cell is OMEF itself, run to its settled form and drawn</small></header>
 <nav id="tabs"><button data-v="atlas">Atlas</button><button data-v="form">Form</button><button data-v="glass">Glass</button></nav>
@@ -42,8 +43,8 @@ code{font:12px ui-monospace,monospace;color:#cfe3e2}
 
 <div class="panel" id="formP">
 <section><h2>Form</h2><p class="note" id="selTxt" style="margin:0 0 8px"></p>
-<div class="row" id="colorSeg"><button data-v="white">White</button><button data-v="strain">Hidden strain</button><button data-v="humility">Humility</button></div>
-<p class="note"><b>Hidden strain</b> colours each pixel by the mean of OMEF's tenth coordinate <code>h = U₁₀</code>, which isn't one of the drawn axes (blue low, violet middle, amber high). <b>Humility</b> fades the form where OMEF is least sure which regime it's in: <code>C = exp(−H)</code>, <code>H = −Σ αₖ ln αₖ</code> over its 4 regime weights.</p>
+<label for="colorSel">Colour by</label><select id="colorSel"></select><p class="note" id="colorTxt"></p>
+<p class="note">Every colour is one of OMEF's own quantities, read from the same run that draws the form, so the shape never changes. U1–U10 follow OMEF's vector (r, m, d, p, f, ℓ, π, s, g, h). <b>Dominant regime</b> marks which of the 4 regimes leads at each point. <b>Speed</b> is how far OMEF moves per step. <b>Golden cycle</b> is the φ-paired phase. <b>Fibonacci echo</b> is h as it was 8 steps earlier.</p><p class="note"><b>Hidden strain</b> colours each pixel by the mean of OMEF's tenth coordinate <code>h = U₁₀</code>, which isn't one of the drawn axes (blue low, violet middle, amber high). <b>Humility</b> fades the form where OMEF is least sure which regime it's in: <code>C = exp(−H)</code>, <code>H = −Σ αₖ ln αₖ</code> over its 4 regime weights.</p>
 <p class="note" id="confTxt"></p></section>
 <section><h2>Samples</h2><div class="row" id="totSeg"><button data-v="500000">0.5M</button><button data-v="1000000">1M</button><button data-v="3000000">3M</button><button data-v="10000000">10M</button></div></section>
 <section><div class="row"><button id="pngForm">Save PNG</button><button id="back">← Atlas</button></div></section>
@@ -164,30 +165,37 @@ function runCell(raw,ex,warm,N,T){
   return{img,dim};
 }
 function confOf(c,d){const r0=c[1],r1=d[0],r2=d[1],r3=1-r0-r1-r2;let H=0;for(const x of [r0,r1,r2,r3])if(x>0)H-=x*Math.log(x);return(Math.exp(-H)-.25)/.75}
+// src: 'h' | 'conf' (always accumulated) plus optional extra: 'u0'..'u8', 'p1', 'd0', 'speed', 'regime'
 function runForm(m){
-  const {raw,ex,warm,total,W,id}=m;
+  const {raw,ex,warm,total,W,id,src}=m;
   const A=makeSystem(raw,ex,'classic','native'),C=makeSystem(raw,ex,'classic','u9,r0'),D=makeSystem(raw,ex,'classic','r1,r2');
-  for(let i=0;i<warm;i++){A();C();D()}
-  // frame pass: extent of the form, and the form's own range of h and confidence
-  const F=18000,hs=new Float32Array(F),cs=new Float32Array(F);let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
-  for(let i=0;i<F;i++){const a=A(),c=C(),d=D();if(!Number.isFinite(a[0]+a[1])){postMessage({id,error:'Non-finite state'});return}
-    if(a[0]<x0)x0=a[0];if(a[0]>x1)x1=a[0];if(a[1]<y0)y0=a[1];if(a[1]>y1)y1=a[1];hs[i]=c[0];cs[i]=confOf(c,d)}
-  const hLo=pct(hs,.02),hHi=pct(hs,.98),cLo=pct(cs,.02),cHi=pct(cs,.98),cMed=pct(cs,.5);
+  const axisSrc=/^(u[0-8]|p1|d0)$/.test(src)?src:null,X=axisSrc?makeSystem(raw,ex,'classic',axisSrc+',p1'):null;
+  for(let i=0;i<warm;i++){A();C();D();X&&X()}
+  let px=0,py=0,first=true;
+  const extraVal=(a,c,d,x)=>{if(axisSrc)return x[0];if(src==='speed'){const v=first?0:Math.hypot(a[0]-px,a[1]-py);px=a[0];py=a[1];first=false;return v}return 0};
+  const F=18000,hs=new Float32Array(F),cs=new Float32Array(F),vs=new Float32Array(F);let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+  for(let i=0;i<F;i++){const a=A(),c=C(),d=D(),x=X?X():null;if(!Number.isFinite(a[0]+a[1])){postMessage({id,error:'Non-finite state'});return}
+    if(a[0]<x0)x0=a[0];if(a[0]>x1)x1=a[0];if(a[1]<y0)y0=a[1];if(a[1]>y1)y1=a[1];hs[i]=c[0];cs[i]=confOf(c,d);vs[i]=extraVal(a,c,d,x)}
+  const hLo=pct(hs,.02),hHi=pct(hs,.98),cLo=pct(cs,.02),cHi=pct(cs,.98),cMed=pct(cs,.5),vLo=pct(vs,.02),vHi=pct(vs,.98);
   const s=Math.max(x1-x0,y1-y0,1e-12),cx=(x0+x1)/2,cy=(y0+y1)/2,sc=W*.86/s;
   const bins=new Uint32Array(W*W),hsum=new Float32Array(W*W),csum=new Float32Array(W*W);
+  const useV=!!axisSrc||src==='speed',vsum=useV?new Float32Array(W*W):null,reg=src==='regime'?new Uint16Array(4*W*W):null,regTot=[0,0,0,0];
   const KMAX=160000,stride=Math.max(1,Math.floor(total/KMAX)),pts=new Float32Array(3*Math.ceil(total/stride));let k=0;
-  let last=performance.now();const hR=Math.max(1e-9,hHi-hLo),cR=Math.max(1e-9,cHi-cLo);
+  let last=performance.now();const hR=Math.max(1e-9,hHi-hLo),cR=Math.max(1e-9,cHi-cLo),vR=Math.max(1e-12,vHi-vLo);
   for(let i=0;i<total;i++){
-    const a=A(),c=C(),d=D();
+    const a=A(),c=C(),d=D(),xv=X?X():null;
     if(!Number.isFinite(a[0]+a[1])){postMessage({id,error:'Non-finite state'});return}
+    const ev=useV?extraVal(a,c,d,xv):0;
     const x=Math.floor(W/2+(a[0]-cx)*sc),y=Math.floor(W/2-(a[1]-cy)*sc);
-    const hn=Math.min(1,Math.max(0,(c[0]-hLo)/hR)),cn=Math.min(1,Math.max(0,(confOf(c,d)-cLo)/cR));
-    if(x>=0&&x<W&&y>=0&&y<W){const j=y*W+x;bins[j]++;hsum[j]+=hn;csum[j]+=cn}
+    if(x>=0&&x<W&&y>=0&&y<W){const j=y*W+x;bins[j]++;
+      hsum[j]+=Math.min(1,Math.max(0,(c[0]-hLo)/hR));csum[j]+=Math.min(1,Math.max(0,(confOf(c,d)-cLo)/cR));
+      if(useV)vsum[j]+=Math.min(1,Math.max(0,(ev-vLo)/vR));
+      if(reg){const r=[c[1],d[0],d[1],1-c[1]-d[0]-d[1]];let b=0;for(let q=1;q<4;q++)if(r[q]>r[b])b=q;regTot[b]++;const o=4*j+b;if(reg[o]<65535)reg[o]++}}
     if(i%stride===0&&k<pts.length){pts[k++]=a[0];pts[k++]=a[1];pts[k++]=c[0]}
     if((i&8191)===8191&&performance.now()-last>700||i===total-1){
       const fin=i===total-1;
-      postMessage({id,done:i+1,total,bins:bins.slice(),hsum:hsum.slice(),csum:csum.slice(),final:fin,
-        pts:pts.slice(0,k),info:{hLo,hHi,cLo,cHi,cMed}});
+      postMessage({id,src,done:i+1,total,bins:bins.slice(),hsum:hsum.slice(),csum:csum.slice(),vsum:vsum?vsum.slice():null,reg:reg?reg.slice():null,final:fin,
+        pts:pts.slice(0,k),info:{hLo,hHi,cLo,cHi,cMed,vLo,vHi,regTot:regTot.slice()}});
       last=performance.now();
     }
   }
@@ -273,7 +281,11 @@ $('atlasC').addEventListener('click',e=>{const cv=$('atlasC'),b=cv.getBoundingCl
   sel=cell;paintMap();renderForm();tab('form')});
 
 // ---------- form ----------
-seg('colorSeg','color',null,paintForm);
+const COLORS=[['white','White'],['strain','Hidden strain · h (U10)'],['humility','Humility · regime confidence'],['regime','Dominant regime'],['speed','Speed · step length'],['p1','Golden cycle phase'],['d0','Fibonacci echo · h, 8 steps back'],
+ ['u0','U1 · r'],['u1','U2 · m'],['u2','U3 · d'],['u3','U4 · p'],['u4','U5 · f'],['u5','U6 · ℓ'],['u6','U7 · π'],['u7','U8 · s'],['u8','U9 · g']];
+const FIELD=[[28,30,105],[35,140,185],[240,195,85],[255,248,232]],REG=[[80,205,190],[238,96,132],[245,190,70],[150,120,255]];
+const needSrc=c=>['white','strain','humility'].includes(c)?null:c;
+{const s=$('colorSel');for(const [v,t] of COLORS)s.add(new Option(t,v));s.value=S.color;s.onchange=()=>{S.color=s.value;const n=needSrc(S.color);if(R&&(!n||R.src===n))paintForm();else if(sel)renderForm()}}
 seg('totSeg','total',null,()=>{if(sel)renderForm()});
 $('back').onclick=()=>tab('atlas');
 $('pngForm').onclick=()=>save($('formC'),'omef-form.png');
@@ -286,17 +298,26 @@ function renderForm(){
     status(m.final?`Form complete · ${m.total.toLocaleString()} samples`:`Rendering ${Math.round(100*m.done/m.total)}% · ${m.done.toLocaleString()} samples`);
     const i=m.info;$('confTxt').textContent=`This form's regime confidence runs ${(100*i.cLo).toFixed(1)}%–${(100*i.cHi).toFixed(1)}% of full certainty (median ${(100*i.cMed).toFixed(1)}%). Humility is drawn across that span.`;
     if(S.tab==='glass')drawGlass()};
-  formW.postMessage({job:'form',id,raw,ex:CTX[S.ctx],warm:WARM,total:S.total,W});
+  formW.postMessage({job:'form',id,raw,ex:CTX[S.ctx],warm:WARM,total:S.total,W,src:needSrc(S.color)||'none'});
   const ctx=$('formC').getContext('2d');ctx.fillStyle='#000';ctx.fillRect(0,0,W,W);status('Warming up the orbit…');
 }
+function colorLegend(){
+  const el=$('colorTxt');if(!R||!R.info){el.textContent='';return}const i=R.info,name=(COLORS.find(c=>c[0]===S.color)||['',''])[1];
+  if(S.color==='regime'&&R.reg){const t=i.regTot.reduce((a,b)=>a+b,0)||1;el.innerHTML=i.regTot.map((n,q)=>`<span class="sw" style="background:rgb(${REG[q]})"></span>Regime ${q+1} ${(100*n/t).toFixed(0)}%`).join(' &nbsp; ');return}
+  if(R.vsum&&needSrc(S.color)){const u=S.color==='speed'?'per step':'';el.textContent=`${name}: ${i.vLo.toFixed(3)} → ${i.vHi.toFixed(3)}${u?' '+u:''} across this form (2nd–98th percentile). Indigo is low, then teal and gold, white is high.`;return}
+  if(S.color==='strain'){el.textContent=`h runs ${i.hLo.toFixed(3)} → ${i.hHi.toFixed(3)} in this form. Blue is low, violet middle, amber high.`;return}
+  el.textContent=''}
 function paintForm(){
   if(!R)return;const W=R.W,ctx=$('formC').getContext('2d'),im=ctx.createImageData(W,W),d=im.data,b=R.bins;
   let mx=0;for(let i=0;i<b.length;i++)if(b[i]>mx)mx=b[i];const L=Math.log1p(mx);
   for(let i=0;i<b.length;i++){const c=b[i],o=4*i;d[o+3]=255;if(!c)continue;const v=Math.pow(Math.log1p(c)/L,.8);
     if(S.color==='white'){d[o]=d[o+1]=d[o+2]=255*v}
     else if(S.color==='strain'){const col=ramp(STRAIN,R.hsum[i]/c),g=Math.min(1,v*1.15);d[o]=col[0]*g;d[o+1]=col[1]*g;d[o+2]=col[2]*g}
-    else{const cf=R.csum[i]/c,g=v*(.1+.9*cf*cf);d[o]=d[o+1]=d[o+2]=255*Math.min(1,g*1.25)}}
-  ctx.putImageData(im,0,0);
+    else if(S.color==='humility'){const cf=R.csum[i]/c,g=v*(.1+.9*cf*cf);d[o]=d[o+1]=d[o+2]=255*Math.min(1,g*1.25)}
+    else if(S.color==='regime'&&R.reg){let r=0,gg=0,bb=0,t=0;for(let q=0;q<4;q++){const n=R.reg[4*i+q];t+=n;r+=n*REG[q][0];gg+=n*REG[q][1];bb+=n*REG[q][2]}const g=Math.min(1,v*1.15)/Math.max(1,t);d[o]=r*g;d[o+1]=gg*g;d[o+2]=bb*g}
+    else if(R.vsum){const col=ramp(FIELD,R.vsum[i]/c),g=Math.min(1,.25+v);d[o]=col[0]*g;d[o+1]=col[1]*g;d[o+2]=col[2]*g}
+    else{d[o]=d[o+1]=d[o+2]=255*v}}
+  ctx.putImageData(im,0,0);colorLegend();
 }
 
 // ---------- glass ----------
