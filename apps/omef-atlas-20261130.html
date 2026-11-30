@@ -187,7 +187,7 @@ function runForm(m){
     if((i&8191)===8191&&performance.now()-last>700||i===total-1){
       const fin=i===total-1;
       postMessage({id,done:i+1,total,bins:bins.slice(),hsum:hsum.slice(),csum:csum.slice(),final:fin,
-        pts:fin?pts.slice(0,k):null,info:{hLo,hHi,cLo,cHi,cMed}});
+        pts:pts.slice(0,k),info:{hLo,hHi,cLo,cHi,cMed}});
       last=performance.now();
     }
   }
@@ -226,7 +226,7 @@ const DIMRAMP=[[70,110,235],[45,185,170],[245,170,85]],STRAIN=[[60,170,255],[185
 // ---------- tabs ----------
 function tab(t){S.tab=t;for(const x of ['atlas','form','glass']){$(x+'C').style.display=x===t?'block':'none';$(x+'P').style.display=x===t?'block':'none'}
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.v===t));
-  if(t==='glass'){if(R&&R.pts)drawGlass();else status(sel?'Glass appears when the form finishes rendering':'Tap a cell in the Atlas first');if(S.spin)spinLoop()}
+  if(t==='glass'||t==='form'){if(!sel)autoSelect();drawGlass();if(t==='glass'&&S.spin)spinLoop()}
 }
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>tab(b.dataset.v));
 
@@ -285,7 +285,7 @@ function renderForm(){
     R={W,...m};paintForm();
     status(m.final?`Form complete · ${m.total.toLocaleString()} samples`:`Rendering ${Math.round(100*m.done/m.total)}% · ${m.done.toLocaleString()} samples`);
     const i=m.info;$('confTxt').textContent=`This form's regime confidence runs ${(100*i.cLo).toFixed(1)}%–${(100*i.cHi).toFixed(1)}% of full certainty (median ${(100*i.cMed).toFixed(1)}%). Humility is drawn across that span.`;
-    if(m.final&&S.tab==='glass')drawGlass()};
+    if(S.tab==='glass')drawGlass()};
   formW.postMessage({job:'form',id,raw,ex:CTX[S.ctx],warm:WARM,total:S.total,W});
   const ctx=$('formC').getContext('2d');ctx.fillStyle='#000';ctx.fillRect(0,0,W,W);status('Warming up the orbit…');
 }
@@ -307,6 +307,7 @@ seg('depthSeg','depth',null,drawGlass);
 $('pngGlass').onclick=()=>save($('glassC'),'omef-glass.png');
 $('ply').onclick=exportPLY;
 let G=null; // normalized cloud
+function autoSelect(){const n=S.n,k=Math.floor(n/2)*n+Math.floor(n/2),c=cells[k];if(!c)return;sel=c;paintMap();renderForm()}
 function cloud(){
   if(!R||!R.pts)return null;if(G&&G.src===R.pts&&G.depth===S.depth)return G;
   const p=R.pts,K=p.length/3;let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,h0=Infinity,h1=-Infinity;
@@ -320,7 +321,7 @@ function proj(x,y,z,W){const cy=Math.cos(S.yaw),sy=Math.sin(S.yaw),cp=Math.cos(S
 let GK=.33;
 function drawGlass(){
   const cv=$('glassC'),W=cv.width,ctx=cv.getContext('2d');const g=cloud();
-  if(!g){ctx.fillStyle='#000';ctx.fillRect(0,0,W,W);return}
+  if(!g||g.K<50){ctx.fillStyle='#04060c';ctx.fillRect(0,0,W,W);ctx.fillStyle='#8fa6c4';ctx.font='26px system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('Settling the orbit…',W/2,W/2);return}
   {const m=.12;GK=1;let e=0;for(let i=0;i<8;i++){const p=proj(i&1?g.bx+m:-g.bx-m,i&2?g.by+m:-g.by-m,i&4?g.bz+m:-g.bz-m,1);e=Math.max(e,Math.abs(p[0]-.5),Math.abs(p[1]-.5))}GK=.45/e}
   const buf=new Float32Array(W*W),q=g.q;let mx=0;
   for(let i=0;i<g.K;i++){const p=proj(q[3*i],q[3*i+1],q[3*i+2],W),x=p[0]|0,y=p[1]|0;if(x>=0&&x<W&&y>=0&&y<W){const v=(buf[y*W+x]+=1);if(v>mx)mx=v}}
