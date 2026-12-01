@@ -8,6 +8,7 @@ Tap that link to open the launcher with Resonator and the other current projects
 
 ## Current launcher
 
+- LOOM (fifteen equations, endless flow): https://maaronfanberg-lab.github.io/me-/apps/loom.html
 - Resonator
 - Harmonograph
 - Attractor Lab
