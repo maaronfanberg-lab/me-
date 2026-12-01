@@ -84,6 +84,12 @@ const PARAMS = [
  ['ce','Euler c','Euler curve',0.01,10,0.05,2],
  ['leak','Path memory leak','Euler curve',0,5,0.1,0.2],
  ['mu','Path → striker','Euler curve',-2,2,0.05,0.5],
+ ['nv','Vortex count','Vortices',2,7,1,4],
+ ['gam','Circulation Γ','Vortices',0,20,0.5,6],
+ ['core','Vortex core δ','Vortices',0.02,1,0.02,0.15],
+ ['Rd','Vessel radius','Vortices',1,6,0.1,3],
+ ['kp','Swing → circulation','Vortices',0,3,0.05,1],
+ ['muv','Swirl → machine','Vortices',-3,3,0.05,0.6],
  ['nu','Collision rate ν','Boltzmann + info',0,1,0.01,0.01],
  ['therm','Maxwell width','Boltzmann + info',0,1,0.02,0.05],
  ['lamI','Mutual info → grip','Boltzmann + info',0,40,1,4],
@@ -98,8 +104,8 @@ const PARAMS = [
  ['pitch','Tilt','Render',-90,90,5,15],
  ['spin','Auto-turn','Render',-2,2,0.05,0],
 ];
-const VIEWS = ['Slingshot','Gas','Terraces','Phase','Chemistry','Euler','Weave'];
-const COLORS = ['Species','Terrace','Surprisal','Speed','Voltage','Pressure','Impact'];
+const VIEWS = ['Slingshot','Gas','Terraces','Phase','Chemistry','Euler','Weave','Vortex'];
+const COLORS = ['Species','Terrace','Surprisal','Speed','Voltage','Pressure','Impact','Swirl'];
 const PALETTES = {
  Ember:[[20,4,2],[120,20,6],[230,90,20],[255,190,80],[255,245,220]],
  Ice:[[2,8,24],[10,60,120],[40,150,210],[160,220,245],[240,252,255]],
@@ -115,15 +121,17 @@ function pwl(x,w,mb){const s=x<0?-1:1,a=Math.abs(x);let j=Math.floor(a/w);if(j>4
 function wey(p1,p2){const d=p1*p1-p2*p2;return d===0?0:Math.sign(d)*Math.pow(Math.abs(d),0.555);}
 function rng(seed){let a=(seed*2654435761)>>>0||1;return()=>{a^=a<<13;a>>>=0;a^=a>>>17;a^=a<<5;a>>>=0;return a/4294967296;};}
 function gauss(r){const u=Math.max(1e-12,r()),v=r();return Math.sqrt(-2*Math.log(u))*Math.cos(6.283185307*v);}
-const S=11, AX=8, NB=24;
+const S=13, AX=9, NB=24, GPAT=[1,-0.7,1.3,-1.1,0.9,-1.2,0.8];
 function makeSim(P){
  const N=P.swarm|0, NM=6000, r=rng(P.seed), s=new Float64Array(NM*S), a=new Float64Array(NM*AX);
  const th0=P.theta0*Math.PI/180, sp=P.spread*Math.PI/180;
  for(let i=0;i<N;i++){const o=i*S;
   s[o]=th0+sp*gauss(r); s[o+1]=0; s[o+2]=0.02*P.spread*gauss(r); s[o+3]=0;
   s[o+4]=0.02*P.spread*gauss(r); s[o+5]=0; s[o+6]=1/0.6; s[o+7]=P.Tenv;
-  s[o+8]=Math.min(0.95,Math.max(0.05,0.5+0.03*P.spread*gauss(r))); s[o+9]=0.1*P.spread*gauss(r); s[o+10]=0;}
- const sim={P,N,s,a,r,frame:0,I:0,cellP:new Float64Array(NB*NB),cell:new Int32Array(NM),
+  s[o+8]=Math.min(0.95,Math.max(0.05,0.5+0.03*P.spread*gauss(r))); s[o+9]=0.1*P.spread*gauss(r); s[o+10]=0; s[o+11]=0.35*P.Rd; s[o+12]=0;}
+ const vr=rng(P.seed*31+5), vz=new Float64Array(14); for(let j=0;j<7;j++){const an=6.2832*j/7+0.6*vr(),rr=P.Rd*(0.25+0.4*vr());vz[2*j]=rr*Math.cos(an);vz[2*j+1]=rr*Math.sin(an);}
+ for(let i=0;i<N;i++)s[i*S+12]=0.02*P.spread*gauss(vr);
+ const sim={P,N,s,a,r,frame:0,I:0,cellP:new Float64Array(NB*NB),cell:new Int32Array(NM),vz,thMean:0,
   mean:[0,0,0],sd:[1,1,1],mean2:[0,0,0],sd2:[1,1,1],vA:P.view,vB:null,yawAcc:0,normInit:false};
  substep(sim,0); initNorm(sim); return sim;
 }
@@ -136,6 +144,19 @@ function robust(sim,view){view=view||sim.P.view;const N=sim.N,M=Math.min(N,384),
  return [med,sc];}
 function initNorm(sim){const r=robust(sim);if(r){sim.mean=r[0];sim.sd=r[1];}sim.vA=sim.P.view;}
 function initNorm2(sim,v){const r=robust(sim,v);if(r){sim.mean2=r[0];sim.sd2=r[1];}sim.vB=v;}
+// Point vortices in a circular vessel (Helmholtz–Kirchhoff, with image vortices at Rd²/z̄ of opposite sign).
+// Velocity at (x,y) from vortices with strengths G[j]; core δ smooths the 1/r singularity.
+function vortVel(x,y,vz,G,nv,Rd,d2,skip){let u=0,v=0;const R2=Rd*Rd;
+ for(let j=0;j<nv;j++){const zx=vz[2*j],zy=vz[2*j+1],g=G[j]/6.2832;
+  if(j!==skip){const dx=x-zx,dy=y-zy,q=dx*dx+dy*dy+d2;u-=g*dy/q;v+=g*dx/q;}
+  const m=zx*zx+zy*zy+1e-9,ix=R2*zx/m,iy=R2*zy/m,ex=x-ix,ey=y-iy,qi=ex*ex+ey*ey+d2;u+=g*ey/qi;v-=g*ex/qi;}
+ return [u,v];}
+function vortexStep(sim,dt){const P=sim.P,vz=sim.vz,nv=Math.round(P.nv),d2=P.core*P.core,G=[];
+ for(let j=0;j<nv;j++)G.push(P.gam*GPAT[j]*(1+P.kp*Math.sin(sim.thMean+6.2832*j/nv)));
+ const k1=new Float64Array(2*nv),mid=Float64Array.from(vz);
+ for(let j=0;j<nv;j++){const w=vortVel(vz[2*j],vz[2*j+1],vz,G,nv,P.Rd,d2,j);k1[2*j]=w[0];k1[2*j+1]=w[1];mid[2*j]+=0.5*dt*w[0];mid[2*j+1]+=0.5*dt*w[1];}
+ for(let j=0;j<nv;j++){const w=vortVel(mid[2*j],mid[2*j+1],mid,G,nv,P.Rd,d2,j);vz[2*j]+=dt*w[0];vz[2*j+1]+=dt*w[1];
+  const rr=Math.hypot(vz[2*j],vz[2*j+1]),lim=0.95*P.Rd;if(rr>lim){vz[2*j]*=lim/rr;vz[2*j+1]*=lim/rr;}}}
 function substep(sim,dt){
  const P=sim.P,s=sim.s,a=sim.a,N=sim.N;
  const c=cardano(P.ncard), L1=0.45*c, g=P.g, m=P.m, m1=P.m1, m2=P.m2, L2=P.L2, dm=P.damp;
@@ -143,8 +164,14 @@ function substep(sim,dt){
  const Cw=P.ws*Math.pow(P.D,2.667)/(Math.pow(P.G,0.444)*Math.pow(P.Lp,0.555));
  const well=2*Math.PI/(P.eps*P.eps), ke=P.kg*g, he=Math.sqrt(P.be)-Math.sqrt(P.ce);
  const R=P.R, h=Math.PI/2, Kw=200;
+ if(dt>0)vortexStep(sim,dt);
+ const vz=sim.vz,nv=Math.round(P.nv),d2=P.core*P.core,Rd=P.Rd,Gb=[],ph0=[];for(let j=0;j<nv;j++){Gb.push(P.gam*GPAT[j]);ph0.push(6.2832*j/nv);}
+ const Gi=new Float64Array(nv);let thSum=0;
  for(let i=0;i<N;i++){const o=i*S;
-  let th=s[o],om=s[o+1],x=s[o+2],v=s[o+3],ph=s[o+4],Om=s[o+5],n=s[o+6],T=s[o+7],u=s[o+8],psi=s[o+9],y=s[o+10];
+  let th=s[o],om=s[o+1],x=s[o+2],v=s[o+3],ph=s[o+4],Om=s[o+5],n=s[o+6],T=s[o+7],u=s[o+8],psi=s[o+9],y=s[o+10],qx=s[o+11],qy=s[o+12];
+  // this copy's own pendulum warps its private view of the vortex flow
+  for(let j=0;j<nv;j++)Gi[j]=Gb[j]*(1+P.kp*Math.sin(th+ph0[j]));
+  const qv=vortVel(qx,qy,vz,Gi,nv,Rd,d2,-1),qu=qv[0],qw=qv[1];
   // cubic EOS with van der Waals mixing over the two Nernst species
   const al=1+P.kap*(1-Math.sqrt(T)), a1=P.Oa*al*al, a2=P.aRatio*a1, b1=P.Ob, b2=P.bRatio*P.Ob;
   const ab=(1-u)*(1-u)*a1+u*u*a2+2*u*(1-u)*Math.sqrt(a1*a2)*(1-P.k12), bb=(1-u)*b1+u*b2;
@@ -157,10 +184,10 @@ function substep(sim,dt){
   let z0=th/h,z1=x,z2=ph/h, ex=Math.abs(z0)+Math.abs(z1)+Math.abs(z2)-R, Qt=0,Qx=0,Qp=0;
   if(ex>0){if(ex>0.5)ex=0.5; const F=-2*Kw*ex; Qt=F*Math.sign(z0)/h; Qx=F*Math.sign(z1); Qp=F*Math.sign(z2)/h;}
   const keff=P.k*Math.exp(P.chi*Math.tanh(psi/2));
-  const Fx=-keff*(pwl(x,P.pwlW,P.pwlM)+x*(1-P.pwlM)/2)-dm*v+(p-P.pext)*dVdx-Fc+Qx;
+  const Fx=-keff*(pwl(x,P.pwlW,P.pwlM)+x*(1-P.pwlM)/2)-dm*v+(p-P.pext)*dVdx-Fc+Qx+P.muv*qu;
   const sp=Math.sin(ph),cp=Math.cos(ph);
   const xdd=(Fx+m2*sp*(L2*Om*Om+g*cp)-cp*Qp/L2)/(m+m2*sp*sp);
-  const phdd=(-g*sp-xdd*cp+Qp/(m2*L2))/L2-dm*Om;
+  const phdd=(-g*sp-xdd*cp+Qp/(m2*L2))/L2-dm*Om+P.muv*(qu*cp+qw*sp)/L2;
   const thdd=-(g/L1)*Math.sin(th)-dm*om+Fc*Math.cos(th)/(m1*L1)+Qt/(m1*L1*L1);
   // Nernst electrode swung by the striker
   const E=P.Es*(T/P.z)*Math.log(u/(1-u)), eta=P.bias+P.beta*Math.sin(th)-E;
@@ -183,11 +210,14 @@ function substep(sim,dt){
   T+=dT*dt; if(T<0.05)T=0.05; if(T>4)T=4;
   if(om>40)om=40; if(om<-40)om=-40; if(Om>40)Om=40; if(Om<-40)Om=-40; if(v>30)v=30; if(v<-30)v=-30;
   u+=du*dt; if(u<1e-7)u=1e-7; if(u>1-1e-7)u=1-1e-7;
-  psi+=dpsi*dt; y+=dy*dt;
-  s[o]=th;s[o+1]=om;s[o+2]=x;s[o+3]=v;s[o+4]=ph;s[o+5]=Om;s[o+6]=n;s[o+7]=T;s[o+8]=u;s[o+9]=psi;s[o+10]=y;
+  psi+=dpsi*dt; y+=dy*dt; qx+=qu*dt; qy+=qw*dt;
+  {const rq=Math.hypot(qx,qy),lq=0.995*Rd;if(rq>lq){qx*=lq/rq;qy*=lq/rq;}}
+  thSum+=th;
+  s[o]=th;s[o+1]=om;s[o+2]=x;s[o+3]=v;s[o+4]=ph;s[o+5]=Om;s[o+6]=n;s[o+7]=T;s[o+8]=u;s[o+9]=psi;s[o+10]=y;s[o+11]=qx;s[o+12]=qy;
   const q2=i*AX; a[q2]=p;a[q2+1]=E;a[q2+2]=vm;a[q2+3]=Fc;a[q2+4]=x+L2*Math.sin(ph);a[q2+5]=-L2*Math.cos(ph);
-  a[q2+6]=Math.abs(om)+Math.abs(v)+Math.abs(Om);
+  a[q2+6]=Math.abs(om)+Math.abs(v)+Math.abs(Om);a[q2+7]=Math.hypot(qu,qw);
  }
+ if(N)sim.thMean=thSum/N;
 }
 // Boltzmann/BGK collisions + Shannon information, once per frame
 function swarmStats(sim){
@@ -214,6 +244,7 @@ function viewXYZ(v,s,a,o,q){
   case 'Phase':return[s[o],s[o+4],s[o+2]];
   case 'Chemistry':return[s[o+8],a[q+1],a[q]];
   case 'Euler':return[s[o+2],s[o+10],s[o+5]];
+  case 'Vortex':return[s[o+11],s[o+12],Math.sin(s[o+4])];
   case 'Weave':{const rr=1+0.5*Math.tanh(s[o+2]),an=2*Math.PI*s[o+9];return[rr*Math.cos(an),rr*Math.sin(an),a[q+1]];}
   default:return[a[q+4],a[q+5],s[o+2]];
  }
@@ -226,6 +257,7 @@ function colorVal(cb,sim,i){const s=sim.s,a=sim.a,o=i*S,q=i*AX;
   case 'Voltage':return 0.5+0.5*Math.tanh(a[q+1]);
   case 'Pressure':return 0.5+0.5*Math.tanh(a[q]-1);
   case 'Impact':return Math.tanh(a[q+3]*0.02);
+  case 'Swirl':return Math.tanh(a[q+7]*0.3);
   default:{const u=s[o+8];return 0.5+0.5*Math.tanh(2*Math.log(u/(1-u)));}
  }
 }
@@ -248,26 +280,27 @@ function frame(sim,W,H,splat){
   if(cm>0){const d=palColor(P.palette2,colorVal(P.color2,sim,i));c=[c[0]+(d[0]-c[0])*cm,c[1]+(d[1]-c[1])*cm,c[2]+(d[2]-c[2])*cm];}
   cols[i*3]=c[0];cols[i*3+1]=c[1];cols[i*3+2]=c[2];}
  const m=sim.mean,sd=sim.sd,m2=sim.mean2,sd2=sim.sd2,hw=W/2/sc,hh=H/2/sc;let onS=0,tot=0;
+ const occ=new Uint8Array(1024);let occN=0;
  for(let k=0;k<P.sub;k++){
-  substep(sim,P.dt);
+  substep(sim,P.dt);const last=k===P.sub-1;
   for(let i=0;i<N;i++){const p=viewXYZ(P.view,sim.s,sim.a,i*S,i*AX);
    let X=(p[0]-m[0])/sd[0],Y=(p[1]-m[1])/sd[1],Z=(p[2]-m[2])/sd[2];
    if(mix>0){const q=viewXYZ(P.view2,sim.s,sim.a,i*S,i*AX);
     X+=((q[0]-m2[0])/sd2[0]-X)*mix;Y+=((q[1]-m2[1])/sd2[1]-Y)*mix;Z+=((q[2]-m2[2])/sd2[2]-Z)*mix;}
    if(!isFinite(X+Y+Z))continue;
-   const x1=X*cy+Z*sy,z1=-X*sy+Z*cy,y1=Y*cpt-z1*spt;tot++;if(x1>-hw&&x1<hw&&y1>-hh&&y1<hh)onS++;
+   const x1=X*cy+Z*sy,z1=-X*sy+Z*cy,y1=Y*cpt-z1*spt;tot++;if(x1>-hw&&x1<hw&&y1>-hh&&y1<hh)onS++;if(last&&x1>-2&&x1<2&&y1>-2&&y1<2){const c=(((y1+2)*8)|0)*32+(((x1+2)*8)|0);if(!occ[c]){occ[c]=1;occN++;}}
    splat(W/2+x1*sc,H/2-y1*sc,cols[i*3],cols[i*3+1],cols[i*3+2]);}
  }
  // framing follows the swarm: centre glides, scale opens fast and closes slowly; if most points have left the frame, it snaps back
  const lost=tot>0&&onS<0.5*tot, aC=lost?1:Math.max(al,0.08);
  const rb=robust(sim);if(rb)for(let d=0;d<3;d++){sim.mean[d]+=aC*(rb[0][d]-sim.mean[d]);const g=rb[1][d]>sim.sd[d]?(lost?1:0.25):al;sim.sd[d]+=g*(rb[1][d]-sim.sd[d]);}
- sim.onScreen=tot?onS/tot:1;
+ sim.onScreen=tot?onS/tot:1; sim.occ=occN/1024;
  if(mix>0){const r2=robust(sim,P.view2);if(r2)for(let d=0;d<3;d++){sim.mean2[d]+=aC*(r2[0][d]-sim.mean2[d]);const g=r2[1][d]>sim.sd2[d]?(lost?1:0.25):al;sim.sd2[d]+=g*(r2[1][d]-sim.sd2[d]);}}
  sim.frame++;
 }
-// Exposure: a camera setting, not the data. Gain puts the 97th-percentile lit channel at 1.5 (≈78% white); denser spots clip to white.
+// Exposure: a camera setting, not the data. Gain puts the 97th-percentile lit channel at 1.1 (≈67%); denser spots clip to white.
 function exposure(acc){const smp=[];const st=Math.max(1,Math.floor(acc.length/6000));for(let i=0;i<acc.length;i+=st)if(acc[i]>1e-6)smp.push(acc[i]);
- if(smp.length<20)return 1;smp.sort((a,b)=>a-b);const v=smp[Math.floor(smp.length*0.97)];return Math.min(50,Math.max(0.05,1.5/v));}
+ if(smp.length<20)return 1;smp.sort((a,b)=>a-b);const v=smp[Math.floor(smp.length*0.97)];return Math.min(50,Math.max(0.05,1.1/v));}
 // Auto-evolve: every cycle, ~40% of the physics settings pick a new random target; all glide there with smoothstep.
 const FIXED=new Set(['swarm','theta0','spread']);
 // Relaunch: the whole swarm restarts as a tight blob around one particle's current state,
@@ -300,9 +333,9 @@ function setActive(sim,n){n=Math.max(50,Math.min(6000,n|0));const s=sim.s,a=sim.
  sim.N=n;}
 // Continuous rebirth: a trickle of copies is reborn beside a random living copy (fresh threads),
 // a quarter of them as a fresh release from θ₀ (keeps energy in the machine so it never falls still).
-function respawn(sim,frac){const P=sim.P,s=sim.s,N=sim.N,r=sim.r;const n=Math.floor(frac*N+r());
+function respawn(sim,frac,src){const P=sim.P,s=sim.s,N=sim.N,r=sim.r;const n=Math.floor(frac*N+r());
  const sp=Math.max(P.spread*0.1,0.005)*Math.PI/180;
- for(let j=0;j<n;j++){const i=Math.floor(r()*N),L=Math.floor(r()*N);if(i===L)continue;const o=i*S,l=L*S;
+ for(let j=0;j<n;j++){const i=Math.floor(r()*N),L=src!=null&&src<N?src:Math.floor(r()*N);if(i===L)continue;const o=i*S,l=L*S;
   for(let k=0;k<S;k++)s[o+k]=s[l+k];s[o]+=sp*gauss(r);s[o+2]+=0.02*sp*gauss(r);s[o+4]+=0.02*sp*gauss(r);
   if(r()<0.25){s[o]=P.theta0*Math.PI/180+Math.max(P.spread,0.05)*Math.PI/180*gauss(r);s[o+1]=0;}}}
 function makeFlow(seed,P){const r=rng(seed*104729+7),ch={};
@@ -315,7 +348,12 @@ function flowStep(fl,P,sim){const sp=fl.speed;fl.t+=sp;
  for(const id in fl.ch){const c=fl.ch[id],a=6.2832*c.f*fl.t;
   const Sv=(0.6*Math.sin(a+c.ph[0])+0.3*Math.sin(a*1.6180339+c.ph[1])+0.2*Math.sin(a*2.4142136+c.ph[2]))/1.1;
   let v=fold(c.centre+c.span*Sv,c.lo,c.hi);if(c.int)v=Math.round(v);P[id]=v;}
- if(sim){if(Math.round(P.swarm)!==sim.N)setActive(sim,P.swarm);respawn(sim,0.004);}
+ // Fog guard: when the swarm fills its own ±2σ box evenly (a structureless cloud, measured on a 32×32 grid), copies are reborn faster,
+ // all from one source thread, so coherent filaments regrow out of the cloud. Never cleared, never cut.
+ if(sim){if(Math.round(P.swarm)!==sim.N)setActive(sim,P.swarm);
+  if(fl.src==null||fl.t>=fl.srcNext||fl.src>=sim.N){fl.src=Math.floor(fl.r()*sim.N);fl.srcNext=fl.t+90+fl.r()*150;}
+  const fog=Math.max(0,Math.min(1,((sim.occ||0)-0.4)/0.25));
+  respawn(sim,0.003+0.035*fog,fog>0?fl.src:null);}
  // view cross-fades: hold, then glide into the next view
  fl.vt+=sp;
  if(!P.view2&&fl.vt>fl.vHold){let n;do{n=VIEWS[Math.floor(fl.r()*VIEWS.length)];}while(n===P.view);P.view2=n;P.viewMix=0;fl.vt=0;fl.vTrans=300+fl.r()*400;}
