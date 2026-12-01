@@ -175,7 +175,7 @@ function substep(sim,dt){
   // cubic EOS with van der Waals mixing over the two Nernst species
   const al=1+P.kap*(1-Math.sqrt(T)), a1=P.Oa*al*al, a2=P.aRatio*a1, b1=P.Ob, b2=P.bRatio*P.Ob;
   const ab=(1-u)*(1-u)*a1+u*u*a2+2*u*(1-u)*Math.sqrt(a1*a2)*(1-P.k12), bb=(1-u)*b1+u*b2;
-  const zq=1+A*x, sgm=1/(1+Math.exp(-zq)), V=V0*(zq>30?zq:Math.log1p(Math.exp(zq)))/1.3133, dVdx=V0*A*sgm/1.3133; let vm=V/n; if(vm<1.02*bb)vm=1.02*bb;
+  const zq=1+A*x, sgm=1/(1+Math.exp(-zq)), V=Math.max(1e-9,V0*(zq>30?zq:Math.log1p(Math.exp(zq)))/1.3133), dVdx=V0*A*sgm/1.3133, dlnV=zq<-30?A:dVdx/V; let vm=V/n; if(vm<1.02*bb)vm=1.02*bb;
   let p=T/(vm-bb)-ab/(vm*vm+2*bb*vm-bb*bb); if(p>50)p=50; if(p<-5)p=-5;
   // striker contact (Hertz), anchor nudged by the Euler path coordinate
   let del=x-P.gap-P.mu*Math.tanh(y)-L1*Math.sin(th); if(del>0.6)del=0.6; const Fc=del>0?Kc*Math.pow(del,1.5):0;
@@ -199,7 +199,7 @@ function substep(sim,dt){
   const pp=p>0?p:0, dn=Cw*(wey(P.Pin,pp)-wey(pp,P.P2));
   // heat from motion + compression
   const KE=0.5*m*v*v+0.5*m1*L1*L1*om*om+0.5*m2*L2*L2*Om*Om;
-  const dT=(P.Tenv+P.heat*KE/(1+0.05*KE)-T)/P.tauT-0.4*T*(dVdx*v)/V;
+  const dT=(P.Tenv+P.heat*KE/(1+0.05*KE)-T)/P.tauT-0.4*T*dlnV*v;
   // Euler's resisted-motion slope, integrated along the cart's travel
   const te=Math.sqrt(P.be+g*Math.max(0,x+2)*0.1), ar=g*g*te*te-ke*ke*(te-he)*(te-he);
   let sl=ke*(te-he)/Math.sqrt(Math.max(ar,1e-3*g*g)); if(sl>20)sl=20; if(sl<-20)sl=-20;
