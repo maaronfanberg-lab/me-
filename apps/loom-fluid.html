@@ -632,10 +632,19 @@ function startWorker(){try{
 function attach(){gen++;if(worker){const g=gen;sim.fluidWorker=job=>worker.postMessage({gen:g,job},[job.f.buffer]);}}
 function reset(){sim=makeSim(P);attach();acc&&acc.fill(0);}
 function clearInk(){acc.fill(0);}
-function tick(){
+// Never black: a fluid thread that goes silent (no error, no reply) is replaced by the main thread after 2 s;
+// an invalid exposure resets; any error is written on screen instead of leaving a black canvas.
+let waitSince=0,errBox=null;
+function showErr(m){try{if(!errBox){errBox=document.createElement('div');errBox.style.cssText='position:fixed;left:8px;top:8px;right:8px;z-index:9;color:#f99;font:12px/1.4 system-ui;pointer-events:none;white-space:pre-wrap';document.body.appendChild(errBox);}errBox.textContent='LOOM Fluid hit an error (screenshot this for Iris):\n'+m;}catch(e){}}
+window.addEventListener('error',e=>showErr((e.message||e)+(e.lineno?' @'+e.lineno:'')));
+function fluidFallback(){try{worker&&worker.terminate();}catch(e){}worker=null;mode='sync';
+ if(sim){sim.fluidWorker=null;sim.inflight=0;sim.used=(sim.launched||0)-(sim.fq||[]).length-1;sim.fallbacks=(sim.fallbacks||0)+1;}}
+function tick(){try{tickBody();}catch(e){showErr(String(e&&e.stack||e).slice(0,400));}requestAnimationFrame(tick);}
+function tickBody(){
+ if(sim&&(sim.inflight||0)>1){const now=performance.now();if(!waitSince)waitSince=now;else if(now-waitSince>2000){fluidFallback();waitSince=0;}}else waitSince=0;
  if(running&&!(sim&&(sim.inflight||0)>1)){
   if(flowing){flowStep(fl,P,sim);if(fc%12===0)sync();}
-  if(fc%15===0)gain+=0.12*(exposure(acc)-gain);fc++;
+  if(fc%15===0){gain+=0.12*(exposure(acc)-gain);if(!isFinite(gain)||gain<=0){gain=1;acc.fill(0);}}fc++;
   if(P.fade>0){const f=1-P.fade;for(let i=0;i<acc.length;i++)acc[i]*=f;}
   const vh=panelOpen?Math.round(H*0.38):H;
   const a=0.0004*P.bright*(Math.min(W,vh)**2)/(360*360)*9000/(sim.N*P.sub);
@@ -647,7 +656,6 @@ function tick(){
   bctx.putImageData(bdImg,0,0);ctx.globalCompositeOperation='source-over';ctx.imageSmoothingEnabled=true;ctx.drawImage(bdc,0,0,W,H);
   if(show!=='Fluid'){ctx.globalCompositeOperation='screen';ctx.drawImage(ink,0,0);ctx.globalCompositeOperation='source-over';}
  }
- requestAnimationFrame(tick);
 }
 // ---------- controls ----------
 const PRESETS={
@@ -717,7 +725,7 @@ document.getElementById('hide').onclick=()=>{wrap.classList.remove('open');gear.
 build();size();startWorker();
 {const m=/^#seed-(\d+)$/.exec(location.hash);P.seed=m?+m[1]:1+Math.floor(Math.random()*9973);}
 reset();newFlow(P.seed);sync();
-window.__loom={setShow(n){show=n;sizeBd();},get sim(){return sim},get P(){return P},get mode(){return mode},get flow(){return fl}};
+window.__loom={fluidFallback,setShow(n){show=n;sizeBd();},get sim(){return sim},get P(){return P},get mode(){return mode},get flow(){return fl}};
 let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{const w=W,h=H;size();if(W!==w||H!==h)gain=1;},200);});
 requestAnimationFrame(tick);
 })();
