@@ -17,3 +17,15 @@ so the fluid restarted **every frame**. Measured with Rd drifting: rms vorticity
 - effect.js: each fluid setting at both ends vs a one-step-nudge chaos floor, on 8×8-px blocks of the final composite. All 14 checks ≥ 1.5× floor (lowest 1.58×). Mean brightness ≥ 0.18.
 - flowlook.js: time Flow spends in Fluid + Swirl/Vorticity went from 1.8% to 6.1% (with Aurora: 0.29% → 2.69%).
 - Headless Chrome, 390×780 @2×: 26.2 fps (original 22.2), no console errors. Phone speed not measured.
+
+## 2026-12-02 — Fluid view toward the "fl4" look (lace of filaments, face-on)
+- `fluidRegrid`: a change of fluid detail keeps the field (shared Fourier modes copied, ×n² scale). 64→128→64 round trip: exact (0 error). rms ω carried across (1.37 → 1.36; before, it fell to 0.45).
+- Flow uses the 128 grid while the Fluid view is ≥ half the picture, and holds that view longer (40–80 s nominal).
+- Fluid view seen face-on under Flow: tilt and auto-turn fade out, and the turn eases to the nearest face-on angle.
+- Fluid view framing = the fluid box itself (isotropic, σ = L/√12). Per-axis fitting stretched vortices into slivers when tracers bunched.
+- Fog-guard rebirth keeps each copy's own tracer, so it no longer herds the tracers into one column (spread 0.5–0.7, was one column).
+- Backdrop in the Fluid view: 70% strength, faded out beyond the box edge.
+- Speed: fluid now 2 frames behind the machine, so they run in parallel; fluid CFL 0.6 → 1.0 (0 resets in 1,800 fast-drifting frames, rms ω within 4%).
+  Headless Fluid view at 128: 13–24 fps (was 8–13). The fall tracks Flow growing the swarm 1,800 → 2,430 copies and substeps 4 → 7. Other views ~26 fps. Phone not measured.
+- Worker vs no-worker: identical (max state difference 0 over 240 frames, including a 64→128 switch).
+- Effect check, Fluid view: all 7 settings ≥ 2.3× the chaos floor. Mean brightness 0.043: the box framing leaves dark margins; dim but never black.
