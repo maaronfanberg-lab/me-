@@ -341,13 +341,15 @@ function respawn(sim,frac,src){const P=sim.P,s=sim.s,N=sim.N,r=sim.r;const n=Mat
 function makeFlow(seed,P){const r=rng(seed*104729+7),ch={};
  for(const q of PARAMS){const id=q[0];if(id==='yaw')continue;const per=Math.exp(Math.log(1500)+r()*(Math.log(14400)-Math.log(1500)));
   const band=FLOWBAND[id];ch[id]={f:1/per,ph:[r()*6.2832,r()*6.2832,r()*6.2832],
-   lo:band?band[0]:q[3],hi:band?band[1]:q[4],centre:band?(band[0]+band[1])/2:P[id],span:band?(band[1]-band[0])/2:0.35*(q[4]-q[3]),int:q[5]>=1};}
- return{r,ch,t:0,speed:1,vt:0,vHold:600+r()*1200,vTrans:0,ct:0,cHold:300+r()*900,cTrans:0};}
+   lo:band?band[0]:q[3],hi:band?band[1]:q[4],centre:band?(band[0]+band[1])/2:P[id],span:band?(band[1]-band[0])/2:0.35*(q[4]-q[3]),int:q[5]>=1,band:!!band};ch[id].target=ch[id].centre;}
+ // reach widens every drift (1 = near the home values, up to the whole range); leaps move a third of the home values somewhere new now and then
+ return{r,ch,t:0,speed:1,reach:1,leaps:false,nextLeap:2700,vt:0,vHold:600+r()*1200,vTrans:0,ct:0,cHold:300+r()*900,cTrans:0};}
 function smooth(u){u=Math.max(0,Math.min(1,u));return u*u*(3-2*u);}
 function flowStep(fl,P,sim){const sp=fl.speed;fl.t+=sp;
- for(const id in fl.ch){const c=fl.ch[id],a=6.2832*c.f*fl.t;
+ if(fl.leaps&&fl.t>=fl.nextLeap){for(const id in fl.ch){const c=fl.ch[id];if(!c.band&&fl.r()<0.35)c.target=c.lo+fl.r()*(c.hi-c.lo);}fl.nextLeap=fl.t+2700+fl.r()*6300;fl.leapCount=(fl.leapCount||0)+1;}
+ for(const id in fl.ch){const c=fl.ch[id],a=6.2832*c.f*fl.t;if(c.target!==c.centre)c.centre+=(c.target-c.centre)*Math.min(1,0.003*sp);
   const Sv=(0.6*Math.sin(a+c.ph[0])+0.3*Math.sin(a*1.6180339+c.ph[1])+0.2*Math.sin(a*2.4142136+c.ph[2]))/1.1;
-  let v=fold(c.centre+c.span*Sv,c.lo,c.hi);if(c.int)v=Math.round(v);P[id]=v;}
+  let v=fold(c.centre+(c.band?c.span:Math.min((c.hi-c.lo)/2,c.span*fl.reach))*Sv,c.lo,c.hi);if(c.int)v=Math.round(v);P[id]=v;}
  // Fog guard: when the swarm fills its own ±2σ box evenly (a structureless cloud, measured on a 32×32 grid), copies are reborn faster,
  // all from one source thread, so coherent filaments regrow out of the cloud. Never cleared, never cut.
  if(sim){if(Math.round(P.swarm)!==sim.N)setActive(sim,P.swarm);
@@ -368,7 +370,7 @@ if(typeof module!=='undefined')module.exports={makeFlow,flowStep,respawn,setActi
 
 (function(){
 const cv=document.getElementById('c'),ctx=cv.getContext('2d');
-let panelOpen=false,P=defaults(),sim,W,H,acc,img,running=true,flowing=true,speed=1,fl=null,gain=1,fc=0;
+let panelOpen=false,P=defaults(),sim,W,H,acc,img,running=true,flowing=true,speed=1,reach=1.4,leaps=true,fl=null,gain=1,fc=0;
 const LUT=new Uint8ClampedArray(4096);for(let i=0;i<4096;i++)LUT[i]=255*(1-Math.exp(-i/512));
 const INIT=new Set(['swarm','theta0','spread','seed']);
 function size(){let d=Math.min(window.devicePixelRatio||1,1.5);const cw=cv.clientWidth,ch=cv.clientHeight;if(cw*ch*d*d>1.3e6)d=Math.sqrt(1.3e6/(cw*ch));W=Math.round(cw*d);H=Math.round(ch*d);cv.width=W;cv.height=H;acc=new Float32Array(W*H*3);img=ctx.createImageData(W,H);}
@@ -416,7 +418,7 @@ function chipRow(label,list,key,cb){const b=document.getElementById('chips');con
  return ()=>els.forEach(([n,e])=>e.classList.toggle('on',key()===n));}
 const syncs=[];
 function sync(){syncs.forEach(f=>f());for(const r of PARAMS)rows[r[0]].textContent=fmt(r[0],P[r[0]]);}
-function newFlow(seed){fl=makeFlow(seed,P);fl.speed=speed;}
+function newFlow(seed){fl=makeFlow(seed,P);fl.speed=speed;fl.reach=reach;fl.leaps=leaps;}
 function build(){
  const t=document.getElementById('tools');
  const mk=(txt,fn)=>{const b=document.createElement('button');b.textContent=txt;b.onclick=fn;t.appendChild(b);return b;};
@@ -428,6 +430,8 @@ function build(){
  mk('Reset all',()=>{P=defaults();reset();if(flowing)newFlow(1+Math.floor(Math.random()*9973));sync();});
  mk('Save',()=>{const o=document.getElementById('shot');o.querySelector('img').src=cv.toDataURL('image/png');o.style.display='flex';});
  syncs.push(chipRow('Drift speed',['Slow','Medium','Fast'],()=>({0.5:'Slow',1:'Medium',2.5:'Fast'})[speed],n=>{speed={Slow:0.5,Medium:1,Fast:2.5}[n];if(fl)fl.speed=speed;}));
+ syncs.push(chipRow('Drift reach',['Near','Wide','Full'],()=>({1:'Near',1.4:'Wide',3:'Full'})[reach],n=>{reach={Near:1,Wide:1.4,Full:3}[n];if(fl)fl.reach=reach;}));
+ syncs.push(chipRow('Leaps',['On','Off'],()=>leaps?'On':'Off',n=>{leaps=n==='On';if(fl)fl.leaps=leaps;}));
  syncs.push(chipRow('Preset',Object.keys(PRESETS),()=>null,n=>{const pr=Object.assign(defaults(),PRESETS[n]);
   if(flowing){for(const q of PARAMS){const id=q[0];if(fl.ch[id]&&q[2]!=='Render')fl.ch[id].centre=pr[id];}goView(pr.view);goLook(pr.color,pr.palette);}
   else{P=pr;reset();}}));
