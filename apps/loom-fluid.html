@@ -597,9 +597,11 @@ const cv=document.getElementById('c'),ctx=cv.getContext('2d');
 let panelOpen=false,P=defaults(),sim,W,H,acc,img,running=true,flowing=true,speed=1,reach=1.4,leaps=true,fl=null,gain=1,fc=0;
 const LUT=new Uint8ClampedArray(4096);for(let i=0;i<4096;i++)LUT[i]=255*(1-Math.exp(-i/512));
 const INIT=new Set(['swarm','theta0','spread','seed']);
+let show='Both';
 let ink=document.createElement('canvas'),ictx=ink.getContext('2d'),bdc=document.createElement('canvas'),bctx=bdc.getContext('2d'),bdImg,bdBuf,BW,BH;
 function size(){let d=Math.min(window.devicePixelRatio||1,1.5);const cw=cv.clientWidth,ch=cv.clientHeight;if(cw*ch*d*d>1.3e6)d=Math.sqrt(1.3e6/(cw*ch));W=Math.round(cw*d);H=Math.round(ch*d);cv.width=W;cv.height=H;acc=new Float32Array(W*H*3);img=ctx.createImageData(W,H);ink.width=W;ink.height=H;
- BW=Math.ceil(W/6);BH=Math.ceil(H/6);bdc.width=BW;bdc.height=BH;bdImg=bctx.createImageData(BW,BH);bdBuf=new Float32Array(BW*BH*3);}
+ sizeBd();}
+function sizeBd(){const f=show==='Fluid'?3:6;BW=Math.ceil(W/f);BH=Math.ceil(H/f);bdc.width=BW;bdc.height=BH;bdImg=bctx.createImageData(BW,BH);bdBuf=new Float32Array(BW*BH*3);}
 // The fluid steps in a Web Worker, one frame behind the machine (the engine's own order), so it runs alongside the particles.
 let worker=null,gen=0,mode='sync';
 function startWorker(){try{
@@ -623,9 +625,9 @@ function tick(){
   const d=img.data,G=512*gain;for(let i=0,j=0;i<acc.length;i+=3,j+=4){
    let v=acc[i]*G;d[j]=LUT[v>4095?4095:v|0];v=acc[i+1]*G;d[j+1]=LUT[v>4095?4095:v|0];v=acc[i+2]*G;d[j+2]=LUT[v>4095?4095:v|0];d[j+3]=255;}
   ictx.putImageData(img,0,0);
-  backdrop(sim,W,H,BW,BH,bdBuf);{const e=bdImg.data;for(let i=0,j=0;i<bdBuf.length;i+=3,j+=4){e[j]=255*bdBuf[i];e[j+1]=255*bdBuf[i+1];e[j+2]=255*bdBuf[i+2];e[j+3]=255;}}
+  if(show==='Machine')bdBuf.fill(0);else backdrop(sim,W,H,BW,BH,bdBuf);{const e=bdImg.data;for(let i=0,j=0;i<bdBuf.length;i+=3,j+=4){e[j]=255*bdBuf[i];e[j+1]=255*bdBuf[i+1];e[j+2]=255*bdBuf[i+2];e[j+3]=255;}}
   bctx.putImageData(bdImg,0,0);ctx.globalCompositeOperation='source-over';ctx.imageSmoothingEnabled=true;ctx.drawImage(bdc,0,0,W,H);
-  ctx.globalCompositeOperation='screen';ctx.drawImage(ink,0,0);ctx.globalCompositeOperation='source-over';
+  if(show!=='Fluid'){ctx.globalCompositeOperation='screen';ctx.drawImage(ink,0,0);ctx.globalCompositeOperation='source-over';}
  }
  requestAnimationFrame(tick);
 }
@@ -675,6 +677,7 @@ function build(){
  syncs.push(chipRow('Preset',Object.keys(PRESETS),()=>null,n=>{const pr=Object.assign(defaults(),PRESETS[n]);
   if(flowing){for(const q of PARAMS){const id=q[0];if(fl.ch[id]&&q[2]!=='Render')fl.ch[id].centre=pr[id];}goView(pr.view);goLook(pr.color,pr.palette);}
   else{P=pr;reset();}}));
+ syncs.push(chipRow('Show',['Both','Fluid','Machine'],()=>show,n=>{show=n;sizeBd();}));
  syncs.push(chipRow('View',VIEWS,()=>P.view2&&P.viewMix>0.5?P.view2:P.view,n=>goView(n)));
  syncs.push(chipRow('Colour by',COLORS,()=>P.color2&&P.colorMix>0.5?P.color2:P.color,n=>goLook(n,P.palette2||P.palette)));
  syncs.push(chipRow('Palette',Object.keys(PALETTES),()=>P.color2&&P.colorMix>0.5?P.palette2:P.palette,n=>goLook(P.color2||P.color,n)));
@@ -696,7 +699,7 @@ document.getElementById('hide').onclick=()=>{wrap.classList.remove('open');gear.
 build();size();startWorker();
 {const m=/^#seed-(\d+)$/.exec(location.hash);P.seed=m?+m[1]:1+Math.floor(Math.random()*9973);}
 reset();newFlow(P.seed);sync();
-window.__loom={get sim(){return sim},get P(){return P},get mode(){return mode},get flow(){return fl}};
+window.__loom={setShow(n){show=n;sizeBd();},get sim(){return sim},get P(){return P},get mode(){return mode},get flow(){return fl}};
 let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{const w=W,h=H;size();if(W!==w||H!==h)gain=1;},200);});
 requestAnimationFrame(tick);
 })();
