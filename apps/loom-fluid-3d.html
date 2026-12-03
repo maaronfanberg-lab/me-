@@ -202,7 +202,7 @@ const FS_CURL=HEAD+GRID+CELL+`uniform sampler2D V;out vec4 o;
 void main(){ivec3 p=cell();vec3 xp=F(V,p+IX).xyz,xm=F(V,p-IX).xyz,yp=F(V,p+IY).xyz,ym=F(V,p-IY).xyz,zp=F(V,p+IZ).xyz,zm=F(V,p-IZ).xyz;
  vec3 w=vec3((yp.z-ym.z)/H.y-(zp.y-zm.y)/H.z,(zp.x-zm.x)/H.z-(xp.z-xm.z)/H.x,(xp.y-xm.y)/H.x-(yp.x-ym.x)/H.y)*.5;o=vec4(w,length(w));}`;
 const FS_FORCE=HEAD+GRID+CELL+`uniform sampler2D V,S,C;uniform vec3 L;
-uniform float dt,conf,rot,drag,nu,gb,Tamb,lapse,pr,cool,kap,mob,eps2,cond,Tsat,kr,zE,bias,beta,wref,sig,sigy,inkr;
+uniform float corC,corS,dt,conf,rot,drag,nu,gb,Tamb,lapse,pr,cool,kap,mob,eps2,cond,Tsat,kr,zE,bias,beta,wref,sig,sigy,inkr;
 uniform vec4 sp[3];uniform vec4 sa[3];
 layout(location=0) out vec4 oV;layout(location=1) out vec4 oS;
 float cbrt(float x){return sign(x)*pow(abs(x),1./3.);}
@@ -222,7 +222,7 @@ void main(){ivec3 p=cell();vec4 v4=F(V,p),s4=F(S,p),c4=F(C,p);vec3 u=v4.xyz,w=c4
  vec4 lv=LAP(V,p,v4);
  f+=-drag*u+nu*lv.xyz;
  vec3 un=u+dt*f;
- float ca=cos(2.*rot*dt),sa_=sin(2.*rot*dt);un.xz=vec2(ca*un.x-sa_*un.z,sa_*un.x+ca*un.z); // Coriolis −2Ω×u, Ω = Ωŷ: an exact rotation
+ float ca=corC,sa_=corS;un.xz=vec2(ca*un.x-sa_*un.z,sa_*un.x+ca*un.z); // Coriolis −2Ω×u, Ω = Ωŷ: an exact rotation
  float thn=th+dt*(-cool*th+kap*lv.w+hs);
  vec4 ls=LAP(S,p,s4);
  float ph=s4.x,phEq=tanh((Tsat-T)/0.02);
@@ -243,15 +243,15 @@ void main(){ivec3 p=cell();vec3 x=vec3(p);vec3 v1=F(U,p).xyz*dt/H;vec3 v2=TL(U,x
 const FS_DIV=HEAD+GRID+CELL+`uniform sampler2D V;out vec4 o;
 void main(){ivec3 p=cell();float d=.5*((F(V,p+IX).x-F(V,p-IX).x)/H.x+(F(V,p+IY).y-F(V,p-IY).y)/H.y+(F(V,p+IZ).z-F(V,p-IZ).z)/H.z);o=vec4(d,0,0,0);}`;
 // Stockham radix-2 pass along one axis (Govindaraju et al. 2008 form), gathered per output element
-const FS_FFT=HEAD+GRID+CELL+`uniform sampler2D A;uniform int AX,NS;uniform float SG;out vec4 o;
+const FS_FFT=HEAD+GRID+CELL+`uniform sampler2D A,TW;uniform int AX,NS;uniform float SG;out vec4 o;
 void main(){ivec3 p=cell();int n=AX==0?N.x:(AX==1?N.y:N.z);int i=AX==0?p.x:(AX==1?p.y:p.z);
  int w2=2*NS,wi=i%w2,jm=wi%NS,j=(i/w2)*NS+jm;ivec3 a=p,b=p;
  if(AX==0){a.x=j;b.x=j+n/2;}else if(AX==1){a.y=j;b.y=j+n/2;}else{a.z=j;b.z=j+n/2;}
- vec2 v0=F(A,a).xy,v1=F(A,b).xy;float an=-SG*3.14159265358979*float(jm)/float(NS);vec2 tw=vec2(cos(an),sin(an));
+ vec2 v0=F(A,a).xy,v1=F(A,b).xy;vec2 t=texelFetch(TW,ivec2(jm*(n/w2),AX),0).xy;vec2 tw=vec2(t.x,-SG*t.y); // e^{−SG·2πi·m/n}, m = jm·n/(2NS)
  v1=vec2(v1.x*tw.x-v1.y*tw.y,v1.x*tw.y+v1.y*tw.x);o=vec4(wi<NS?v0+v1:v0-v1,0,0);}`;
 // discrete Poisson: the central-difference div∘grad has symbol −Σ sin²(k_a h)/h², so p̂ = −D̂ / Σ sin²(k_a h)/h² is exact
-const FS_SOLVE=HEAD+GRID+CELL+`uniform sampler2D A;uniform float invN;out vec4 o;
-void main(){ivec3 p=cell();vec2 d=F(A,p).xy;vec3 s=sin(6.28318530718*vec3(p)/vec3(N))/H;float lam=dot(s,s);
+const FS_SOLVE=HEAD+GRID+CELL+`uniform sampler2D A,TW;uniform float invN;out vec4 o;
+void main(){ivec3 p=cell();vec2 d=F(A,p).xy;vec3 s=vec3(texelFetch(TW,ivec2(p.x,0),0).y,texelFetch(TW,ivec2(p.y,1),0).y,texelFetch(TW,ivec2(p.z,2),0).y)/H;float lam=dot(s,s);
  o=vec4(lam>1e-7*dot(1./H,1./H)?-d/lam*invN:vec2(0),0,0);}`;
 const FS_PROJ=HEAD+GRID+CELL+`uniform sampler2D V,Pr;out vec4 o;
 void main(){ivec3 p=cell();vec4 v=F(V,p);vec3 g=vec3(F(Pr,p+IX).x-F(Pr,p-IX).x,F(Pr,p+IY).x-F(Pr,p-IY).x,F(Pr,p+IZ).x-F(Pr,p-IZ).x)/(2.*H);
@@ -418,8 +418,12 @@ function create(canvas,opt){opt=opt||{};
   gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_WRAP_S,gl.REPEAT);gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_WRAP_T,gl.REPEAT);gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_WRAP_R,gl.CLAMP_TO_EDGE);
   g.vol={tex:v,three:true};g.volFb=gl.createFramebuffer();
+  // twiddle table: row a holds (cos, sin)(2πm/n_a), m = 0…n_a−1, computed in double precision
+  const tw=new Float32Array(256*3*4);for(let a=0;a<3;a++)for(let m=0;m<g.N[a];m++){tw[4*(a*256+m)]=Math.cos(2*Math.PI*m/g.N[a]);tw[4*(a*256+m)+1]=Math.sin(2*Math.PI*m/g.N[a]);}
+  const tt=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tt);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,256,3,0,gl.RGBA,gl.FLOAT,tw);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);g.TWt={tex:tt};
   const err=gl.getError();if(err===gl.OUT_OF_MEMORY)throw new Error('OUT_OF_MEMORY');return g;}
- function freeGrid(g){if(!g)return;for(const k of ['V','Vt','S','St','Va','Sa','Vb','Sb','C','stat'])freeT(g[k]);gl.deleteTexture(g.vol.tex);gl.deleteFramebuffer(g.volFb);}
+ function freeGrid(g){if(!g)return;for(const k of ['V','Vt','S','St','Va','Sa','Vb','Sb','C','stat'])freeT(g[k]);gl.deleteTexture(g.TWt.tex);gl.deleteTexture(g.vol.tex);gl.deleteFramebuffer(g.volFb);}
  function GU(g){return{N:g.N,TX:g.TX,H:g.hv};}
  E.setGrid=function(level){const old=E.g;let g;try{g=allocGrid(level);}catch(e){if(old)return false;throw e;}
   if(old){use(PR.regrid,Object.assign(GU(g),{Q0:old.V,Q1:old.S,NS:old.N,TXS:old.TX}));draw([g.V,g.S],g.W,g.H);freeGrid(old);}
@@ -437,7 +441,7 @@ function create(canvas,opt){opt=opt||{};
  E.stormData=null;
  E.uniforms=function(){const P=E.P,g=E.g,dt=P.dt;const st=storms(E.pend,P,...g.L);E.stormData=st;
   const lim=E.diffLimit();
-  return{dt,conf:P.conf,rot:P.rot,drag:P.drag,nu:Math.min(P.visc,lim),gb:P.gb,Tamb:P.Tamb,lapse:P.lapse,pr:P.pr,cool:P.cool,kap:Math.min(0.004,lim),
+  return{corC:Math.cos(2*P.rot*dt),corS:Math.sin(2*P.rot*dt),dt,conf:P.conf,rot:P.rot,drag:P.drag,nu:Math.min(P.visc,lim),gb:P.gb,Tamb:P.Tamb,lapse:P.lapse,pr:P.pr,cool:P.cool,kap:Math.min(0.004,lim),
    mob:P.mob,eps2:Math.pow(P.eps*g.hv[0],2),cond:P.cond,Tsat:Tsat(P.pr),kr:P.kr,zE:P.z,bias:P.bias,beta:P.beta,wref:2.0,sig:P.sig,sigy:0.45*g.L[1],inkr:0.12,L:g.L,
    sp:st.flatMap(s=>[s.x,s.y,s.z,s.G]),sa:st.flatMap(s=>[s.ax,s.ay,s.az,s.H])};};
  // explicit diffusion is stable while D dt Σ_a 4/h_a² ≤ 2; limits keep every setting inside that with a 20% margin
@@ -454,8 +458,8 @@ function create(canvas,opt){opt=opt||{};
   E.project();E.frame++;E.simTime+=P.dt;E.yawAcc=(E.yawAcc||0)+P.spin;};
  E.project=function(){const g=E.g,gu=GU(g);
   use(PR.div,Object.assign({},gu,{V:g.V}));draw([g.Vb],g.W,g.H);
-  let a=g.Vb,b=g.Sb;const fft=(sg)=>{for(let ax=0;ax<3;ax++){for(let ns=1;ns<g.N[ax];ns*=2){use(PR.fft,Object.assign({},gu,{A:a,AX:ax,NS:ns,SG:sg}));draw([b],g.W,g.H);[a,b]=[b,a];}}};
-  fft(1);use(PR.solve,Object.assign({},gu,{A:a,invN:1/(g.N[0]*g.N[1]*g.N[2])}));draw([b],g.W,g.H);[a,b]=[b,a];fft(-1);
+  let a=g.Vb,b=g.Sb;const fft=(sg)=>{for(let ax=0;ax<3;ax++){for(let ns=1;ns<g.N[ax];ns*=2){use(PR.fft,Object.assign({},gu,{A:a,TW:g.TWt,AX:ax,NS:ns,SG:sg}));draw([b],g.W,g.H);[a,b]=[b,a];}}};
+  fft(1);use(PR.solve,Object.assign({},gu,{A:a,TW:g.TWt,invN:1/(g.N[0]*g.N[1]*g.N[2])}));draw([b],g.W,g.H);[a,b]=[b,a];fft(-1);
   use(PR.proj,Object.assign({},gu,{V:g.V,Pr:a}));draw([g.Vt],g.W,g.H);[g.V,g.Vt]=[g.Vt,g.V];};
  E.stepParticles=function(){const g=E.g,pp=E.pp,P=E.P;if(!pp)return;
   use(PR.part,Object.assign(GU(g),{Pp:pp.A,Pv:pp.VA,V:g.V,dt:P.dt,tau:P.tau,ptemp:P.ptemp,life:P.plife,birth:P.pbirth,sig:P.sig,bs:P.bspread,sp:(E.stormData||[]).flatMap(s=>[s.x,s.y,s.z,s.G]).concat([0,0,0,0,0,0,0,0,0,0,0,0]).slice(0,12),L:g.L,seed:P.seed,frame:E.frame,PW:pp.PW}));draw([pp.B,pp.VB],pp.PW,pp.PH);
@@ -535,7 +539,7 @@ function create(canvas,opt){opt=opt||{};
  E.readParticles=function(){const pp=E.pp;gl.bindFramebuffer(gl.FRAMEBUFFER,fbo([pp.A]));const a=new Float32Array(pp.PW*pp.PH*4);gl.readPixels(0,0,pp.PW,pp.PH,gl.RGBA,gl.FLOAT,a);
   gl.bindFramebuffer(gl.FRAMEBUFFER,fbo([pp.VA]));const b=new Float32Array(pp.PW*pp.PH*4);gl.readPixels(0,0,pp.PW,pp.PH,gl.RGBA,gl.FLOAT,b);return{x:a,v:b};};
  E.writeParticles=function(x,v){const pp=E.pp;gl.bindTexture(gl.TEXTURE_2D,pp.A.tex);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,pp.PW,pp.PH,gl.RGBA,gl.FLOAT,x);gl.bindTexture(gl.TEXTURE_2D,pp.VA.tex);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,pp.PW,pp.PH,gl.RGBA,gl.FLOAT,v);};
- E.fftTest=function(data,sg){const g=E.g;E.write('Vb',data);let a=g.Vb,b=g.Sb;const gu=GU(g);for(let ax=0;ax<3;ax++)for(let ns=1;ns<g.N[ax];ns*=2){use(PR.fft,Object.assign({},gu,{A:a,AX:ax,NS:ns,SG:sg}));draw([b],g.W,g.H);[a,b]=[b,a];}return E.read(a);};
+ E.fftTest=function(data,sg){const g=E.g;E.write('Vb',data);let a=g.Vb,b=g.Sb;const gu=GU(g);for(let ax=0;ax<3;ax++)for(let ns=1;ns<g.N[ax];ns*=2){use(PR.fft,Object.assign({},gu,{A:a,TW:g.TWt,AX:ax,NS:ns,SG:sg}));draw([b],g.W,g.H);[a,b]=[b,a];}return E.read(a);};
  // snapshot / restore the whole state (tests: compare settings from an identical starting point)
  E.snapshot=function(){return{V:E.read('V'),S:E.read('S'),p:E.readParticles(),pend:JSON.parse(JSON.stringify(E.pend)),frame:E.frame,t:E.simTime,wrms:E.wrms,expo:E.autoExpo,yaw:E.yawAcc||0};};
  E.restore=function(z){E.write('V',z.V);E.write('S',z.S);E.writeParticles(z.p.x,z.p.v);E.pend=JSON.parse(JSON.stringify(z.pend));E.frame=z.frame;E.simTime=z.t;E.wrms=z.wrms;E.autoExpo=z.expo;E.yawAcc=z.yaw;
