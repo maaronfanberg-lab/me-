@@ -115,3 +115,6 @@ The tone curve is hue-preserving, so the palette is not bleached to white. Spect
   The drift stays fixed at 28 nm/s. Its range was not changed further.
 - **Error caught before commit:** a GLSL `//` comment swallowed the statement after it on the same line, the shader failed to compile and the
   app fell back to 2-D. The test harness failed immediately, and no comment now shares a line with following code.
+- **Particle light 2.4 (raised to help the drift control) was a mistake.** Bright particles took over the exposure, and five fluid controls
+  (drag, viscosity, tilt, wander speed, buoyancy) fell under the threshold on CI. Reverted to 1.6, where they passed. The control tests now
+  run on every change, so a balance shift like this is caught.
