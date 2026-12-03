@@ -1,0 +1,64 @@
+name: LOOM Fluid 3D verification
+on:
+  push:
+    paths:
+      - 'apps/loom-fluid-3d.html'
+      - 'tests/loom-fluid-3d-*'
+      - '.github/workflows/loom-fluid-3d-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  physics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            apps/loom-fluid-3d.html
+            tests
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright pillow
+      - name: Physics, numerics, determinism, never-black (GPU shaders on SwiftShader vs CPU float64 reference)
+        env: { OUT: out }
+        run: mkdir -p out && python tests/loom-fluid-3d-verify.py core
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: loom-fluid-3d-physics, path: out }
+
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # fast-acting controls: visible within 30 frames (0.5 s)
+          - steps: 30
+            ids: conf,rot,drag,visc,dt,gam,sig,heat,tilt,pspd,pg,pm,gb,pr,mob,eps,cond,kr,z,bias,beta,ptemp,pglow,psize,streak,phue
+          - steps: 30
+            ids: wglow,sglow,iglow,cloud,spec,film,bloom,disp,expo,zoom,yaw,pitch,spin
+          # slow-acting controls (temperature, phase, particle births and trails): visible within 190 frames (3 s)
+          - steps: 190
+            ids: Tamb,cool,lapse,tau,plife,pbirth,bspread,trail
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            apps/loom-fluid-3d.html
+            tests
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright pillow
+      - name: Every control visibly changes the picture (min vs max from the same state)
+        env: { OUT: out }
+        run: mkdir -p out && python tests/loom-fluid-3d-controls.py ${{ matrix.steps }} ${{ matrix.ids }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'loom-fluid-3d-controls-${{ strategy.job-index }}', path: out }
