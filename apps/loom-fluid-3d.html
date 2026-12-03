@@ -86,11 +86,10 @@ const PARAMS = [
  ['plife','Particle lifetime (s)','Particles',2,60,1,6],
  ['pbirth','Born in the storms','Particles',0,1,0.05,0.85],
  ['bspread','Birth spread','Particles',0.01,1,0.01,0.1],
- ['pglow','Particle light','Particles',0,4,0.05,1.6],
+ ['pglow','Particle light','Particles',0,4,0.05,2.4],
  ['psize','Particle size','Particles',0.5,4,0.1,1.2],
  ['streak','Streak length','Particles',0,8,0.25,3],
  ['trail','Trails','Particles',0,0.97,0.01,0.8],
- ['phue','Colour drift with age (nm/s)','Particles',0,600,2,28],
  ['wglow','Vortex glow','Light',0,4,0.05,1.3],
  ['sglow','Thin-film sheets','Light',0,4,0.05,0.4],
  ['iglow','Storm ink','Light',0,4,0.05,0.8],
@@ -312,7 +311,7 @@ float fold(float t){t=t-2.*floor(t/2.);return t>1.?2.-t:t;}
 void main(){int id=lines==1?gl_VertexID>>1:gl_VertexID,end=lines==1?(gl_VertexID&1):1;ivec2 f=ivec2(id%PW,id/PW);vec4 x4=texelFetch(Pp,f,0),v4=texelFetch(Pv,f,0);vec3 x=x4.xyz;ivec3 c=ivec3(floor(x/H));
  vec4 cw=F(C,c);vec3 u=F(V,c).xyz;float hel=dot(u,cw.xyz)/(length(u)*cw.w+1e-6);float m=min(cw.w/wref,5.);
  float base=(v4.w<2.5?(440.+100.*v4.w):(560.+120.*hel))+150.*(F(S,c).y-.5); // the electrode species c tints what it carries
- float lam=400.+300.*fold((base-400.+spec0+phue*max(x4.w,0.))/300.);vec3 sc=texture(Spec,vec2((lam-380.)/400.,.5)).rgb;
+ float lam=380.+400.*fold((base-380.+spec0+phue*max(x4.w,0.))/400.);vec3 sc=texture(Spec,vec2((lam-380.)/400.,.5)).rgb;
  float fade=clamp(x4.w*2.,0.,1.)*clamp((life*1.6-x4.w)/(.4*life),0.,1.);
  col=sc*bright*wgt*(v4.w<2.5?1.:.3)*(.35+.65*m/5.)*fade;
  vec3 p=x-(1.-float(end))*streak*dt*v4.xyz;
@@ -519,7 +518,7 @@ function create(canvas,opt){opt=opt||{};
    else{gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);}
    gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
    const ps=Math.max(1,P.psize*(E.dpr||1)),lines=P.streak>0.05,area=R.w*R.h,bright=P.pglow*0.3*area/(pp.n*ps*ps)*(1-tr)*(lines?0.5:1);
-   for(const [v,wv] of views){const cm=E.camera(v);use(PR.pts,Object.assign(GU(g),{Pp:pp.A,Pv:pp.VA,V:g.V,C:g.C,S:g.S,Spec:SPEC,PW:pp.PW,lines:lines?1:0,VP:cm.VP,L:g.L,psize:ps,spec0:P.spec,wref:Math.max(E.wrms||1,.3),bright,wgt:wv,streak:P.streak,dt:P.dt,phue:P.phue,life:P.plife}));
+   for(const [v,wv] of views){const cm=E.camera(v);use(PR.pts,Object.assign(GU(g),{Pp:pp.A,Pv:pp.VA,V:g.V,C:g.C,S:g.S,Spec:SPEC,PW:pp.PW,lines:lines?1:0,VP:cm.VP,L:g.L,psize:ps,spec0:P.spec,wref:Math.max(E.wrms||1,.3),bright,wgt:wv,streak:P.streak,dt:P.dt,phue:28,life:P.plife}));
     gl.bindFramebuffer(gl.FRAMEBUFFER,fbo([R.pacc]));gl.drawBuffers([gl.COLOR_ATTACHMENT0]);gl.viewport(0,0,R.w,R.h);
     const offs=cm.world?[-1,0,1].flatMap(i=>[-1,0,1].map(k=>[i*g.L[0],0,k*g.L[2]])):[[0,0,0]];
     for(const o of offs){gl.uniform3fv(cur.u.toff.loc,o);if(lines)gl.drawArrays(gl.LINES,0,2*pp.n);else gl.drawArrays(gl.POINTS,0,pp.n);}}

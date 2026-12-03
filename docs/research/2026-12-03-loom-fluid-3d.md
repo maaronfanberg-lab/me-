@@ -109,3 +109,9 @@ The default palette is measured from reference photos he supplied:
 - **Near-neutral iris pixels:** silver #cbd2de.
 
 The tone curve is hue-preserving, so the palette is not bleached to white. Spectral colour remains as an option.
+- **Colour drift with age was removed as a control.** With the Iris palette (low chroma), changing it from 0 to its maximum moved the
+  picture by only 0.92/255 mean and 1.8% of pixels, under the visible threshold. It failed on CI with maxima of 120 and 600 nm/s and failed locally at 200. It passed only once,
+  locally at 300 nm/s, by a hair (2.2% of pixels against the 2% threshold).
+  The drift stays fixed at 28 nm/s. Its range was not changed further.
+- **Error caught before commit:** a GLSL `//` comment swallowed the statement after it on the same line, the shader failed to compile and the
+  app fell back to 2-D. The test harness failed immediately, and no comment now shares a line with following code.
