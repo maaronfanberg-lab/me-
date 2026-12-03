@@ -77,10 +77,10 @@ const PARAMS = [
  ['mob','Phase mobility M','Phase field',0,3,0.05,0.7],
  ['eps','Interface width (cells)','Phase field',0.6,2.4,0.05,1.1],
  ['cond','Condensation pull κ','Phase field',0,2,0.05,0.35],
- ['kr','Reaction rate k','Chemistry',0,6,0.1,1.2],
+ ['kr','Reaction rate k','Chemistry',0,6,0.1,2],
  ['z','Electrons z','Chemistry',1,8,1,2],
  ['bias','Electrode bias','Chemistry',-3,3,0.1,0],
- ['beta','Spin → voltage β','Chemistry',0,4,0.1,1.4],
+ ['beta','Spin → voltage β','Chemistry',0,8,0.1,1.4],
  ['tau','Particle inertia τ','Particles',0,0.6,0.01,0.05],
  ['ptemp','Thermal jitter T','Particles',0,0.05,0.0005,0.0005],
  ['plife','Particle lifetime (s)','Particles',2,60,1,8],
@@ -288,7 +288,7 @@ const FS_VOL=HEAD+GRID+`uniform sampler2D V,S,C,Spec,Film;uniform int layer;unif
 vec3 spec(float l){return texture(Spec,vec2(clamp((l-380.)/400.,0.,1.),.5)).rgb;}
 void main(){ivec3 p=ivec3(int(gl_FragCoord.x),layer,int(gl_FragCoord.y));vec4 c=F(C,p);vec4 v4=F(V,p);vec3 u=v4.xyz;float th=v4.w;vec4 s=F(S,p);
  float m=c.w/wref,hel=dot(u,c.xyz)/(length(u)*c.w+1e-6);
- float mc=max(m-2.,0.);vec3 e=wglow*.35*spec(560.+150.*hel+spec0)*(mc*mc/(1.+.08*mc*mc));
+ float mc=max(m-2.,0.);vec3 e=wglow*.35*spec(560.+110.*hel+160.*(s.y-.5)+spec0)*(mc*mc/(1.+.08*mc*mc)); // hue: helicity + the electrode species c
  vec3 gp=vec3(F(S,p+IX).x-F(S,p-IX).x,F(S,p+IY).x-F(S,p-IY).x,F(S,p+IZ).x-F(S,p-IZ).x)*.5;float sh=dot(gp,gp);
  e+=sglow*.9*sh*texture(Film,vec2(clamp(film0*(.35+1.3*s.y+.4*tanh(3.*th))/1500.,0.,1.),.5)).rgb;
  e+=iglow*.15*s.z/(1.+s.z)*spec(470.-160.*hel+spec0);
@@ -307,11 +307,11 @@ void main(){vec3 d=normalize(rd);vec3 b=L*.5;float t0,t1;
    vec4 s=texture(Vol,vec3(x.x/L.x+.5,x.z/L.z+.5,x.y/L.y+.5));float fog=world>.5?exp(-t/(2.5*L.x)):1.;
    col+=tr*s.rgb*ds*fog;tr*=exp(-s.a*ds);}}
  o=vec4(col*wgt,tr*wgt);}`;
-const VS_PTS=HEAD+GRID+`uniform sampler2D Pp,Pv,V,C,Spec;uniform int PW,lines;uniform mat4 VP;uniform vec3 L,toff;uniform float psize,spec0,wref,bright,wgt,streak,dt,phue,life;out vec3 col;
+const VS_PTS=HEAD+GRID+`uniform sampler2D Pp,Pv,V,C,S,Spec;uniform int PW,lines;uniform mat4 VP;uniform vec3 L,toff;uniform float psize,spec0,wref,bright,wgt,streak,dt,phue,life;out vec3 col;
 float fold(float t){t=t-2.*floor(t/2.);return t>1.?2.-t:t;}
 void main(){int id=lines==1?gl_VertexID>>1:gl_VertexID,end=lines==1?(gl_VertexID&1):1;ivec2 f=ivec2(id%PW,id/PW);vec4 x4=texelFetch(Pp,f,0),v4=texelFetch(Pv,f,0);vec3 x=x4.xyz;ivec3 c=ivec3(floor(x/H));
  vec4 cw=F(C,c);vec3 u=F(V,c).xyz;float hel=dot(u,cw.xyz)/(length(u)*cw.w+1e-6);float m=min(cw.w/wref,5.);
- float base=v4.w<2.5?(440.+100.*v4.w):(560.+120.*hel);
+ float base=(v4.w<2.5?(440.+100.*v4.w):(560.+120.*hel))+150.*(F(S,c).y-.5); // the electrode species c tints what it carries
  float lam=400.+300.*fold((base-400.+spec0+phue*max(x4.w,0.))/300.);vec3 sc=texture(Spec,vec2((lam-380.)/400.,.5)).rgb;
  float fade=clamp(x4.w*2.,0.,1.)*clamp((life*1.6-x4.w)/(.4*life),0.,1.);
  col=sc*bright*wgt*(v4.w<2.5?1.:.3)*(.35+.65*m/5.)*fade;
@@ -519,7 +519,7 @@ function create(canvas,opt){opt=opt||{};
    else{gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);}
    gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
    const ps=Math.max(1,P.psize*(E.dpr||1)),lines=P.streak>0.05,area=R.w*R.h,bright=P.pglow*0.3*area/(pp.n*ps*ps)*(1-tr)*(lines?0.5:1);
-   for(const [v,wv] of views){const cm=E.camera(v);use(PR.pts,Object.assign(GU(g),{Pp:pp.A,Pv:pp.VA,V:g.V,C:g.C,Spec:SPEC,PW:pp.PW,lines:lines?1:0,VP:cm.VP,L:g.L,psize:ps,spec0:P.spec,wref:Math.max(E.wrms||1,.3),bright,wgt:wv,streak:P.streak,dt:P.dt,phue:P.phue,life:P.plife}));
+   for(const [v,wv] of views){const cm=E.camera(v);use(PR.pts,Object.assign(GU(g),{Pp:pp.A,Pv:pp.VA,V:g.V,C:g.C,S:g.S,Spec:SPEC,PW:pp.PW,lines:lines?1:0,VP:cm.VP,L:g.L,psize:ps,spec0:P.spec,wref:Math.max(E.wrms||1,.3),bright,wgt:wv,streak:P.streak,dt:P.dt,phue:P.phue,life:P.plife}));
     gl.bindFramebuffer(gl.FRAMEBUFFER,fbo([R.pacc]));gl.drawBuffers([gl.COLOR_ATTACHMENT0]);gl.viewport(0,0,R.w,R.h);
     const offs=cm.world?[-1,0,1].flatMap(i=>[-1,0,1].map(k=>[i*g.L[0],0,k*g.L[2]])):[[0,0,0]];
     for(const o of offs){gl.uniform3fv(cur.u.toff.loc,o);if(lines)gl.drawArrays(gl.LINES,0,2*pp.n);else gl.drawArrays(gl.POINTS,0,pp.n);}}

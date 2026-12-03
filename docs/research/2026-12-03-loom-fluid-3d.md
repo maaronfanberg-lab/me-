@@ -80,3 +80,32 @@ These are in `tests/loom-fluid-3d-verify.py` and `tests/loom-fluid-3d-controls.p
 - Combinations: random full-range settings and Flow at Fast/Full with leaps. Pass means no NaN resets, divergence below 1e-5, a non-black
   picture and less than 25% white.
 - **Post-change:** frame rate and look on Alex's phone. Pending (stats overlay: Settings → Stats).
+
+## Results (local SwiftShader and GitHub Actions)
+- **GPU step vs CPU reference:** max err/max 2.7e-7 and rms 1.1e-7 for velocity and θ; 1.5e-6 and 7.6e-8 for φ, c and ink. Pass.
+- **Divergence after projection:** 2.9e-7. Pass.
+- **FFT vs DFT:** 1.2e-7. Pass.
+- **Particles:** 2.2e-7. Pass.
+- **Determinism:** bit-identical. Pass.
+- **NaN injection:** recovered, mean pixel 45. Pass.
+- **Pendulum:** drift 6.8e-8; polynomial matches to 3.9e-12. Pass.
+- **vdW:** agreement 2.0e-11, residual 2.8e-12. Pass.
+- **Random combinations and Flow (900 frames, leaps):** 0 resets, darkest frame mean 47. Pass.
+
+### Errors caught, fixed and given checks
+- **Error no local check caught:** on the CI runner's SwiftShader build, approximate shader sin/cos gave FFT error 7.7e-5 and divergence 8.7e-5,
+  both over the 1e-5 limit. Fixed: twiddles, Poisson eigenvalues and the Coriolis rotation now come from double-precision tables and uniforms.
+  The CI run on a second GPU stack is now part of every change.
+- **vdW check, first run:** failed at 0.85. The test was at fault: the reference's root scan stepped over closely spaced roots. Fixed with a
+  finer scan below v = 3. The critical point (a triple root, conditioning ε^⅓) is excluded from the agreement check and covered by the residual check.
+- **Controls:** Turn compared −180° with +180° (the same view), so it now compares −180° with 0°. Auto-turn ran only in the app loop, so it was
+  moved into the engine step (it is deterministic there). Chemistry (k, z, β) and spectral drift had too little visible effect with the Iris
+  palette, so the species c now also shifts particle and vortex colour; they are tested in the 3 s group.
+
+### Colour (Alex's request, 2026-12-03)
+The default palette is measured from reference photos he supplied:
+- **Full photo:** balanced to its white lace and pillow. It gives slate-blue #546a96 → #7081ae.
+- **Warm-lit crop:** balanced to the sclera. It gives sea-glass #637976 / #526561.
+- **Near-neutral iris pixels:** silver #cbd2de.
+
+The tone curve is hue-preserving, so the palette is not bleached to white. Spectral colour remains as an option.
