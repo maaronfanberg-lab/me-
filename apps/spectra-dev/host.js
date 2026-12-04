@@ -1,7 +1,6 @@
 // ===== SPECTRA host: time-domain FX graph, sample analysis, offline render =====
 function seeded(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 // WebAudio biquad: lowpass/highpass Q is a resonance peak in dB; bandpass Q is a true Q
-function filtQ(P){return P.type===1?0.5*Math.pow(40,P.res):P.res*24;}
 function dbToG(d){return Math.pow(10,d/20);}
 // Builds master FX chain between input node and ctx.destination. Disabled FX are not in the graph at all.
 function buildFX(ctx,input,patch,old){
@@ -42,10 +41,15 @@ function buildFX(ctx,input,patch,old){
   const lim=mk(ctx.createDynamicsCompressor());lim.threshold.value=-2;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=0.001;lim.release.value=0.08;
   const clip=mk(ctx.createWaveShaper());const n=4096,c=new Float32Array(n);for(let i=0;i<n;i++){const x=(i/(n-1)*2-1)*1.5;const ax=Math.abs(x);c[i]=ax<0.9?x:Math.sign(x)*(0.9+0.1*Math.tanh((ax-0.9)/0.1));}clip.curve=c;
   cur.connect(lim);lim.connect(clip);clip.connect(ctx.destination);
-  return {live,teardown(){try{input.disconnect();}catch(e){}for(const n of nodes){try{n.disconnect();}catch(e){}try{if(n.stop)n.stop();}catch(e){}}}};
+  // engine-driven modulation of FX AudioParams (output 1 of the worklet node carries the values)
+  const fed=new Set();const plan=fxModPlan(patch);
+  if(plan.length&&input.numberOfOutputs>1){const sp=mk(ctx.createChannelSplitter(FX_CH));input.connect(sp,1);
+    for(const p of plan)for(const f of p.feeds){const L=live[p.k];if(!L)continue;const obj=f.node.split('.').reduce((o,x)=>o&&o[x],L);const prm=obj&&obj[f.param];if(!prm)continue;prm.cancelScheduledValues(0);prm.value=0;sp.connect(prm,f.ch);fed.add(p.k+':'+f.node+':'+f.param);}}
+  return {live,fed,planSig:JSON.stringify(plan.map(p=>p.key)),teardown(){try{input.disconnect();}catch(e){}for(const n of nodes){try{n.disconnect();}catch(e){}try{if(n.stop)n.stop();}catch(e){}}}};
 }
 // live parameter update without rebuilding (returns false if a rebuild is needed)
-function updateFX(ctx,G,k,P){const L=G&&G.live[k];if(!L)return false;const t=ctx.currentTime,s=(p,v)=>p.setTargetAtTime(v,t,0.02);
+function updateFX(ctx,G,k,P){const L=G&&G.live[k];if(!L)return false;const t=ctx.currentTime;const fedP=new Set();for(const key of G.fed||[]){const [kk,node,param]=key.split(':');if(kk===k){const o=node.split('.').reduce((o,x)=>o&&o[x],L);if(o)fedP.add(o[param]);}}
+  const s=(p,v)=>{if(!fedP.has(p))p.setTargetAtTime(v,t,0.02);};
   if(L.d&&P.mix!==undefined){s(L.d.dry.gain,1-P.mix);s(L.d.wet.gain,P.mix);}
   if(k==='filter'){s(L.b.frequency,P.cut);s(L.b.Q,filtQ(P));L.b.type=['lowpass','bandpass','highpass'][P.type];return true;}
   if(k==='eq'){s(L.a.frequency,P.f1);s(L.a.gain,P.g1);s(L.b.frequency,P.f2);s(L.b.gain,P.g2);return true;}
@@ -81,9 +85,8 @@ async function renderOffline(patch,events,dur,opts){
   opts=opts||{};const sr=opts.sr||48000;const ctx=new OfflineAudioContext(2,Math.ceil(sr*dur),sr);
   await ctx.audioWorklet.addModule(workletURL());
   const ev=events.map(e=>Object.assign({},e,{f:Math.round(e.t*sr/128)*128}));
-  const node=new AudioWorkletNode(ctx,'spectra',{numberOfInputs:0,outputChannelCount:[2],processorOptions:{patch:JSON.parse(JSON.stringify(patch)),events:ev,report:false,samples:opts.samples,rawDistort:opts.rawDistort,simLoad:opts.simLoad}});
-  let G=null;if(opts.raw)node.connect(ctx.destination);else G=buildFX(ctx,node,patch,null);
-  const fm=new FxMod(patch,sr);if(G&&fm.routes.length){const step=1024;for(let f=step;f<ctx.length;f+=step){const t=f/sr;ctx.suspend(t).then(()=>{fm.advanceTo(Math.floor(f/128));const o=fm.apply();for(const k in o)updateFX(ctx,G,k,o[k]);ctx.resume();});}}
+  const node=new AudioWorkletNode(ctx,'spectra',{numberOfInputs:0,numberOfOutputs:2,outputChannelCount:[2,FX_CH],processorOptions:{patch:JSON.parse(JSON.stringify(patch)),events:ev,report:false,samples:opts.samples,rawDistort:opts.rawDistort,simLoad:opts.simLoad}});
+  if(opts.raw)node.connect(ctx.destination,0);else buildFX(ctx,node,patch,null);
   const b=await ctx.startRendering();return {L:b.getChannelData(0),R:b.getChannelData(1),sr};
 }
 // ---- wavetable import: consecutive single-cycle frames (default 2048 samples) -> harmonic magnitudes ----
@@ -93,18 +96,4 @@ function analyzeWavetable(buf,frame,H){
   for(let f=0;f<F;f++){const s=f*N;for(let h=1;h<=H;h++){let re=0,im=0;const om=2*Math.PI*h/N;for(let i=0;i<N;i++){re+=x[s+i]*Math.cos(om*i);im-=x[s+i]*Math.sin(om*i);}frames[f*H+h-1]=2*Math.hypot(re,im)/N;}}
   let mx=0;for(const v of frames)if(v>mx)mx=v;if(mx>0)for(let i=0;i<frames.length;i++)frames[i]*=0.8/mx;
   return {f0:0,H,hop:0,frames,F,N};
-}
-// ---- master-FX modulation by global sources (same math as the engine's global modulators, block-synchronous) ----
-class FxMod{
-  constructor(patch,sr){this.p=patch;this.sr=sr;this.b=0;this.ph=[0,0];this.sys='';this.cs=null;this.acc=0;this.vals=new Float64Array(MOD_SOURCES.length);this.routes=(patch.routes||[]).filter(r=>/^fx\./.test(r.tgt)&&r.on!==0&&GLOBAL_SOURCES.includes(r.src));}
-  advanceTo(block){const M=this.p.mods,dt=128/this.sr,seed=this.p.master.seed|0;
-    while(this.b<block){this.b++;for(let k=0;k<2;k++)this.ph[k]+=M['lfo'+(k+1)].rate*dt;
-      const cs=CHAOS_P.system.opts[M.chaos.system];if(cs!==this.sys){this.sys=cs;this.cs=Float64Array.from(SYS[cs].ic);for(let i=0;i<2000;i++)rk4(SYS[cs],this.cs);}
-      this.acc+=M.chaos.speed*2;while(this.acc>=1){rk4(SYS[cs],this.cs);this.acc-=1;}}
-    const v=this.vals;const lfo=(P,ph,k)=>{const f=ph-Math.floor(ph);switch(P.shape){case 0:return Math.sin(2*Math.PI*f);case 1:return 1-4*Math.abs(f-0.5);case 2:return 2*f-1;case 3:return f<0.5?1:-1;default:return hash32(seed+k*31,Math.floor(ph),5,5)*2-1;}};
-    v[2]=lfo(M.lfo1,this.ph[0],0);v[3]=lfo(M.lfo2,this.ph[1],1);v[4]=this.cs?lim(norm3(this.sys,this.cs,M.chaos.axis)):0;v[6]=smoothNoise(this.b*dt*M.noise.rate,seed+17);v[12]=M.macro1.value;v[13]=M.macro2.value;return v;}
-  // effective FX params for the current source values
-  apply(){const out={};const acc={};for(const r of this.routes){acc[r.tgt]=(acc[r.tgt]||0)+r.amt*this.vals[MOD_SOURCES.indexOf(r.src)];}
-    for(const path in acc){const [,k,pn]=path.split('.');const spec=AFX[k]&&AFX[k].p[pn];if(!spec||!this.p.fx[k].on)continue;if(!out[k])out[k]=Object.assign({},this.p.fx[k]);out[k][pn]=fromNorm(spec,toNorm(spec,this.p.fx[k][pn])+acc[path]);}
-    return out;}
 }

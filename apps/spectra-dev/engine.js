@@ -53,14 +53,18 @@ class Spectra extends AudioWorkletProcessor{
       if(L.gen.type==='formula')c.fn=self.mkfn(L.gen.expr||'1/h');
       if(L.gen.type==='sample'||L.gen.type==='wavetable')c.sid=L.gen.sampleId;
       if(L.gen.type==='module')c.sub=depth<3?(L.gen.layers||[]).filter(S=>S.on!==0&&!S.mute).map((S,si)=>Object.assign(compileLayer(S,`${base}.gen.layers.${si}`,top,depth+1),{si})):[];
-      (L.fx||[]).forEach((F,fi)=>{if(!F.on)return;const s=FX_TYPES[F.type].p;const f={type:F.type,p:{}};
-        for(const k in s)f.p[k]=s[k].opts?F[k]:idx[`${base}.fx.${fi}.${k}`];
-        if(F.type==='ffx')f.fn=self.mkfn(F.expr||'a');c.fx.push(f);});
+      const compileFx=(F,path)=>{const s=FX_TYPES[F.type].p;const f={type:F.type,p:{}};for(const k in s)f.p[k]=s[k].opts?F[k]:idx[`${path}.${k}`];
+        if(F.type==='ffx')f.fn=self.mkfn(F.expr||'a');
+        if(F.type==='chain')f.sub=(F.chain||[]).map((G,ci)=>G.on&&G.type!=='chain'?compileFx(G,`${path}.chain.${ci}`):null).filter(Boolean);return f;};
+      (L.fx||[]).forEach((F,fi)=>{if(F.on)c.fx.push(compileFx(F,`${base}.fx.${fi}`));});
       return c;};
     this.layers=patch.layers.map((L,li)=>Object.assign(compileLayer(L,`layers.${li}`,li,0),{li,on:!!L.on,audible:!!L.on&&!L.mute&&(!anySolo||L.solo)}));
     const M=patch.master;this.poly=M.poly;this.mono=M.mono===1;this.glide=M.glide;this.a4=M.a4;this.tuning=M.tuning;this.root=M.root;
     this.budget=M.budget;this.guard=M.guard===1;this.seed=M.seed|0;this.vol=Math.pow(10,M.vol/20);
     this.mods=patch.mods;this.arpP=patch.arp;
+    // master-FX modulation plan (same function as the host graph)
+    this.fxPlan=fxModPlan(patch).map(p=>{const spec=AFX[p.k].p[p.pn];const rs=[];for(const r of patch.routes)if(r.tgt===`fx.${p.k}.${p.pn}`&&r.on!==0){const s=MOD_SOURCES.indexOf(r.src);if(s>=0)rs.push({s,amt:r.amt,g:GLOBAL_SOURCES.includes(r.src),gm:r.gmode|0});}
+      return {key:p.key,pn:p.pn,spec,P:patch.fx[p.k],feeds:p.feeds.map(f=>Object.assign({},f)),rs};});
     for(const v of this.voices)this.ensureVoice(v);
   }
   mkfn(src){const c=compileExpr(src);if(!c.ok)return null;try{return new Function(...F_VARS,'_lim','_nz','_fr','return +('+c.js+');');}catch(e){return null;}}
@@ -119,6 +123,7 @@ class Spectra extends AudioWorkletProcessor{
     const cs=CHAOS_P.system.opts[M.chaos.system];if(cs!==this.chaosSys){this.chaosSys=cs;this.chaosS=Float64Array.from(SYS[cs].ic);for(let i=0;i<2000;i++)rk4(SYS[cs],this.chaosS);}
     this.chaosAcc+=M.chaos.speed*2;while(this.chaosAcc>=1){rk4(SYS[cs],this.chaosS);this.chaosAcc-=1;}
     const chaosV=lim(norm3(cs,this.chaosS,M.chaos.axis));
+    const lf0=[0,1].map(k=>{const P=M['lfo'+(k+1)];return this.lfoVal(P.shape,frac(this.lfoPhase[k]),this.seed+k*31,Math.floor(this.lfoPhase[k]));});
     const noiseV=smoothNoise(this.gtime*M.noise.rate,this.seed+17);
     const cx=lim(norm3(cs,this.chaosS,0)),cy=lim(norm3(cs,this.chaosS,1)),cz=lim(norm3(cs,this.chaosS,2));
     this.cx=cx;this.cy=cy;this.cz=cz;
@@ -156,6 +161,7 @@ class Spectra extends AudioWorkletProcessor{
       else if(v.rel&&v.relT>0.004&&(gmax<1e-4||!alive))this.voices.splice(vi,1);
     }
     const g=this.vol;for(let i=0;i<N;i++){oL[i]*=g;if(oR!==oL)oR[i]*=g;}
+    this.fxOut(outputs[1],N,lf0,chaosV,noiseV);
     this.frame+=N;
     // load + guard
     const t1=Date.now();this.busy+=t1-t0;if(!this.lastWall)this.lastWall=t1;
@@ -178,6 +184,16 @@ class Spectra extends AudioWorkletProcessor{
       else ar.pos=0;
       ar.step++;ar.next+=step;if(ar.next<ar.t-step)ar.next=ar.t;
     }
+  }
+  fxOut(out,N,lf0,chaosV,noiseV){
+    if(!out)return;for(let c=0;c<out.length;c++)out[c].fill(0);if(!this.fxPlan||!this.fxPlan.length)return;
+    const M=this.mods;const gv=[0,0,lf0[0],lf0[1],chaosV,0,noiseV,0,0,0,0,0,M.macro1.value,M.macro2.value];const vs=this.voices;this.fxv={};
+    for(const p of this.fxPlan){let acc=0;
+      for(const r of p.rs){let x=0;if(r.g)x=gv[r.s];else if(vs.length){if(r.gm===0)x=vs[vs.length-1].src?vs[vs.length-1].src[r.s]:0;else{let a=r.gm===2?1e9:r.gm===1?-1e9:0,w=0;
+          for(const v of vs){const y=v.src?v.src[r.s]:0;if(r.gm===1)a=Math.max(a,y);else if(r.gm===2)a=Math.min(a,y);else if(r.gm===3){a+=y;w++;}else{a+=y*v.vel;w+=v.vel;}}x=r.gm<=2?a:(w>0?a/w:0);}}
+        acc+=r.amt*x;}
+      const val=fromNorm(p.spec,toNorm(p.spec,p.P[p.pn!==undefined?p.pn:p.key.split('.')[1]])+acc);this.fxv['fx.'+p.key]=val;
+      for(const f of p.feeds){const target=f.fn(val,p.P);const ch=out[f.ch];if(!ch)continue;const a=f.prev===undefined?target:f.prev;const d=(target-a)/N;for(let i=0;i<N;i++)ch[i]=a+d*(i+1);f.prev=target;}}
   }
   // ---------- spectrum construction ----------
   buildLayer(v,c,st,eff,dt,inMod){
@@ -271,6 +287,13 @@ class Spectra extends AudioWorkletProcessor{
       // resonator: this layer's spectrum is the cavity (envelope); the source layer's partials excite it
       st.n=n;const eb=envBuild(st,f0,ENVBUF);const mx=p('mix');const rr=(ss.f0||f0)/f0;for(let k=0;k<n;k++)A[k]*=1-mx;let m=n;
       for(let k=0;k<ss.n&&m<MAXCAP;k++){const r=ss.R[k]*rr;R[m]=r;A[m]=mx*ss.A[k]*envAt(eb,f0*r);PN[m]=ss.PN[k];H[m]=ss.H[k];m++;}return m;}
+    case 'chain':{const w=p('wet');if(w<=0)return n;
+      if(w>=1){for(const sf of f.sub)n=this.applyFx(sf,v,c,st,eff,n,f0,dt);return n;}
+      // partial blend: dry copy at (1-w), processed copy at w
+      const m0=n;const keep=st.chainBuf||(st.chainBuf={R:new Float64Array(MAXCAP),A:new Float64Array(MAXCAP),PN:new Float64Array(MAXCAP),H:new Float64Array(MAXCAP)});
+      keep.R.set(R.subarray(0,m0));keep.A.set(A.subarray(0,m0));keep.PN.set(PN.subarray(0,m0));keep.H.set(H.subarray(0,m0));
+      for(const sf of f.sub)n=this.applyFx(sf,v,c,st,eff,n,f0,dt);for(let k=0;k<n;k++)A[k]*=w;
+      for(let k=0;k<m0&&n<MAXCAP;k++){R[n]=keep.R[k];A[n]=keep.A[k]*(1-w);PN[n]=keep.PN[k];H[n]=keep.H[k];n++;}return n;}
     case 'gain':{const gg=Math.pow(10,p('db')/20);for(let k=0;k<n;k++)A[k]*=gg;return n;}
     case 'ffx':{const fn=f.fn;if(!fn)return n;for(let k=0;k<n;k++){let a=0;try{a=fn(H[k],A[k],v.time,this.gtime,v.relT,f0*R[k],v.vel,v.note,(v.note-60)/60,this.curVi,this.voices.length,hash32(this.seed,v.id,c.li,k+5000),this.cx,this.cy,this.cz,this.mods.macro1.value,this.mods.macro2.value,lim,smoothNoise,frac);}catch(e){a=0;}A[k]=isFinite(a)?lim(a):0;}return n;}
     }
@@ -302,7 +325,7 @@ class Spectra extends AudioWorkletProcessor{
     const nv=this.voices[this.voices.length-1];let mv=null,sv=null;
     if(nv){mv={};for(const r of this.routes)mv[r.i]=nv.eff[r.i];sv=Array.from(nv.src||[]);}
     else{sv=Array.from(this.srcNow||[]);}
-    this.port.postMessage({type:'report',spec:buf,load:this.load,voices:this.voices.length,partials:this.lastTotal||0,scale:this.scaleUsed||1,guard:this.guardScale,mv,sv,chaos:[this.cx,this.cy,this.cz]},[buf.buffer]);
+    this.port.postMessage({type:'report',fxv:this.fxv||{},spec:buf,load:this.load,voices:this.voices.length,partials:this.lastTotal||0,scale:this.scaleUsed||1,guard:this.guardScale,mv,sv,chaos:[this.cx,this.cy,this.cz]},[buf.buffer]);
   }
 }
 registerProcessor('spectra',Spectra);

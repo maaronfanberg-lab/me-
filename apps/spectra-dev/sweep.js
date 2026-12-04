@@ -55,7 +55,10 @@ async function runSweep(){const all=[];const push=a=>{for(const x of a)all.push(
     else push(await sweepContext('gen '+g,P0(g,pre),'layers',{only:(l,w)=>w==='Generator'}));}
   push(await sweepContext('layer',P0('basic'),'layers',{only:(l,w)=>w.startsWith('Layer')}));
   const two=P0('basic',p=>{p.layers.push(newLayer('zeta'));});push(await sweepToggles('layer toggles (2 layers)',two,'layers',{only:(l,w)=>w.startsWith('Layer')}));
-  for(const f in FX_TYPES){if(f==='ffx'||f==='sidechain'||f==='resonator')continue;const p=P0('basic',p=>{p.layers[0].fx=[newFx(f)];});push(await sweepContext('spectral '+f,p,'layers',{only:(l,w)=>w.indexOf(FX_TYPES[f].label)>=0}));push(await sweepToggles('spectral '+f,p,'layers',{only:(l,w)=>w.indexOf(FX_TYPES[f].label)>=0}));}
+  for(const f in FX_TYPES){if(f==='ffx'||f==='sidechain'||f==='resonator'||f==='chain')continue;const p=P0('basic',p=>{p.layers[0].fx=[newFx(f)];});push(await sweepContext('spectral '+f,p,'layers',{only:(l,w)=>w.indexOf(FX_TYPES[f].label)>=0}));push(await sweepToggles('spectral '+f,p,'layers',{only:(l,w)=>w.indexOf(FX_TYPES[f].label)>=0}));}
+  {const p=P0('basic',p=>{p.layers[0].fx=[Object.assign(newFx('chain'),{chain:[Object.assign(newFx('stretch'),{amt:0.06}),Object.assign(newFx('filter'),{cut:3000})]})];});
+   push(await sweepContext('spectral chain',p,'layers',{only:(l,w)=>/Effect module|^1\.\d/.test(w)}));push(await sweepToggles('spectral chain',p,'layers',{only:(l,w)=>/Effect module|^1\.\d/.test(w)}));}
+  {const p=P0('basic',p=>{p.fx.filter.on=1;p.fx.filter.cut=800;p.routes=[{src:'vel',tgt:'fx.filter.cut',amt:0.3,on:1,gmode:0}];});push(await sweepContext('fx route global mode',p,'mod',{only:(l,w)=>l.startsWith('voices')||l.startsWith('amt'),ev:[{t:0,type:'on',note:57,vel:1},{t:0.4,type:'on',note:64,vel:0.2},{t:1.0,type:'off',note:64}]}));}
   const mp=P0('basic',p=>{p.routes=['env2','lfo1','lfo2','chaos','mseg','noise','vel','key','rand','macro1','macro2'].map((s,i)=>({src:s,tgt:'layers.0.pitch',amt:0.08,on:1}));p.mods.macro1.value=0.4;p.mods.macro2.value=0.6;
     p.fx.filter.on=1;p.fx.filter.cut=1200;p.routes.push({src:'lfo2',tgt:'fx.filter.cut',amt:0.3,on:1},{src:'macro2',tgt:'routes.1.amt',amt:0.3,on:1});});
   push(await sweepContext('mod',mp,'mod',{}));push(await sweepToggles('mod routes',mp,'mod',{}));

@@ -30,7 +30,8 @@ const FX_TYPES={
   gain:{label:'Amplitude',p:{db:P(-36,12,-6,{unit:'dB'})}},
   sidechain:{label:'SidechainFilter',p:{src:P(1,6,1,{int:1}),depth:P(0,1,1)}},
   resonator:{label:'Resonator',p:{src:P(1,6,1,{int:1}),mix:P(0,1,1)}},
-  ffx:{label:'Formula FX',p:{}}
+  ffx:{label:'Formula FX',p:{}},
+  chain:{label:'Effect module',p:{wet:P(0,1,1)}}
 };
 const LAYER_P={vol:P(-60,6,-6,{unit:'dB'}),pan:P(-1,1,0),pitch:P(-24,24,0,{unit:'st'}),oct:P(-3,3,0,{int:1}),semi:P(-12,12,0,{int:1}),cents:P(-100,100,0,{unit:'c'}),velsens:P(0,48,24,{unit:'dB'}),keytrack:O(['off','on'],1),env:O(['env1','env2','none'],0)};
 const ENV_P={a:P(1,10000,8,{log:1,unit:'ms'}),d:P(1,20000,400,{log:1,unit:'ms'}),s:P(0,1,0.7),r:P(1,20000,500,{log:1,unit:'ms'})};
@@ -71,7 +72,8 @@ function layerTargets(L,base,lab,out,depth){
   for(const k of ['vol','pan','pitch','cents','velsens'])out.push({path:`${base}.${k}`,spec:LAYER_P[k],label:`${lab} ${k}`});
   const g=GEN_TYPES[L.gen.type].p;
   for(const k in g)if(!g[k].opts)out.push({path:`${base}.gen.${k}`,spec:g[k],label:`${lab} ${L.gen.type}.${k}`});
-  (L.fx||[]).forEach((F,fi)=>{const s=FX_TYPES[F.type].p;for(const k in s)if(!s[k].opts)out.push({path:`${base}.fx.${fi}.${k}`,spec:s[k],label:`${lab} fx${fi+1} ${F.type}.${k}`});});
+  (L.fx||[]).forEach((F,fi)=>{const s=FX_TYPES[F.type].p;for(const k in s)if(!s[k].opts)out.push({path:`${base}.fx.${fi}.${k}`,spec:s[k],label:`${lab} fx${fi+1} ${F.type}.${k}`});
+    if(F.type==='chain')(F.chain||[]).forEach((G,ci)=>{const g=FX_TYPES[G.type].p;for(const k in g)if(!g[k].opts)out.push({path:`${base}.fx.${fi}.chain.${ci}.${k}`,spec:g[k],label:`${lab} fx${fi+1}·${ci+1} ${G.type}.${k}`});});});
   if(L.gen.type==='module'&&depth<3)(L.gen.layers||[]).forEach((S,si)=>layerTargets(S,`${base}.gen.layers.${si}`,`${lab}·m${si+1}`,out,depth+1));
 }
 function targetList(patch){const out=[];patch.layers.forEach((L,li)=>layerTargets(L,`layers.${li}`,`L${li+1}`,out,0));return out;}
@@ -105,3 +107,18 @@ function compileExpr(src){
   try{new Function(...F_VARS,'_lim','_nz','_fr','return +('+out+');');}catch(e){return {ok:0,err:'syntax: '+e.message};}
   return {ok:1,js:out};
 }
+
+// ---- master-FX modulation feeds: the engine computes each modulated AudioParam value per block and sends it on its 2nd output ----
+function filtQ(P){return P.type===1?0.5*Math.pow(40,P.res):P.res*24;}
+const GMODES=['latest','max','min','average','vel-weighted'];
+const _mix=[['d.dry','gain',v=>1-v],['d.wet','gain',v=>v]];
+const FX_FEEDS={'drive.mix':_mix,'ring.mix':_mix,'chorus.mix':_mix,'flanger.mix':_mix,'phaser.mix':_mix,'delay.mix':_mix,'reverb.mix':_mix,
+  'filter.cut':[['b','frequency',v=>v]],'filter.res':[['b','Q',(v,P)=>filtQ(Object.assign({},P,{res:v}))]],
+  'flanger.fb':[['fb','gain',v=>v]],'phaser.fb':[['fb','gain',v=>v]],'delay.fb':[['fL','gain',v=>v],['fR','gain',v=>v]],'delay.time':[['dL','delayTime',v=>v/1000],['dR','delayTime',v=>v/1000]],
+  'eq.f1':[['a','frequency',v=>v]],'eq.g1':[['a','gain',v=>v]],'eq.f2':[['b','frequency',v=>v]],'eq.g2':[['b','gain',v=>v]],
+  'comp.thr':[['c','threshold',v=>v]],'comp.makeup':[['g','gain',v=>Math.pow(10,v/20)]]};
+const FX_CH=32;
+function fxModPlan(patch){const paths=[];for(const r of patch.routes||[]){const m=/^fx\.(\w+)\.(\w+)$/.exec(r.tgt||'');if(!m||r.on===0)continue;const key=m[1]+'.'+m[2];
+    if(FX_FEEDS[key]&&patch.fx[m[1]]&&patch.fx[m[1]].on&&!paths.includes(key))paths.push(key);}
+  paths.sort();const plan=[];let ch=0;for(const key of paths){const [k,pn]=key.split('.');const feeds=[];for(const f of FX_FEEDS[key]){if(ch>=FX_CH)break;feeds.push({ch:ch++,node:f[0],param:f[1],fn:f[2]});}plan.push({key,k,pn,feeds});}
+  return plan;}

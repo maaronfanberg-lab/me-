@@ -69,7 +69,7 @@ await UT2('module_loader',async()=>{const p=newPatch();p.layers[0]=newLayer('mod
   const o=await renderOffline(JSON.parse(JSON.stringify(S.patch)),EV_DEF,1.2);let e=0;for(const v of o.L)e+=v*v;return {pass:n===2&&pong===hashStr(JSON.stringify(S.patch))&&e>1&&document.querySelectorAll('#content .blk').length>=2,inner:n,energy:e};});
 await UT2('fx_assign_and_live_mod',async()=>{const p=newPatch();p.fx.filter.on=1;p.mods.lfo1.rate=4;SPECTRA.loadPatch(p);S.assignSrc='lfo1';S.tab='fx';render();
   const row=document.querySelector('#content .row[data-path="fx.filter.cut"]');row.querySelector('.ma').click();SPECTRA.flush();await sleep(400);
-  const vals=[];for(let i=0;i<6;i++){vals.push(S.fxg.live.filter.b.frequency.value);await sleep(60);}const varied=Math.max(...vals)-Math.min(...vals);
+  const vals=[];for(let i=0;i<6;i++){vals.push((S.report.fxv||{})['fx.filter.cut']||0);await sleep(70);}const varied=Math.max(...vals)-Math.min(...vals);
   return {pass:S.patch.routes.length===1&&S.patch.routes[0].tgt==='fx.filter.cut'&&varied>50,liveCutoffs:vals.map(v=>Math.round(v))};});
 await UT2('nested_assign',async()=>{const p=newPatch();p.routes=[{src:'lfo1',tgt:'layers.0.pitch',amt:0.2,on:1}];SPECTRA.loadPatch(p);S.assignSrc='macro1';S.tab='mod';render();
   const row=document.querySelector('#content .row[data-path="routes.0.amt"]');row.querySelector('.ma').click();const r=S.patch.routes[1];
@@ -78,4 +78,6 @@ await UT2('nested_assign',async()=>{const p=newPatch();p.routes=[{src:'lfo1',tgt
   return {pass:r&&r.src==='macro1'&&r.tgt==='routes.0.amt'&&S.patch.routes.length===0,left:S.patch.routes.length};});
 await UT2('src_refs_follow_layer_delete',async()=>{const p=newPatch();p.layers.push(newLayer('zeta'),Object.assign(newLayer('route'),{}));p.layers[2].gen.src=2;SPECTRA.loadPatch(p);S.layer=0;S.tab='layers';render();
   [...document.querySelectorAll('#content .tgs button')].find(b=>b.textContent==='del').click();return {pass:S.patch.layers[1].gen.type==='route'&&S.patch.layers[1].gen.src===1,src:S.patch.layers[1].gen.src};});
+await UT2('phone_bench_button',async()=>{S.tab='play';render();const sec=[...document.querySelectorAll('#content .sec')].find(s=>s.textContent.startsWith('This phone'));[...sec.querySelectorAll('button')].find(b=>b.textContent==='measure').click();
+  for(let i=0;i<200&&!S.bench;i++)await sleep(100);const use=[...document.querySelectorAll('#content button')].find(b=>b.textContent.startsWith('use '));const want=+use.textContent.slice(4);use.click();return {pass:!!S.bench&&S.patch.master.budget===want,bench:S.bench};});
 return V;}

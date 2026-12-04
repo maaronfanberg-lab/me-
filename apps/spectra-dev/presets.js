@@ -27,8 +27,16 @@ const PRESETS=[
       _ly('zeta',{vol:-12,oct:1,pan:0},{parts:32,tilt:1})];
     p.mods.env1={a:700,d:1500,s:0.8,r:2200};p.mods.macro1.value=0.3;p.routes=[{src:'macro1',tgt:'layers.0.fx.1.morph',amt:0.6},{src:'lfo1',tgt:'layers.1.pan',amt:0.6}];p.mods.lfo1.rate=0.2;p.fx.reverb.on=1;p.fx.reverb.mix=0.4;p.master.budget=1600;}),
   _pp('Comb Strings',p=>{p.layers=[_ly('basic',{fx:[_fx('comb',{freq:600,depth:0.8}),_fx('detune',{cents:6})]},{parts:80,shape:2})];p.mods.env1={a:180,d:800,s:0.8,r:900};
-    p.routes=[{src:'lfo1',tgt:'layers.0.fx.0.phase',amt:0.5}];p.mods.lfo1.rate=0.25;p.fx.reverb.on=1;})
+    p.routes=[{src:'lfo1',tgt:'layers.0.fx.0.phase',amt:0.5}];p.mods.lfo1.rate=0.25;p.fx.reverb.on=1;}),
+  _pp('Zeta Resonator',p=>{const body=_ly('draw',{vol:0,fx:[_fx('resonator',{src:1,mix:1})]},{parts:32});body.gen.bars=Array.from({length:32},(_,i)=>{const h=i+1;return Math.round(20*Math.max(Math.exp(-((h-3)**2)/2),0.8*Math.exp(-((h-8)**2)/3),0.6*Math.exp(-((h-15)**2)/6),0.08))/20;});
+    p.layers=[_ly('zeta',{mute:1},{parts:64,tilt:0.4}),body];p.mods.env1={a:2,d:2600,s:0.1,r:1800};p.fx.reverb.on=1;p.fx.reverb.mix=0.3;}),
+  _pp('Breathing Room',p=>{p.layers=[_ly('basic',{fx:[_fx('unison',{voices:3,cents:8,spread:0.9})]},{parts:64})];p.mods.env1={a:250,d:1200,s:0.7,r:1500};
+    p.fx.filter.on=1;p.fx.filter.cut=500;p.fx.filter.res=0.3;p.fx.delay.on=1;p.fx.reverb.on=1;p.fx.reverb.mix=0.35;
+    p.routes=[{src:'env1',tgt:'fx.filter.cut',amt:0.35,on:1,gmode:4},{src:'lfo2',tgt:'fx.delay.mix',amt:0.25,on:1}];p.mods.lfo2.rate=0.15;})
 ];
+PRESETS.push(_pp('Bell Choir Module',p=>{const bells=PRESETS[1].layers[0],choir=PRESETS[2].layers[0];
+    p.layers=[_ly('module',{},{gain:0})];p.layers[0].gen.layers=JSON.parse(JSON.stringify([bells,choir]));p.layers[0].gen.from='Glass Bells + Prime Choir';
+    p.mods.env1={a:30,d:2500,s:0.5,r:2000};p.fx.reverb.on=1;p.fx.reverb.mix=0.35;p.master.budget=1800;}));
 // loudness: master volume per preset so a 3-note chord peaks near -4 dBFS (measured offline)
-const _LV={'Init Saw':-2,'Glass Bells':0.9,'Prime Choir':3.5,'Zeta Bells':-3.7,'Lorenz Breath':-0.9,'Pi Organ':-5.8,'e Drift':-4.5,'Formula Sweep':-3.1,'Noise Wind':0.5,'Pluck Bass':-9.7,'Pulse Width':-0.1,'Logistic Rain':5.7,'Twin Worlds Pad':1.1,'Comb Strings':1.4};
+const _LV={'Init Saw':-2,'Glass Bells':0.9,'Prime Choir':3.5,'Zeta Bells':-3.7,'Lorenz Breath':-0.9,'Pi Organ':-5.8,'e Drift':-4.5,'Formula Sweep':-3.1,'Noise Wind':0.5,'Pluck Bass':-9.7,'Pulse Width':-0.1,'Logistic Rain':5.7,'Twin Worlds Pad':1.1,'Comb Strings':1.4,'Zeta Resonator':-8.6,'Breathing Room':-2.9,'Bell Choir Module':-0.2};
 for(const p of PRESETS)if(_LV[p.name]!==undefined)p.master.vol=_LV[p.name];

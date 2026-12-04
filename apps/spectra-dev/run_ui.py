@@ -40,6 +40,7 @@ try:
   time.sleep(0.6);cdp.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]});time.sleep(0.6)
   st=pg.evaluate("document.querySelector('#content').scrollTop");v1=pg.evaluate("SPECTRA.S.patch.layers[0].vol")
   r['scroll_not_grabbed']={'pass':st>50 and v0==v1,'scrollTop':st,'vol_before':v0,'vol_after':v1}
+  json.dump(r,open('ui_results.json','w'))
   for k,v in r.items(): print(('PASS ' if v.get('pass') else 'FAIL ')+k, json.dumps({a:b for a,b in v.items() if a!='pass'})[:400])
   print('errors',errs[:5]);b.close()
 finally: srv.kill()

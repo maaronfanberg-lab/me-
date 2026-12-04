@@ -109,4 +109,10 @@ await T2('module_equals_preset',async()=>{const a=base();const b=base('module');
   return {pass:md(ra,rb)<1e-6&&fin,maxdiff:md(ra,rb)};});
 await T2('cpu_desktop_routing',async()=>{const p=base();p.layers.push(Object.assign(newLayer('route'),{}),Object.assign(newLayer('basic'),{fx:[newFx('resonator'),newFx('sidechain')]}));const e=[];for(let i=0;i<8;i++)e.push({t:0,type:'on',note:48+i*3,vel:1});
   const t0=performance.now();await renderOffline(p,e,5,{raw:1});return {pass:true,realtime_factor:5000/(performance.now()-t0)};});
+await T2('chain_equals_inline',async()=>{const a=base();a.layers[0].fx=[Object.assign(newFx('stretch'),{amt:0.05}),Object.assign(newFx('filter'),{cut:2500})];const b=base();b.layers[0].fx=[Object.assign(newFx('chain'),{chain:JSON.parse(JSON.stringify(a.layers[0].fx))})];
+  const ra=await renderOffline(a,ev,0.9,{raw:1}),rb=await renderOffline(b,ev,0.9,{raw:1});const c=JSON.parse(JSON.stringify(b));c.layers[0].fx[0].wet=0;const rc=await renderOffline(c,ev,0.9,{raw:1}),rd=await renderOffline(base(),ev,0.9,{raw:1});
+  return {pass:md(ra,rb)===0&&md(rc,rd)<1e-9,inline_vs_chain:md(ra,rb),wet0_vs_dry:md(rc,rd)};});
+await T2('fx_global_mode',async()=>{const mk=gm=>{const p=base();p.fx.filter.on=1;p.fx.filter.cut=600;p.routes=[{src:'vel',tgt:'fx.filter.cut',amt:0.5,on:1,gmode:gm}];return p;};const e2=[{t:0,type:'on',note:57,vel:0.2},{t:0.3,type:'on',note:64,vel:1}];
+  const r=[];for(const gm of [0,1,2,3,4])r.push(bands(await renderOffline(mk(gm),e2,1.2)));const d=(i,j)=>bandDist(r[i],r[j]);
+  return {pass:d(0,1)<1e-6&&d(1,2)>=1&&d(3,4)>=1,latest_vs_max:d(0,1),max_vs_min:d(1,2),avg_vs_velw:d(3,4)};});
 return N;}
