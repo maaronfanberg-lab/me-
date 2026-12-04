@@ -122,6 +122,13 @@ const PARAMS = [
 ];
 // The fluid is not drawn in this app (backdrop, silk and the Fluid view removed 2026-12-04 at Alex's request);
 // it still runs and stirs the machine. P.glow / P.silk stay unset, so every fluid-drawing path is off.
+// Pendulums (2026-12-04, Alex: "get rid of the pendulum, watch the formula shape and make the turbulence"):
+//  'Chain'   — the machine as before (cart + striker + triple pendulum)
+//  'Striker' — the triple pendulum removed: cart + striker + the rest of the formula; each copy stirs the fluid with its striker's spin
+//  'None'    — the striker's swing removed too; each copy stirs the fluid with its cart's motion
+// With the chain gone, the angle φ (Phase/Euler views, Slingshot arm) is the turn the fluid itself gives each copy: dφ/dt = ω/2
+// at its tracer — how a small material line in a fluid rotates (Batchelor 1967, §2.3).
+const PENDS=['Chain','Striker','None'];
 const VIEWS = ['Slingshot','Chain','Gas','Terraces','Phase','Chemistry','Euler','Weave'];
 const COLORS = ['Species','Terrace','Surprisal','Speed','Voltage','Pressure','Impact','Swirl','Vorticity'];
 const PALETTES = {
@@ -132,7 +139,7 @@ const PALETTES = {
  Bone:[[30,26,22],[90,80,70],[160,150,135],[215,205,190],[250,246,238]],
  Venom:[[5,20,5],[40,110,20],[160,220,40],[240,120,200],[255,240,255]],
 };
-function defaults(){const P={};for(const r of PARAMS)P[r[0]]=r[6];P.view='Slingshot';P.color='Species';P.palette='Ember';P.seed=1;return P;}
+function defaults(){const P={};for(const r of PARAMS)P[r[0]]=r[6];P.view='Slingshot';P.color='Species';P.palette='Ember';P.seed=1;P.pend='Striker';return P;}
 function cardano(n){const r=Math.sqrt(n*n+8);return Math.cbrt(n+r)+Math.cbrt(n-r);}
 function pwl(x,w,mb){const s=x<0?-1:1,a=Math.abs(x);let j=Math.floor(a/w);if(j>400)j=400;
  const n1=Math.ceil(j/2),n2=j-n1;return s*(n1*w+n2*w*mb+(a-j*w)*((j%2===0)?1:mb));}
@@ -227,6 +234,8 @@ function fluidSample(fl,arr,x,y){const n=fl.n,L=fl.L;let gx=(x+L/2)/fl.dx,gy=(y+
  return (arr[j0*n+i0]*(1-fx)+arr[j0*n+i1]*fx)*(1-fy)+(arr[j1*n+i0]*(1-fx)+arr[j1*n+i1]*fx)*fy;}
 // The fluid runs two frames behind the machine: frame f samples the field produced from the state at frame f−2.
 // The same order holds whether the step runs here (tests) or in a Web Worker (app), so output is identical.
+// stir gains for the pendulum-free modes, set so the swarm's stirring rms matches the chain's (measured, see tools/loom-fluid/pend.js)
+const STIR_S=2.24,STIR_N=15.7;   // = rms(chain Lz) / rms(striker ω) = 2.200/0.984 ; / rms(cart v) = 2.200/0.140
 function fluidJob(sim,dtF){const P=sim.P,n=1<<Math.round(P.fres),L=2*P.Rd,dx=L/n,nn=n*n,f=new Float64Array(nn);
  const nv=Math.round(P.nv),sig=Math.max(P.core,3*dx),s2=2*sig*sig,R=Math.ceil(3*sig/dx);
  let imp=0;for(let i=0;i<sim.N;i++)imp+=sim.a[i*AX+3];imp/=Math.max(1,sim.N);
@@ -237,7 +246,7 @@ function fluidJob(sim,dtF){const P=sim.P,n=1<<Math.round(P.fres),L=2*P.Rd,dx=L/n
    f[jj*n+ii]+=G*Math.exp(-(ddx*ddx+ddy*ddy)/s2);}}
  // the chain's tips stir too: a few copies' tips (bob 3, seen from above, scaled from the box into the fluid)
  // deposit vorticity proportional to their spin about the vertical axis
- if(P.tipst>0){const box=P.tbox*3*P.L2,K=4,sc=0.9*P.Rd/box;
+ if(P.tipst>0&&P.pend!=='Striker'&&P.pend!=='None'){const box=P.tbox*3*P.L2,K=4,sc=0.9*P.Rd/box;
   for(let k=0;k<K;k++){const i=Math.floor((k+0.5)*sim.N/K),o=i*S,qs=sim.s,rx=qs[o+19]-qs[o+2],rz=qs[o+21],vx=qs[o+28]-qs[o+3],vz=qs[o+30];
    const Lz=(rz*vx-rx*vz)/(rx*rx+rz*rz+0.25),G=P.tipst*2.4*Lz/(K*Math.PI*s2);
    const cx=(rx*sc+L/2)/dx,cy=(rz*sc+L/2)/dx,ci=Math.round(cx),cj=Math.round(cy);
@@ -247,7 +256,7 @@ function fluidJob(sim,dtF){const P=sim.P,n=1<<Math.round(P.fres),L=2*P.Rd,dx=L/n
  // about the vertical (thousands of tiny sources → small eddies that fight the inverse cascade)
  if(P.selfst>0){const qs=sim.s,c=P.selfst*1.5*nn/(Math.max(1,sim.N)*16);
   for(let i=0;i<sim.N;i++){const o=i*S,rx=qs[o+19]-qs[o+2],rz=qs[o+21],vx=qs[o+28]-qs[o+3],vz=qs[o+30];
-   const Lz=(rz*vx-rx*vz)/(rx*rx+rz*rz+0.25);let gx=(qs[o+11]+L/2)/dx,gy=(qs[o+12]+L/2)/dx;gx-=n*Math.floor(gx/n);gy-=n*Math.floor(gy/n);
+   const Lz=P.pend==='Striker'?STIR_S*qs[o+1]:P.pend==='None'?STIR_N*qs[o+3]:(rz*vx-rx*vz)/(rx*rx+rz*rz+0.25);let gx=(qs[o+11]+L/2)/dx,gy=(qs[o+12]+L/2)/dx;gx-=n*Math.floor(gx/n);gy-=n*Math.floor(gy/n);
    f[((gy|0)%n)*n+((gx|0)%n)]+=c*Lz;}}
  return{n,L,f,dtF,visc:P.visc,drag:P.drag,flaw:P.flaw};}
 // box size change with the field kept: same Fourier coefficients on rescaled wavenumbers (the pattern stretches with the vessel)
@@ -333,6 +342,7 @@ function triStepS(s,o,Fx,mc,mb,l,g,dt,ext,box,floor,ceil,e){const p=o+13,v=o+22,
 const TRIFAIL={n:0};
 const TEXT=new Float64Array(9);
 function substep(sim,dt){
+ SLING_ARM=sim.P.pend==='Striker'||sim.P.pend==='None';
  const P=sim.P,s=sim.s,a=sim.a,N=sim.N;
  const c=cardano(P.ncard), L1=0.45*c, g=P.g, m=P.m, m1=P.m1, m2=P.m2, L2=P.L2, dm=P.damp;
  const Kc=P.Kc*(1+P.lamI*sim.I), A=P.A, V0=1;
@@ -343,7 +353,7 @@ function substep(sim,dt){
  const vz=sim.vz,nv=Math.round(P.nv),d2=P.core*P.core,Rd=P.Rd,Gb=[],ph0=[];for(let j=0;j<nv;j++){Gb.push(P.gam*GPAT[j]);ph0.push(6.2832*j/nv);}
  const Gi=new Float64Array(nv);let thSum=0;
  const tl=P.L2,chainL=3*tl,box=P.tbox*chainL,floor=-P.tfloor*chainL,ceil=0.9*chainL,mb=P.m2,e=P.rest,Erest=-6*mb*g*tl,Escale=3*mb*g*tl;
- const elo=P.ec*(1-P.ew),ehi=P.ec*(1+P.ew);
+ const elo=P.ec*(1-P.ew),ehi=P.ec*(1+P.ew),chainOn=P.pend!=='Striker'&&P.pend!=='None',strikerOn=P.pend!=='None';
  for(let i=0;i<N;i++){const o=i*S;
   let th=s[o],om=s[o+1],x=s[o+2],v=s[o+3],ph=s[o+4],Om=s[o+5],n=s[o+6],T=s[o+7],u=s[o+8],psi=s[o+9],y=s[o+10],qx=s[o+11],qy=s[o+12];
   // this copy's own pendulum warps its private view of the vortex flow
@@ -359,12 +369,12 @@ function substep(sim,dt){
   // cart + hanging pendulum (piecewise-linear spring stiffened by phase-field terrace)
   // cross-polytope wall sum|z|<=R as a penalty potential: its gradient is the facet normal r=sign(z)
   // third wall coordinate: bob 1's sideways reach (smooth in 3D, unlike an angle)
-  const wdx=s[o+13]-x,z2c=0.75/tl;let z0=th/h,z1=x,z2=wdx*z2c;const wa0=Math.sqrt(z0*z0+0.0025),wa1=Math.sqrt(z1*z1+0.0025),wa2=Math.sqrt(z2*z2+0.0025);let ex=wa0+wa1+wa2-R, Qt=0,Qx=0,Qp=0;
+  const wdx=s[o+13]-x,z2c=0.75/tl;let z0=th/h,z1=x,z2=chainOn?wdx*z2c:0;const wa0=Math.sqrt(z0*z0+0.0025),wa1=Math.sqrt(z1*z1+0.0025),wa2=Math.sqrt(z2*z2+0.0025);let ex=wa0+wa1+wa2-R, Qt=0,Qx=0,Qp=0;
   // smoothed facets (|z|→√(z²+δ²)) and a smooth force ceiling: V=(Kw/2)(√(1+4ex²)−1); sharp corners leaked energy into the chain
   if(ex>0){const F=-2*Kw*ex/Math.sqrt(1+4*ex*ex); Qt=F*(z0/wa0)/h; Qx=F*(z1/wa1); Qp=F*(z2/wa2)*z2c;}
   const keff=P.k*Math.exp(P.chi*Math.tanh(psi/2));
   const Fx=-keff*(pwl(x,P.pwlW,P.pwlM)+x*(1-P.pwlM)/2)-dm*v+(p-P.pext)*dVdx-Fc+Qx+P.muv*qu;
-  const thdd=-(g/L1)*Math.sin(th)-dm*om+Fc*Math.cos(th)/(m1*L1)+Qt/(m1*L1*L1);
+  const thdd=strikerOn?-(g/L1)*Math.sin(th)-dm*om+Fc*Math.cos(th)/(m1*L1)+Qt/(m1*L1*L1):0;
   // Nernst electrode swung by the striker
   const E=P.Es*(T/P.z)*Math.log(u/(1-u)), eta=P.bias+P.beta*Math.sin(th)-E;
   let q=P.z*eta/(2*P.Es*T); if(q>6)q=6; if(q<-6)q=-6;
@@ -374,7 +384,7 @@ function substep(sim,dt){
   // Weymouth in/out flow
   const pp=p>0?p:0, dn=Cw*(wey(P.Pin,pp)-wey(pp,P.P2));
   // heat from motion + compression
-  let KEc=0;for(let k=22;k<31;k++)KEc+=s[o+k]*s[o+k];KEc*=0.5*mb;
+  let KEc=0;if(chainOn){for(let k=22;k<31;k++)KEc+=s[o+k]*s[o+k];KEc*=0.5*mb;}
   const KE=0.5*m*v*v+0.5*m1*L1*L1*om*om+KEc;
   const dT=(P.Tenv+P.heat*KE/(1+0.05*KE)-T)/P.tauT-0.4*T*dlnV*v;
   // Euler's resisted-motion slope, integrated along the cart's travel
@@ -382,13 +392,14 @@ function substep(sim,dt){
   let sl=ke*(te-he)/Math.sqrt(Math.max(ar,1e-3*g*g)); if(sl>20)sl=20; if(sl<-20)sl=-20;
   const dy=sl*v-P.leak*y;
   // symplectic update
-  om+=thdd*dt; th+=om*dt;
+  if(strikerOn){om+=thdd*dt; th+=om*dt;}else{om=0;th=0;}
   // the chain: wall push on bob 1, the fluid drags the tip; then a RATTLE step with the cart as moving pivot
   // the polytope wall acts on φ (angle of rod 1): its generalized force maps onto bob 1 and the cart through ∇φ
   for(let k=0;k<9;k++)TEXT[k]=0; TEXT[0]=Qp; TEXT[6]=P.muv*mb*qu; TEXT[8]=P.muv*mb*qw;
   const FxW=Fx-Qp;
   for(let k=0;k<9;k++)TEXT[k]-=dm*mb*s[o+22+k];
-  if(dt>0){CART[0]=x;CART[1]=v;triStepS(s,o,FxW,m,mb,tl,g,dt,TEXT,box,floor,ceil,e);x=CART[0];v=CART[1];
+  if(dt>0&&!chainOn){v+=(Fx-Qp)/m*dt;x+=v*dt;}
+  if(dt>0&&chainOn){CART[0]=x;CART[1]=v;triStepS(s,o,FxW,m,mb,tl,g,dt,TEXT,box,floor,ceil,e);x=CART[0];v=CART[1];
    // chaos band: chain energy is held between low and high marks (rescales speed relative to the cart, gently)
    let Ec=0;for(let b=0;b<3;b++){const pb=o+13+3*b,vb=o+22+3*b;Ec+=0.5*mb*((s[vb]-v)*(s[vb]-v)+s[vb+1]*s[vb+1]+s[vb+2]*s[vb+2])+mb*g*s[pb+1];}
    const en=(Ec-Erest)/Escale;let lam=0;
@@ -396,7 +407,8 @@ function substep(sim,dt){
    if(lam!==0){const f=1+lam;for(let b=0;b<3;b++){const vb=o+22+3*b;s[vb]=v+(s[vb]-v)*f;s[vb+1]*=f;s[vb+2]*=f;}}
    }
   // summary angle of the first rod (used by the polytope wall and the Phase view)
-  {const dx1=s[o+13]-x,dy1=s[o+14];const nph=Math.atan2(dx1,-dy1);let d=nph-ph;d-=6.283185307*Math.round(d/6.283185307);Om=dt>0?d/dt:Om;ph+=d;}
+  if(chainOn){const dx1=s[o+13]-x,dy1=s[o+14];const nph=Math.atan2(dx1,-dy1);let d=nph-ph;d-=6.283185307*Math.round(d/6.283185307);Om=dt>0?d/dt:Om;ph+=d;}
+  else{Om=flu?0.5*fluidSample(flu,flu.w,qx,qy):0;if(!isFinite(Om))Om=0;ph+=Om*dt;}   // the fluid's own turn of this copy
   n+=dn*dt; if(n<0.05)n=0.05; if(n>20)n=20;
   T+=dT*dt; if(T<0.05)T=0.05; if(T>4)T=4;
   if(om>40)om=40; if(om<-40)om=-40; if(Om>40)Om=40; if(Om<-40)Om=-40; if(v>30)v=30; if(v<-30)v=-30;
@@ -405,7 +417,7 @@ function substep(sim,dt){
   {const L2b=2*Rd;qx-=L2b*Math.floor((qx+Rd)/L2b);qy-=L2b*Math.floor((qy+Rd)/L2b);}
   thSum+=th;
   s[o]=th;s[o+1]=om;s[o+2]=x;s[o+3]=v;s[o+4]=ph;s[o+5]=Om;s[o+6]=n;s[o+7]=T;s[o+8]=u;s[o+9]=psi;s[o+10]=y;s[o+11]=qx;s[o+12]=qy;
-  const q2=i*AX; a[q2]=p;a[q2+1]=E;a[q2+2]=vm;a[q2+3]=Fc;a[q2+4]=s[o+19];a[q2+5]=s[o+20];
+  const q2=i*AX; a[q2]=p;a[q2+1]=E;a[q2+2]=vm;a[q2+3]=Fc;if(chainOn){a[q2+4]=s[o+19];a[q2+5]=s[o+20];}else{const ar=strikerOn?th:ph;a[q2+4]=x+L1*Math.sin(ar);a[q2+5]=-L1*Math.cos(ar);}   // Slingshot: chain tip, or the striker / fluid-turned arm
   a[q2+6]=Math.abs(om)+Math.abs(v)+Math.abs(Om);a[q2+7]=Math.hypot(qu,qw);a[q2+8]=flu?fluidSample(flu,flu.w,qx,qy)/flu.wrms:0;
  }
  if(N)sim.thMean=thSum/N;
@@ -428,6 +440,7 @@ function swarmStats(sim){
  for(let b=0;b<NB*NB;b++){if(j[b]){j[b]/=N;Hj-=j[b]*Math.log(j[b]);}}
  sim.I=Math.max(0,(Ht+Hx-Hj)/Math.log(NB));
 }
+let SLING_ARM=false;
 function viewXYZ(v,s,a,o,q){
  switch(v){
   case 'Gas':return[a[q+2],a[q],s[o+7]];
@@ -438,7 +451,7 @@ function viewXYZ(v,s,a,o,q){
   case 'Fluid':return[s[o+11],s[o+12],Math.sin(s[o+4])];
   case 'Weave':{const rr=1+0.5*Math.tanh(s[o+2]),an=2*Math.PI*s[o+9];return[rr*Math.cos(an),rr*Math.sin(an),a[q+1]];}
   case 'Chain':return[s[o+19]-s[o+13],s[o+21]-s[o+15],s[o+17]-s[o+14]];
-  default:return[s[o+19],s[o+20],s[o+21]];
+  default:return SLING_ARM?[a[q+4],a[q+5],s[o+2]]:[s[o+19],s[o+20],s[o+21]];
  }
 }
 function colorVal(cb,sim,i){const s=sim.s,a=sim.a,o=i*S,q=i*AX;
@@ -467,7 +480,7 @@ function frame(sim,W,H,splat){
  fluidBegin(sim);
  // random kicks: at seeded random gaps between kmin and kmax seconds, the whole chain swarm gets a push in a random 3D direction
  if(sim.frame>=sim.nextKick){const kr=sim.kr;let dx=gauss(kr),dy=gauss(kr),dz=gauss(kr);const dn=Math.hypot(dx,dy,dz)||1;dx/=dn;dy/=dn;dz/=dn;
-  if(P.kick>0)for(let i=0;i<N;i++){const o=i*S,jx=0.01*gauss(kr),jy=0.01*gauss(kr),jz=0.01*gauss(kr);
+  if(P.kick>0&&P.pend!=='Striker'&&P.pend!=='None')for(let i=0;i<N;i++){const o=i*S,jx=0.01*gauss(kr),jy=0.01*gauss(kr),jz=0.01*gauss(kr);
    for(let b=0;b<3;b++){const w=P.kick*[0.3,0.6,1][b],vb=o+22+3*b;s0[vb]+=w*(dx+jx);s0[vb+1]+=w*(dy+jy);s0[vb+2]+=w*(dz+jz);}}
   const lo=Math.min(P.kmin,P.kmax),hi=Math.max(P.kmin,P.kmax);sim.nextKick=sim.frame+Math.max(1,Math.round(60*(lo+kr()*(hi-lo))));sim.kicks=(sim.kicks||0)+1;}
  sim.yawAcc+=P.spin;
@@ -593,7 +606,7 @@ function silkStep(sim,W,H,buf,silkCol){const P=sim.P,fl=sim.fl;if(!fl||!(P.silk>
 // Values fold back off the range ends instead of clamping, so nothing ever parks at a limit.
 const FLOWBAND={silk:[0.8,2.4],thread:[0.06,0.35],persist:[0.6,0.95],glow:[0.6,2.2],visc:[0.0004,0.012],drag:[0.04,0.35],fade:[0.006,0.04],bright:[0.7,1.5],zoom:[0.75,1.5],pitch:[-40,40],spin:[-0.5,0.5],sub:[3,10],dt:[0.002,0.006],swarm:[1200,3000]};
 // Flow's view draw: the Fluid view counts twice
-const FLOWVIEWS=VIEWS;
+const FLOWVIEWS=VIEWS.filter(v=>v!=='Chain');
 function fold(v,lo,hi){const w=hi-lo;if(w<=0)return lo;let t=(v-lo)/w;t=t-2*Math.floor(t/2);return lo+w*(t>1?2-t:t);}
 function setActive(sim,n){n=Math.max(50,Math.min(6000,n|0));const s=sim.s,a=sim.a,r=sim.r;
  for(let i=sim.N;i<n;i++){const L=Math.floor(r()*sim.N);for(let k=0;k<S;k++)s[i*S+k]=s[L*S+k];for(let k=0;k<AX;k++)a[i*AX+k]=a[L*AX+k];s[i*S]+=1e-4*gauss(r);}
@@ -626,7 +639,7 @@ function flowStep(fl,P,sim){const sp=fl.speed;fl.t+=sp;
   respawn(sim,0.01+0.03*fog,fl.src);}
  // view cross-fades: hold, then glide into the next view
  fl.vt+=sp;
- if(!P.view2&&fl.vt>fl.vHold){let n;do{n=FLOWVIEWS[Math.floor(fl.r()*FLOWVIEWS.length)];}while(n===P.view);P.view2=n;P.viewMix=0;fl.vt=0;fl.vTrans=300+fl.r()*400;
+ if(!P.view2&&fl.vt>fl.vHold){const FV=P.pend==='Chain'?VIEWS:FLOWVIEWS;let n;do{n=FV[Math.floor(fl.r()*FV.length)];}while(n===P.view);P.view2=n;P.viewMix=0;fl.vt=0;fl.vTrans=300+fl.r()*400;
   if(n==='Fluid'&&!P.color2&&fl.r()<0.6){P.color2=fl.r()<0.75?'Swirl':'Vorticity';const pk=Object.keys(PALETTES);P.palette2=fl.r()<0.5?'Aurora':pk[Math.floor(fl.r()*pk.length)];P.colorMix=0;fl.ct=0;fl.cTrans=fl.vTrans;fl.currents=(fl.currents||0)+1;}}
  if(P.view2){P.viewMix=smooth(fl.vt/fl.vTrans);if(fl.vt>=fl.vTrans){P.view=P.view2;P.view2=null;P.viewMix=0;fl.vt=0;fl.vHold=P.view==='Fluid'?2400+fl.r()*2400:600+fl.r()*1500;}}
  // detail: the 128 grid while the Fluid view is ≥ half the picture (turbulent lace needs it), the user's own setting otherwise
@@ -644,7 +657,7 @@ if(typeof module!=='undefined')module.exports={silkStep,fluidRegrid,backdrop,vie
 
 (function(){
 const cv=document.getElementById('c'),ctx=cv.getContext('2d');
-let panelOpen=false,P=defaults(),sim,W,H,acc,img,running=true,flowing=true,speed=1,reach=1.4,leaps=true,fl=null,gain=1,fc=0;
+let pendSel='Striker',panelOpen=false,P=defaults(),sim,W,H,acc,img,running=true,flowing=true,speed=1,reach=1.4,leaps=true,fl=null,gain=1,fc=0;
 const LUT=new Uint8ClampedArray(4096);for(let i=0;i<4096;i++)LUT[i]=255*(1-Math.exp(-i/512));
 const INIT=new Set(['swarm','theta0','spread','seed']);
 let SW=2,SH=2,SLUT=new Uint8Array(2048);for(let i=0;i<2048;i++)SLUT[i]=Math.round(255*Math.pow(1-Math.exp(-i/256),0.62));
@@ -722,7 +735,7 @@ function setParam(id,v){const r=PARAMS.find(q=>q[0]===id);v=Math.min(r[4],Math.m
  if(flowing&&INIT.has(id))return;
  reset();}
 function chipRow(label,list,key,cb){const b=document.getElementById('chips');const l=document.createElement('div');l.className='lab';l.textContent=label;b.appendChild(l);
- const els=[];for(const n of list){const e=document.createElement('button');e.textContent=n;e.onclick=()=>{cb(n);sync();};b.appendChild(e);els.push([n,e]);}
+ const els=[];for(const n of list){const e=document.createElement('button');e.textContent=n;e.dataset.row=label;e.onclick=()=>{cb(n);sync();};b.appendChild(e);els.push([n,e]);}
  return ()=>els.forEach(([n,e])=>e.classList.toggle('on',key()===n));}
 const syncs=[];
 function sync(){syncs.forEach(f=>f());for(const r of PARAMS)rows[r[0]].textContent=fmt(r[0],P[r[0]]);}
@@ -735,7 +748,7 @@ function build(){
   if(flowing)newFlow(1+Math.floor(Math.random()*9973));else{P.view2=null;P.viewMix=0;P.color2=null;P.colorMix=0;}});fb.classList.add('on');
  mk('New path',()=>{newFlow(1+Math.floor(Math.random()*9973));});
  mk('Clear',clearInk);
- mk('Reset all',()=>{P=defaults();reset();if(flowing)newFlow(1+Math.floor(Math.random()*9973));sync();});
+ mk('Reset all',()=>{P=defaults();P.pend=pendSel;reset();if(flowing)newFlow(1+Math.floor(Math.random()*9973));sync();});
  mk('Save',()=>{const o=document.getElementById('shot');o.querySelector('img').src=cv.toDataURL('image/png');o.style.display='flex';});
  syncs.push(chipRow('Drift speed',['Slow','Medium','Fast'],()=>({0.5:'Slow',1:'Medium',2.5:'Fast'})[speed],n=>{speed={Slow:0.5,Medium:1,Fast:2.5}[n];if(fl)fl.speed=speed;}));
  syncs.push(chipRow('Drift reach',['Near','Wide','Full'],()=>({1:'Near',1.4:'Wide',3:'Full'})[reach],n=>{reach={Near:1,Wide:1.4,Full:3}[n];if(fl)fl.reach=reach;}));
@@ -746,6 +759,7 @@ function build(){
  syncs.push(chipRow('View',VIEWS,()=>P.view2&&P.viewMix>0.5?P.view2:P.view,n=>goView(n)));
  syncs.push(chipRow('Colour by',COLORS,()=>P.color2&&P.colorMix>0.5?P.color2:P.color,n=>goLook(n,P.palette2||P.palette)));
  syncs.push(chipRow('Palette',Object.keys(PALETTES),()=>P.color2&&P.colorMix>0.5?P.palette2:P.palette,n=>goLook(P.color2||P.color,n)));
+ syncs.push(chipRow('Pendulums',PENDS,()=>P.pend,n=>{pendSel=n;P.pend=n;if(n!=='Chain'&&P.view==='Chain')P.view='Slingshot';pendVis();}));
  const G=document.getElementById('groups');const groups={};
  for(const r of PARAMS){const [id,name,g,mn,mx,st]=r;
   if(!groups[g]){const d=document.createElement('details');if(g==='Slingshot')d.open=true;d.innerHTML='<summary>'+g+'</summary>';G.appendChild(d);groups[g]=d;}
@@ -756,8 +770,15 @@ function build(){
   for(const [lbl,mul] of [['«',-10],['–',-1]]){const b=document.createElement('button');b.textContent=lbl;b.onclick=()=>setParam(id,P[id]+mul*st);row.appendChild(b);}
   row.appendChild(val);
   for(const [lbl,mul] of [['+',1],['»',10]]){const b=document.createElement('button');b.textContent=lbl;b.onclick=()=>setParam(id,P[id]+mul*st);row.appendChild(b);}
-  groups[g].appendChild(row);}
+  row.dataset.id=id;groups[g].appendChild(row);}
+ G.dataset.ready=1;pendVis();
 }
+// controls that do nothing in the chosen mode are hidden (every shown control must change the picture)
+function pendVis(){const off=new Set();if(P.pend!=='Chain'){for(const r of PARAMS)if(r[2]==='Triple pendulum')off.add(r[0]);off.add('tipst');}
+ if(P.pend==='None'){off.add('m1');off.add('ncard');off.add('theta0');off.add('kp');}
+ document.querySelectorAll('#groups .row').forEach(r=>{r.style.display=off.has(r.dataset.id)?'none':'';});
+ document.querySelectorAll('#groups details').forEach(d=>{d.style.display=[...d.querySelectorAll('.row')].some(r=>r.style.display!=='none')?'':'none';});
+ document.querySelectorAll('#chips button[data-row=View]').forEach(b=>{if(b.textContent==='Chain')b.style.display=P.pend==='Chain'?'':'none';});}
 const wrap=document.getElementById('wrap'),gear=document.getElementById('gear');
 gear.onclick=()=>{wrap.classList.add('open');gear.style.display='none';panelOpen=true;};
 document.getElementById('hide').onclick=()=>{wrap.classList.remove('open');gear.style.display='';panelOpen=false;};
