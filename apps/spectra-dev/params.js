@@ -33,7 +33,7 @@ const FX_TYPES={
   ffx:{label:'Formula FX',p:{}},
   chain:{label:'Effect module',p:{wet:P(0,1,1)}}
 };
-const LAYER_P={vol:P(-60,6,-6,{unit:'dB'}),pan:P(-1,1,0),pitch:P(-24,24,0,{unit:'st'}),oct:P(-3,3,0,{int:1}),semi:P(-12,12,0,{int:1}),cents:P(-100,100,0,{unit:'c'}),velsens:P(0,48,24,{unit:'dB'}),keytrack:O(['off','on'],1),env:O(['env1','env2','none'],0)};
+const LAYER_P={vol:P(-60,6,-6,{unit:'dB'}),pan:P(-1,1,0),pitch:P(-24,24,0,{unit:'st'}),oct:P(-3,3,0,{int:1}),semi:P(-12,12,0,{int:1}),cents:P(-100,100,0,{unit:'c'}),velsens:P(0,48,24,{unit:'dB'}),keyLo:P(0,127,0,{int:1,step:12}),keyHi:P(0,127,127,{int:1,step:12}),keytrack:O(['off','on'],1),env:O(['env1','env2','none'],0)};
 const ENV_P={a:P(1,10000,8,{log:1,unit:'ms'}),d:P(1,20000,400,{log:1,unit:'ms'}),s:P(0,1,0.7),r:P(1,20000,500,{log:1,unit:'ms'})};
 const LFO_P={shape:O(['sine','triangle','saw','square','s&h']),rate:P(0.01,30,2,{log:1,unit:'Hz'}),retrig:O(['free','retrig'],1)};
 const CHAOS_P={system:O(['Lorenz','Rossler','Thomas','Aizawa']),speed:P(0.05,8,1,{log:1}),axis:O(['x','y','z'])};

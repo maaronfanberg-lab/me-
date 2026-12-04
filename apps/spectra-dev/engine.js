@@ -15,7 +15,7 @@ class Spectra extends AudioWorkletProcessor{
     super();const po=(opt&&opt.processorOptions)||{};
     this.sr=sampleRate;this.blk=128;this.nyq=sampleRate/2;
     this.samples={};this.voices=[];this.held=[];this.noteCounter=0;this.frame=0;this.gtime=0;
-    this.rawDistort=!!po.rawDistort;this.simLoad=po.simLoad;this.events=(po.events||[]).slice().sort((a,b)=>a.f-b.f);this.evi=0;this.report=po.report!==false;
+    this.rawDistort=!!po.rawDistort;this.simLoad=po.simLoad;this.events=(po.events||[]).slice().sort((a,b)=>a.f-b.f||(a.type==='off'?-1:b.type==='off'?1:0));this.evi=0;this.report=po.report!==false;
     this.busy=0;this.wall=0;this.lastWall=0;this.load=0;this.guardScale=1;this.guardMsg='';this.reportCount=0;
     this.lfoPhase=[0,0];this.chaosS=Float64Array.from(SYS.Lorenz.ic);this.chaosSys='';this.chaosAcc=0;
     this.arp={pos:0,next:0,dir:1,cur:-1,offAt:-1,step:0};this.lastPitch=null;this.touch={};
@@ -30,7 +30,8 @@ class Spectra extends AudioWorkletProcessor{
     else if(m.type==='touch'){for(const v of this.voices)if(v.note===m.note&&!v.rel){v.touchY=m.y;v.press=m.press||0;}this.touch[m.note]=m;}
     else if(m.type==='sample')this.samples[m.id]=m.data;
     else if(m.type==='ping'){const t=JSON.stringify(this.patch);let h=0;for(let i=0;i<t.length;i++)h=(Math.imul(h,31)+t.charCodeAt(i))|0;this.port.postMessage({type:'pong',h});}
-    else if(m.type==='panic'){this.voices.length=0;this.held.length=0;}
+    else if(m.type==='panic'){this.voices.length=0;this.held.length=0;this.q=[];}
+    else if(m.type==='sched'){if(!this.q)this.q=[];for(const e of m.events)this.q.push(e);this.q.sort((a,b)=>a.f-b.f||(a.type==='off'?-1:1));this.qi=0;}
   }
   // ---------- patch compile ----------
   compile(patch){
@@ -46,7 +47,7 @@ class Spectra extends AudioWorkletProcessor{
     this.modded=new Uint8Array(this.np);for(const r of this.routes)this.modded[r.i]=1;
     const anySolo=patch.layers.some(l=>l.solo&&l.on);
     const compileLayer=(L,base,top,depth)=>{
-      const c={top,gen:L.gen.type,gp:{},fx:[],keytrack:L.keytrack,env:L.env,oct:L.oct,semi:L.semi,
+      const c={top,gen:L.gen.type,gp:{},fx:[],keytrack:L.keytrack,env:L.env,oct:L.oct,semi:L.semi,keyLo:L.keyLo===undefined?0:L.keyLo,keyHi:L.keyHi===undefined?127:L.keyHi,
         vol:idx[`${base}.vol`],pan:idx[`${base}.pan`],pitch:idx[`${base}.pitch`],cents:idx[`${base}.cents`],velsens:idx[`${base}.velsens`]};
       const gp=GEN_TYPES[L.gen.type].p;for(const k in gp){c.gp[k]=gp[k].opts?L.gen[k]:idx[`${base}.gen.${k}`];}
       if(L.gen.type==='draw')c.bars=Float64Array.from(L.gen.bars||new Array(32).fill(0));
@@ -115,6 +116,7 @@ class Spectra extends AudioWorkletProcessor{
     const t0=Date.now();
     const out=outputs[0];const oL=out[0],oR=out[1]||out[0];const N=oL.length;const dt=N/this.sr;
     while(this.evi<this.events.length&&this.events[this.evi].f<=this.frame){this.msg(this.events[this.evi]);this.evi++;}
+    if(this.q&&this.q.length){const cf=currentFrame;let k=0;while(k<this.q.length&&this.q[k].f<cf+N){this.msg(this.q[k]);k++;}if(k)this.q.splice(0,k);}
     if(!this.patch){this.frame+=N;return true;}
     const M=this.mods;
     // global mods
@@ -147,7 +149,7 @@ class Spectra extends AudioWorkletProcessor{
       // glide
       if(this.glide>0){const k=1-Math.exp(-dt*4.605/(this.glide/1000));v.pitchNow+=(v.target-v.pitchNow)*k;}else v.pitchNow=v.target;
       v.envs=[e1,e2,1];
-      this.curV=v;for(const c of this.layers){if(!c.on){v.L[c.li].n=0;continue;}const st=v.L[c.li];this.buildLayer(v,c,st,eff,dt,false);if(c.audible)total+=st.n;}
+      this.curV=v;for(const c of this.layers){if(!c.on||v.note<c.keyLo||v.note>c.keyHi){v.L[c.li].n=0;v.L[c.li].gain=0;continue;}const st=v.L[c.li];this.buildLayer(v,c,st,eff,dt,false);if(c.audible)total+=st.n;}
     }
     // budget (+ guard)
     let budget=this.budget*(this.guard?this.guardScale:1);let scale=total>budget?budget/total:1;this.lastTotal=total;this.scaleUsed=scale;

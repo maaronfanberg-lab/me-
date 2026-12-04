@@ -53,13 +53,14 @@ button{font:inherit;color:inherit}
 .hint{color:#7b8191;font-size:11px;padding:3px 0}.hint.ok{color:#3fb68b}.hint.err{color:#e0475b}
 .bars{width:100%;height:110px;background:#0b0d12;border-radius:6px;display:block;margin:4px 0;touch-action:pan-y}
 .expr{margin:4px 0}.ta{width:100%;background:#0b0d12;color:#f2c14e;border:1px solid #2b2f3a;border-radius:6px;font:13px ui-monospace,monospace;padding:6px;-webkit-user-select:text;user-select:text}
+.pre.playing{border-color:#f2c14e;background:#f2c14e18}.pt{font-weight:700;margin-bottom:2px}
 .pre{display:block;width:100%;text-align:left;background:#1b1e27;border:1px solid #2b2f3a;border-radius:8px;padding:10px;margin:4px 0;color:#e8e6df;touch-action:manipulation;flex:1}
 </style></head><body>
 <div id="app">
 <header><span class="logo">SPECTRA</span><button class="b" id="pprev">◀</button><span id="pname"></span><button class="b" id="pnext">▶</button><button class="b" id="power">START</button></header>
 <div id="guard"></div>
 <canvas id="viz"></canvas>
-<div id="tabs"><button data-t="layers">LAYERS</button><button data-t="mod">MOD</button><button data-t="fx">FX</button><button data-t="play">PLAY</button><button data-t="presets">PRESETS</button><button data-t="help">?</button></div>
+<div id="tabs"><button data-t="layers">LAYERS</button><button data-t="mod">MOD</button><button data-t="fx">FX</button><button data-t="play">PLAY</button><button data-t="presets">PRESETS</button><button data-t="demo">DEMO</button></div>
 <div id="content"></div>
 <div id="kbd"><div class="kbar"><button class="b" id="octd">−</button><button class="b" id="octl" style="min-width:44px">C4</button><button class="b" id="octu">+</button><button class="tg" id="hold">HOLD</button><span style="flex:1"></span><span id="stat">tap START</span><button class="b x" id="panic">■</button></div><div id="keys"></div></div>
 </div>
@@ -103,7 +104,7 @@ const FX_TYPES={
   ffx:{label:'Formula FX',p:{}},
   chain:{label:'Effect module',p:{wet:P(0,1,1)}}
 };
-const LAYER_P={vol:P(-60,6,-6,{unit:'dB'}),pan:P(-1,1,0),pitch:P(-24,24,0,{unit:'st'}),oct:P(-3,3,0,{int:1}),semi:P(-12,12,0,{int:1}),cents:P(-100,100,0,{unit:'c'}),velsens:P(0,48,24,{unit:'dB'}),keytrack:O(['off','on'],1),env:O(['env1','env2','none'],0)};
+const LAYER_P={vol:P(-60,6,-6,{unit:'dB'}),pan:P(-1,1,0),pitch:P(-24,24,0,{unit:'st'}),oct:P(-3,3,0,{int:1}),semi:P(-12,12,0,{int:1}),cents:P(-100,100,0,{unit:'c'}),velsens:P(0,48,24,{unit:'dB'}),keyLo:P(0,127,0,{int:1,step:12}),keyHi:P(0,127,127,{int:1,step:12}),keytrack:O(['off','on'],1),env:O(['env1','env2','none'],0)};
 const ENV_P={a:P(1,10000,8,{log:1,unit:'ms'}),d:P(1,20000,400,{log:1,unit:'ms'}),s:P(0,1,0.7),r:P(1,20000,500,{log:1,unit:'ms'})};
 const LFO_P={shape:O(['sine','triangle','saw','square','s&h']),rate:P(0.01,30,2,{log:1,unit:'Hz'}),retrig:O(['free','retrig'],1)};
 const CHAOS_P={system:O(['Lorenz','Rossler','Thomas','Aizawa']),speed:P(0.05,8,1,{log:1}),axis:O(['x','y','z'])};
@@ -239,7 +240,7 @@ class Spectra extends AudioWorkletProcessor{
     super();const po=(opt&&opt.processorOptions)||{};
     this.sr=sampleRate;this.blk=128;this.nyq=sampleRate/2;
     this.samples={};this.voices=[];this.held=[];this.noteCounter=0;this.frame=0;this.gtime=0;
-    this.rawDistort=!!po.rawDistort;this.simLoad=po.simLoad;this.events=(po.events||[]).slice().sort((a,b)=>a.f-b.f);this.evi=0;this.report=po.report!==false;
+    this.rawDistort=!!po.rawDistort;this.simLoad=po.simLoad;this.events=(po.events||[]).slice().sort((a,b)=>a.f-b.f||(a.type==='off'?-1:b.type==='off'?1:0));this.evi=0;this.report=po.report!==false;
     this.busy=0;this.wall=0;this.lastWall=0;this.load=0;this.guardScale=1;this.guardMsg='';this.reportCount=0;
     this.lfoPhase=[0,0];this.chaosS=Float64Array.from(SYS.Lorenz.ic);this.chaosSys='';this.chaosAcc=0;
     this.arp={pos:0,next:0,dir:1,cur:-1,offAt:-1,step:0};this.lastPitch=null;this.touch={};
@@ -254,7 +255,8 @@ class Spectra extends AudioWorkletProcessor{
     else if(m.type==='touch'){for(const v of this.voices)if(v.note===m.note&&!v.rel){v.touchY=m.y;v.press=m.press||0;}this.touch[m.note]=m;}
     else if(m.type==='sample')this.samples[m.id]=m.data;
     else if(m.type==='ping'){const t=JSON.stringify(this.patch);let h=0;for(let i=0;i<t.length;i++)h=(Math.imul(h,31)+t.charCodeAt(i))|0;this.port.postMessage({type:'pong',h});}
-    else if(m.type==='panic'){this.voices.length=0;this.held.length=0;}
+    else if(m.type==='panic'){this.voices.length=0;this.held.length=0;this.q=[];}
+    else if(m.type==='sched'){if(!this.q)this.q=[];for(const e of m.events)this.q.push(e);this.q.sort((a,b)=>a.f-b.f||(a.type==='off'?-1:1));this.qi=0;}
   }
   // ---------- patch compile ----------
   compile(patch){
@@ -270,7 +272,7 @@ class Spectra extends AudioWorkletProcessor{
     this.modded=new Uint8Array(this.np);for(const r of this.routes)this.modded[r.i]=1;
     const anySolo=patch.layers.some(l=>l.solo&&l.on);
     const compileLayer=(L,base,top,depth)=>{
-      const c={top,gen:L.gen.type,gp:{},fx:[],keytrack:L.keytrack,env:L.env,oct:L.oct,semi:L.semi,
+      const c={top,gen:L.gen.type,gp:{},fx:[],keytrack:L.keytrack,env:L.env,oct:L.oct,semi:L.semi,keyLo:L.keyLo===undefined?0:L.keyLo,keyHi:L.keyHi===undefined?127:L.keyHi,
         vol:idx[`${base}.vol`],pan:idx[`${base}.pan`],pitch:idx[`${base}.pitch`],cents:idx[`${base}.cents`],velsens:idx[`${base}.velsens`]};
       const gp=GEN_TYPES[L.gen.type].p;for(const k in gp){c.gp[k]=gp[k].opts?L.gen[k]:idx[`${base}.gen.${k}`];}
       if(L.gen.type==='draw')c.bars=Float64Array.from(L.gen.bars||new Array(32).fill(0));
@@ -339,6 +341,7 @@ class Spectra extends AudioWorkletProcessor{
     const t0=Date.now();
     const out=outputs[0];const oL=out[0],oR=out[1]||out[0];const N=oL.length;const dt=N/this.sr;
     while(this.evi<this.events.length&&this.events[this.evi].f<=this.frame){this.msg(this.events[this.evi]);this.evi++;}
+    if(this.q&&this.q.length){const cf=currentFrame;let k=0;while(k<this.q.length&&this.q[k].f<cf+N){this.msg(this.q[k]);k++;}if(k)this.q.splice(0,k);}
     if(!this.patch){this.frame+=N;return true;}
     const M=this.mods;
     // global mods
@@ -371,7 +374,7 @@ class Spectra extends AudioWorkletProcessor{
       // glide
       if(this.glide>0){const k=1-Math.exp(-dt*4.605/(this.glide/1000));v.pitchNow+=(v.target-v.pitchNow)*k;}else v.pitchNow=v.target;
       v.envs=[e1,e2,1];
-      this.curV=v;for(const c of this.layers){if(!c.on){v.L[c.li].n=0;continue;}const st=v.L[c.li];this.buildLayer(v,c,st,eff,dt,false);if(c.audible)total+=st.n;}
+      this.curV=v;for(const c of this.layers){if(!c.on||v.note<c.keyLo||v.note>c.keyHi){v.L[c.li].n=0;v.L[c.li].gain=0;continue;}const st=v.L[c.li];this.buildLayer(v,c,st,eff,dt,false);if(c.audible)total+=st.n;}
     }
     // budget (+ guard)
     let budget=this.budget*(this.guard?this.guardScale:1);let scale=total>budget?budget/total:1;this.lastTotal=total;this.scaleUsed=scale;
@@ -593,7 +596,7 @@ const FX_TYPES={
   ffx:{label:'Formula FX',p:{}},
   chain:{label:'Effect module',p:{wet:P(0,1,1)}}
 };
-const LAYER_P={vol:P(-60,6,-6,{unit:'dB'}),pan:P(-1,1,0),pitch:P(-24,24,0,{unit:'st'}),oct:P(-3,3,0,{int:1}),semi:P(-12,12,0,{int:1}),cents:P(-100,100,0,{unit:'c'}),velsens:P(0,48,24,{unit:'dB'}),keytrack:O(['off','on'],1),env:O(['env1','env2','none'],0)};
+const LAYER_P={vol:P(-60,6,-6,{unit:'dB'}),pan:P(-1,1,0),pitch:P(-24,24,0,{unit:'st'}),oct:P(-3,3,0,{int:1}),semi:P(-12,12,0,{int:1}),cents:P(-100,100,0,{unit:'c'}),velsens:P(0,48,24,{unit:'dB'}),keyLo:P(0,127,0,{int:1,step:12}),keyHi:P(0,127,127,{int:1,step:12}),keytrack:O(['off','on'],1),env:O(['env1','env2','none'],0)};
 const ENV_P={a:P(1,10000,8,{log:1,unit:'ms'}),d:P(1,20000,400,{log:1,unit:'ms'}),s:P(0,1,0.7),r:P(1,20000,500,{log:1,unit:'ms'})};
 const LFO_P={shape:O(['sine','triangle','saw','square','s&h']),rate:P(0.01,30,2,{log:1,unit:'Hz'}),retrig:O(['free','retrig'],1)};
 const CHAOS_P={system:O(['Lorenz','Rossler','Thomas','Aizawa']),speed:P(0.05,8,1,{log:1}),axis:O(['x','y','z'])};
@@ -853,6 +856,132 @@ PRESETS.push(_pp('Bell Choir Module',p=>{const bells=PRESETS[1].layers[0],choir=
 // loudness: master volume per preset so a 3-note chord peaks near -4 dBFS (measured offline)
 const _LV={'Init Saw':-2,'Glass Bells':0.9,'Prime Choir':3.5,'Zeta Bells':-3.7,'Lorenz Breath':-0.9,'Pi Organ':-5.8,'e Drift':-4.5,'Formula Sweep':-3.1,'Noise Wind':0.5,'Pluck Bass':-9.7,'Pulse Width':-0.1,'Logistic Rain':5.7,'Twin Worlds Pad':1.1,'Comb Strings':1.4,'Zeta Resonator':-8.6,'Breathing Room':-2.9,'Bell Choir Module':-0.2};
 for(const p of PRESETS)if(_LV[p.name]!==undefined)p.master.vol=_LV[p.name];
+// Debussy, Clair de lune (Suite bergamasque, 1905), bars 1-14. Parsed from the public-domain Mutopia LilyPond edition (typeset by Keith OHara, Mutopia-2010/12/21-1778).
+// [start (eighths), end (eighths), staff voice 0-3, midi]
+const CLAIR=[[1.0, 9.0, 0, 65], [1.0, 9.0, 0, 68], [2.0, 6.0, 0, 77], [2.0, 6.0, 0, 80], [6.0, 10.0, 0, 73], [6.0, 10.0, 0, 77], [9.0, 18.0, 2, 66], [9.0, 18.0, 2, 69], [10.0, 11.0, 0, 72], [10.0, 11.0, 0, 75], [11.0, 12.0, 0, 73], [11.0, 12.0, 0, 77], [12.0, 19.0, 0, 72], [12.0, 19.0, 0, 75], [18.0, 27.0, 2, 65], [18.0, 27.0, 2, 68], [19.0, 20.0, 0, 70], [19.0, 20.0, 0, 73], [20.0, 21.0, 0, 72], [20.0, 21.0, 0, 75], [21.0, 22.5, 0, 73], [21.0, 28.0, 1, 70], [22.5, 25.5, 0, 77], [25.5, 28.0, 0, 73], [27.0, 36.0, 2, 63], [27.0, 36.0, 2, 66], [28.0, 29.0, 0, 68], [28.0, 29.0, 0, 72], [29.0, 30.0, 0, 70], [29.0, 30.0, 0, 73], [30.0, 36.0, 0, 68], [30.0, 37.0, 0, 72], [36.0, 42.0, 1, 66], [36.0, 42.0, 2, 63], [36.0, 42.0, 3, 61], [37.0, 38.0, 0, 70], [38.0, 39.0, 0, 72], [39.0, 40.0, 0, 70], [40.0, 41.0, 0, 75], [41.0, 42.0, 0, 70], [42.0, 43.0, 0, 68], [42.0, 45.0, 1, 66], [42.0, 45.0, 2, 63], [42.0, 45.0, 3, 60], [43.0, 44.0, 0, 70], [44.0, 46.0, 0, 68], [45.0, 51.0, 1, 63], [45.0, 51.0, 2, 61], [45.0, 51.0, 3, 58], [46.0, 47.0, 0, 66], [47.0, 48.0, 0, 68], [48.0, 51.0, 0, 66], [51.0, 54.0, 1, 63], [51.0, 54.0, 2, 60], [51.0, 54.0, 3, 57], [51.0, 55.0, 0, 65], [54.0, 60.0, 3, 56], [54.0, 63.0, 1, 61], [54.0, 63.0, 2, 58], [55.0, 56.0, 0, 65], [56.0, 57.0, 0, 66], [57.0, 58.0, 0, 65], [58.0, 59.0, 0, 70], [59.0, 60.0, 0, 65], [60.0, 61.0, 0, 63], [60.0, 63.0, 3, 54], [61.0, 62.0, 0, 65], [62.0, 64.0, 0, 63], [63.0, 69.0, 1, 58], [63.0, 69.0, 2, 56], [63.0, 69.0, 3, 53], [64.0, 65.0, 0, 61], [65.0, 66.0, 0, 63], [66.0, 69.0, 0, 61], [69.0, 70.5, 3, 51], [69.0, 72.0, 0, 60], [69.0, 72.0, 1, 56], [69.0, 72.0, 2, 54], [70.5, 73.0, 3, 44], [72.0, 73.0, 3, 37], [73.0, 75.0, 0, 53], [73.0, 75.0, 0, 56], [74.0, 81.0, 3, 65], [74.0, 81.0, 3, 68], [75.0, 78.0, 0, 77], [75.0, 78.0, 0, 80], [78.0, 82.0, 0, 73], [78.0, 82.0, 0, 77], [81.0, 87.0, 3, 42], [81.0, 90.0, 2, 49], [82.0, 83.0, 0, 75], [82.0, 90.0, 1, 66], [82.0, 90.0, 1, 70], [82.0, 90.0, 2, 54], [82.0, 90.0, 2, 58], [82.0, 90.0, 2, 61], [83.0, 84.0, 0, 77], [84.0, 91.0, 0, 75], [90.0, 96.0, 3, 41], [90.0, 96.0, 3, 49], [91.0, 92.0, 0, 61], [91.0, 92.0, 0, 73], [91.0, 93.0, 1, 68], [91.0, 93.0, 2, 53], [91.0, 93.0, 2, 56], [92.0, 93.0, 0, 63], [92.0, 93.0, 0, 75], [93.0, 96.0, 0, 68], [93.0, 96.0, 0, 73], [93.0, 96.0, 0, 80], [93.0, 96.0, 2, 61], [93.0, 96.0, 2, 65], [96.0, 99.0, 0, 65], [96.0, 99.0, 0, 73], [96.0, 99.0, 2, 56], [96.0, 99.0, 2, 61], [96.0, 100.0, 0, 77], [99.0, 105.0, 3, 42], [99.0, 108.0, 2, 49], [100.0, 101.0, 0, 75], [100.0, 108.0, 1, 66], [100.0, 108.0, 1, 70], [100.0, 108.0, 2, 54], [100.0, 108.0, 2, 58], [100.0, 108.0, 2, 61], [101.0, 102.0, 0, 77], [102.0, 105.0, 0, 75], [105.0, 109.0, 0, 73], [108.0, 117.0, 3, 44], [109.0, 110.0, 0, 61], [109.0, 110.0, 0, 73], [109.0, 111.0, 1, 68], [109.0, 111.0, 2, 53], [109.0, 111.0, 2, 59], [110.0, 111.0, 0, 63], [110.0, 111.0, 0, 75], [111.0, 112.5, 0, 70], [111.0, 112.5, 0, 82], [111.0, 115.0, 2, 59], [111.0, 115.0, 2, 61], [111.0, 115.0, 2, 65], [111.0, 117.0, 0, 77], [112.5, 115.5, 0, 68], [112.5, 115.5, 0, 80], [115.5, 117.0, 0, 65], [117.0, 118.0, 0, 77], [117.0, 123.0, 3, 46], [118.0, 119.0, 0, 75], [118.0, 121.5, 2, 63], [118.0, 126.0, 0, 70], [118.0, 126.0, 1, 65], [118.0, 126.0, 3, 53], [118.0, 126.0, 3, 58], [119.0, 120.0, 0, 77], [120.0, 121.5, 0, 75], [121.5, 124.5, 0, 73], [121.5, 126.0, 2, 61]];
+// ===== SPECTRA demo player: every sound below is made by the SPECTRA engine =====
+// Pop pieces are original compositions in familiar styles (common chord progressions, new melodies). Debussy is the real score.
+const NN={C:0,'C#':1,Db:1,D:2,'D#':3,Eb:3,E:4,F:5,'F#':6,Gb:6,G:7,'G#':8,Ab:8,A:9,'A#':10,Bb:10,B:11};
+function nm(s){const m=/^([A-G][#b]?)(-?\d)$/.exec(s);return 12*(+m[2]+1)+NN[m[1]];}
+const ns=a=>a.map(nm);
+// ---------- instruments (SPECTRA patches; master effects are per track) ----------
+function inst(fn){const p=newPatch();p.layers=[];fn(p);for(const k of AFX_ORDER)p.fx[k].on=0;p.master.vol=0;return p;}
+function L(gen,o,g){const x=newLayer(gen);Object.assign(x.gen,g||{});initGen(x.gen);return Object.assign(x,o||{});}
+function F(t,o){return Object.assign(newFx(t),o||{});}
+const INST={
+  piano:()=>inst(p=>{p.layers=[L('basic',{vol:-4,velsens:30,fx:[F('stretch',{amt:0.004}),F('filter',{morph:0,cut:1100,res:0.05,slope:0})]},{shape:2,parts:40,bright:-0.25})];
+    p.mods.env1={a:2,d:3800,s:0,r:900};p.mods.env2={a:1,d:900,s:0.15,r:500};p.routes=[{src:'env2',tgt:'layers.0.fx.1.cut',amt:0.32,on:1},{src:'vel',tgt:'layers.0.fx.1.cut',amt:0.12,on:1}];p.master.poly=16;}),
+  bass:()=>inst(p=>{p.layers=[L('basic',{vol:-3,velsens:12,fx:[F('filter',{morph:0,cut:380,res:0.3})]},{shape:2,parts:32}),L('basic',{vol:-8,velsens:12},{shape:0,parts:1})];
+    p.mods.env1={a:3,d:420,s:0.6,r:110};p.mods.env2={a:1,d:180,s:0,r:100};p.routes=[{src:'env2',tgt:'layers.0.fx.0.cut',amt:0.3,on:1}];p.master.poly=2;}),
+  pad:()=>inst(p=>{p.layers=[L('basic',{vol:-14,velsens:6,fx:[F('unison',{voices:3,cents:10,spread:0.9}),F('filter',{morph:0,cut:1700,res:0.15})]},{parts:40})];
+    p.mods.env1={a:500,d:900,s:0.8,r:1100};p.routes=[{src:'lfo1',tgt:'layers.0.fx.1.cut',amt:0.06,on:1}];p.mods.lfo1.rate=0.25;p.master.poly=8;}),
+  arp:()=>inst(p=>{p.layers=[L('shaping',{vol:-12,velsens:10,fx:[F('filter',{morph:0,cut:2600,res:0.25})]},{shape:2,parts:40,cfreq:0.18,depth:1})];
+    p.mods.env1={a:2,d:230,s:0,r:90};p.routes=[{src:'lfo1',tgt:'layers.0.gen.cpos',amt:0.4,on:1}];p.mods.lfo1.rate=0.2;p.master.poly=6;}),
+  lead:()=>inst(p=>{p.layers=[L('basic',{vol:-9,velsens:8,fx:[F('unison',{voices:2,cents:7,spread:0.5}),F('filter',{morph:0,cut:3200,res:0.2})]},{parts:48,bright:-0.1})];
+    p.mods.env1={a:12,d:400,s:0.75,r:260};p.routes=[{src:'lfo2',tgt:'layers.0.pitch',amt:0.003,on:1}];p.mods.lfo2.rate=5.2;p.mods.lfo2.retrig=1;p.master.poly=3;}),
+  glass:()=>inst(p=>{p.layers=[L('basic',{vol:-9,velsens:12,fx:[F('stretch',{amt:0.06}),F('filter',{morph:0,cut:6500,res:0.1})]},{parts:40,bright:-0.2})];p.mods.env1={a:1,d:900,s:0,r:250};p.master.poly=8;}),
+  choir:()=>inst(p=>{p.layers=[L('primes',{vol:-10,velsens:6,fx:[F('unison',{voices:4,cents:8,spread:0.9}),F('filter',{morph:0,cut:2400,res:0.2})]},{parts:30,tilt:1.1})];
+    p.mods.env1={a:300,d:900,s:0.85,r:900};p.master.poly=8;}),
+  pluck:()=>inst(p=>{p.layers=[L('basic',{vol:-8,velsens:12,fx:[F('filter',{morph:0,cut:700,res:0.35})]},{parts:40})];p.mods.env1={a:1,d:520,s:0,r:200};p.mods.env2={a:1,d:190,s:0,r:120};
+    p.routes=[{src:'env2',tgt:'layers.0.fx.0.cut',amt:0.4,on:1}];p.master.poly=6;}),
+  // drums: key-zoned layers. 36 kick, 38 snare, 42 closed hat, 46 open hat
+  drums:()=>inst(p=>{p.layers=[
+      L('basic',{vol:0,velsens:14,keytrack:0,oct:-2,semi:-5,keyLo:36,keyHi:36,env:0},{shape:0,parts:1}),
+      L('basic',{vol:-8,velsens:14,keytrack:0,oct:-1,semi:-1,keyLo:36,keyHi:36,env:1},{shape:2,parts:6}),
+      L('noise',{vol:-7,velsens:14,keytrack:0,keyLo:38,keyHi:38,env:0,fx:[F('filter',{morph:1,cut:2400,res:0.05})]},{parts:96,tilt:-0.2,rate:40,lo:0.8,hi:30}),
+      L('basic',{vol:-9,velsens:14,keytrack:0,semi:-6,keyLo:38,keyHi:38,env:1},{shape:1,parts:3}),
+      L('noise',{vol:-14,velsens:16,keytrack:0,oct:2,keyLo:42,keyHi:46,env:1,fx:[F('filter',{morph:2,cut:7000,res:0.05})]},{parts:64,tilt:0,rate:60,lo:3,hi:18})];
+    p.mods.env1={a:1,d:230,s:0,r:80};p.mods.env2={a:1,d:55,s:0,r:30};
+    p.routes=[{src:'env2',tgt:'layers.0.pitch',amt:0.22,on:1}];p.master.poly=10;p.master.budget=900;})
+};
+// ---------- helpers ----------
+function seq(arr){return arr;} // [beat, durBeats, note|array, vel]
+function hits(bars,beatsPerBar,patternFn){const out=[];for(let b=0;b<bars;b++)for(const h of patternFn(b))out.push([b*beatsPerBar+h[0],h[1],h[2],h[3]]);return out;}
+function master(o){const p=newPatch();for(const k of AFX_ORDER)p.fx[k].on=0;p.fx.comp.on=1;p.fx.comp.thr=-14;p.fx.comp.ratio=2.5;p.fx.comp.makeup=2;
+  for(const k in o){p.fx[k]=Object.assign(p.fx[k],o[k],{on:1});}return p;}
+// ---------- tracks ----------
+const TRACKS=[];
+// 1 — Debussy (real score)
+TRACKS.push({id:'clair',title:'Clair de lune — Debussy',desc:'The real score, bars 1–14 (Suite bergamasque, 1905), played on a SPECTRA felt-piano patch.',
+  build(){const ev=[];const q=60/116;// seconds per eighth (Andante: eighth = 116), gentle rubato: ritardando through the last bar
+    const tm=e=>{let t=0;for(let i=0;i<e;i+=0.25){const slow=i>=117?1+0.5*(i-117)/9:(i<9?1.08:1);t+=0.25*q*slow;}return t;};
+    for(const [s,e,v,m] of CLAIR){const vel=v===0?0.5:v===2?0.4:0.36;const bar=Math.floor(s/9);const cres=bar>=9&&bar<=11?0.08:0;ev.push([tm(s),tm(e),m,vel+cres]);}
+    return {parts:[{inst:'piano',ev,sec:true}],fx:master({reverb:{mix:0.32,decay:3.6,pre:15}}),len:tm(126)+3};}});
+// 2 — synthwave
+TRACKS.push({id:'neon',title:'Neon Drive',desc:'Synthwave · 104 bpm · Am F C G. Pulse-width arpeggio, pumping bass, drums built from noise and sine partials.',
+  build(){const bpm=104,B=16;const ch=[ns(['A3','C4','E4']),ns(['F3','A3','C4']),ns(['C4','E4','G4']),ns(['G3','B3','D4'])];const roots=ns(['A1','F1','C2','G1']);
+    const drums=hits(B,4,b=>{const h=[];for(let i=0;i<8;i++)h.push([i/2,0.2,42,i%2?0.45:0.6]);h.push([0,0.3,36,1],[2,0.3,36,0.95]);if(b>=4){h.push([1,0.3,38,0.9],[3,0.3,38,0.9]);if(b%4===3)h.push([3.5,0.2,38,0.6]);}return h;});
+    const bass=hits(B,4,b=>{const r=roots[b%4]+12;const h=[];for(let i=0;i<8;i++)h.push([i/2,0.42,r+(i%2?12:0),0.8]);return h;});
+    const arp=hits(B,4,b=>{const c=ch[b%4].map(x=>x+12);const tones=[c[0],c[1],c[2],c[0]+12];const h=[];for(let i=0;i<16;i++)h.push([i/4,0.22,tones[i%4],0.55+(i%4===0?0.15:0)]);return h;});
+    const pad=hits(B,4,b=>b>=4?[[0,3.9,ch[b%4],0.6]]:[]);
+    const mel=[[0,1,'E5'],[1.5,0.5,'D5'],[2,2,'C5'],[4,1.5,'A4'],[6,1,'C5'],[7,1,'D5'],[8,1,'E5'],[9,1,'G5'],[10,1,'E5'],[11,1,'D5'],[12,4,'D5'],
+      [16,1,'E5'],[17.5,0.5,'D5'],[18,2,'C5'],[20,1,'A4'],[21,1,'C5'],[22,1,'D5'],[23,1,'E5'],[24,2,'G5'],[26,1,'E5'],[27,1,'D5'],[28,2,'C5'],[30,2,'A4']];
+    const lead=mel.map(([t,d,n])=>[32+t,d*0.95,nm(n),0.75]);
+    return {bpm,parts:[{inst:'drums',ev:drums},{inst:'bass',ev:bass},{inst:'arp',ev:arp},{inst:'pad',ev:pad},{inst:'lead',ev:lead}],fx:master({delay:{time:432,fb:0.35,mix:0.18},reverb:{mix:0.22,decay:2.8}}),len:B*4*60/bpm+2.5};}});
+// 3 — ballad
+TRACKS.push({id:'ballad',title:'Sunday Ballad',desc:'Piano ballad · 72 bpm · C G Am F. Broken chords and an original melody on the felt piano.',
+  build(){const bpm=72;const prog=['C','G','Am','F','C','G','F','C','F','G','C'];const V={C:ns(['C4','E4','G4']),G:ns(['B3','D4','G4']),Am:ns(['A3','C4','E4']),F:ns(['A3','C4','F4'])};const R={C:nm('C2'),G:nm('G1'),Am:nm('A1'),F:nm('F1')};
+    const pno=[];prog.forEach((c,b)=>{const t=b*4;if(b===prog.length-1){pno.push([t,4,R[c],0.5],[t,4,R[c]+12,0.45]);V[c].forEach((n,i)=>pno.push([t+i*0.15,4,n,0.38]));return;}
+      pno.push([t,3.9,R[c],0.5],[t,3.9,R[c]+12,0.42]);const v=V[c];const pat=[v[0],v[1],v[2],v[1],v[0]+12,v[1],v[2],v[1]];pat.forEach((n,i)=>pno.push([t+i*0.5,0.9,n,0.3]));});
+    const mel=[[0,1,'E5'],[1,1,'G5'],[2,1,'A5'],[3,1,'G5'],[4,2,'D5'],[6,1,'B4'],[7,1,'D5'],[8,1,'C5'],[9,1,'E5'],[10,1,'A5'],[11,1,'G5'],[12,3,'F5'],[15,1,'E5'],
+      [16,1,'E5'],[17,1,'G5'],[18,1,'C6'],[19,1,'B5'],[20,2,'B5'],[22,1,'A5'],[23,1,'G5'],[24,1,'A5'],[25,1,'G5'],[26,1,'F5'],[27,1,'E5'],[28,4,'E5'],
+      [32,1,'F5'],[33,1,'A5'],[34,2,'C6'],[36,1,'B5'],[37,1,'D6'],[38,2,'B5'],[40,4,'C6']];
+    const lead=mel.map(([t,d,n])=>[t,d*0.97,nm(n),0.55]);
+    const pad=prog.map((c,b)=>[b*4,3.95,V[c],0.4]).filter((x,i)=>i>=4);
+    return {bpm,parts:[{inst:'piano',ev:pno.concat(lead)},{inst:'pad',ev:pad}],fx:master({reverb:{mix:0.3,decay:3.2}}),len:prog.length*4*60/bpm+3};}});
+// 4 — funk
+TRACKS.push({id:'funk',title:'Funk Glass',desc:'Funk · 100 bpm · Em7 to A7 vamp. Syncopated bass, ghost-note snare, glass-bell stabs.',
+  build(){const bpm=100,B=12;const drums=hits(B,4,b=>{const h=[];for(let i=0;i<16;i++)h.push([i/4,0.1,42,i%4===2?0.6:0.32]);h.push([0,0.3,36,1],[1.75,0.3,36,0.8],[2.5,0.3,36,0.9],[1,0.3,38,0.95],[3,0.3,38,0.95],[2.25,0.1,38,0.25],[3.75,0.1,38,0.3]);if(b%2===1)h.push([3.5,0.4,46,0.5]);return h;});
+    const bassE=[[0,0.4,'E2'],[0.75,0.2,'E3'],[1.5,0.3,'D3'],[2,0.4,'E2'],[2.75,0.2,'G2'],[3,0.3,'A2'],[3.5,0.4,'B2']],bassA=[[0,0.4,'A1'],[0.75,0.2,'A2'],[1.5,0.3,'G2'],[2,0.4,'A1'],[2.75,0.2,'C#2'],[3,0.3,'E2'],[3.5,0.4,'G2']];
+    const bass=hits(B,4,b=>(Math.floor(b/2)%2?bassA:bassE).map(([t,d,n])=>[t,d,nm(n),0.85]));
+    const vE=ns(['G4','B4','D5','E5']),vA=ns(['G4','C#5','E5','A5']);const glass=hits(B,4,b=>{const v=Math.floor(b/2)%2?vA:vE;return [[1.5,0.2,v,0.7],[2.75,0.15,v,0.5],[3.5,0.2,v,0.65]];});
+    return {bpm,parts:[{inst:'drums',ev:drums},{inst:'bass',ev:bass},{inst:'glass',ev:glass}],fx:master({reverb:{mix:0.15,decay:1.6},chorus:{mix:0.25}}),len:B*4*60/bpm+2};}});
+// 5 — lo-fi
+TRACKS.push({id:'lofi',title:'Lo-fi Window',desc:'Lo-fi · 76 bpm swung · Dm9 G13 Cmaj9 A7♭9. Jazzy seventh chords on the felt piano, lazy drums.',
+  build(){const bpm=76,B=12;const sw=t=>{const f=t%1;return f>0.49&&f<0.51?t+0.17:t;};
+    const V=[ns(['F4','A4','C5','E5']),ns(['F4','B4','E5']),ns(['E4','G4','B4','D5']),ns(['G4','Bb4','C#5','E5'])],R=ns(['D2','G1','C2','A1']);
+    const pno=hits(B,4,b=>{const v=V[b%4];return [[0,1.4,v,0.4],[sw(2.5),1.3,v,0.33]];});
+    const bass=hits(B,4,b=>{const r=R[b%4];return [[0,1.6,r+12,0.8],[sw(2.5),1.2,r+19,0.65]];});
+    const drums=hits(B,4,b=>{const h=[[0,0.3,36,0.85],[sw(1.5),0.3,36,0.5],[2.25,0.3,36,0.6],[1,0.3,38,0.6],[3,0.3,38,0.62]];for(let i=0;i<8;i++)h.push([sw(i/2),0.1,42,i%2?0.25:0.35]);return h;});
+    const mel=[[16,1.5,'A5'],[17.5,0.5,'G5'],[18,2,'E5'],[20,1,'F5'],[21,1,'E5'],[22,2,'D5'],[24,1.5,'E5'],[25.5,0.5,'G5'],[26,1,'B5'],[27,1,'A5'],[28,3,'G5'],
+      [32,1,'A5'],[33,1,'C6'],[34,2,'A5'],[36,1.5,'G5'],[37.5,0.5,'F5'],[38,2,'D5'],[40,2,'E5'],[42,2,'D5'],[44,4,'C#5']];
+    const lead=mel.map(([t,d,n])=>[sw(t),d*0.95,nm(n),0.48]);
+    return {bpm,parts:[{inst:'drums',ev:drums},{inst:'bass',ev:bass},{inst:'piano',ev:pno.concat(lead)}],fx:master({filter:{type:0,cut:6500,res:0.05},reverb:{mix:0.26,decay:2.4}}),len:B*4*60/bpm+3};}});
+// 6 — dance pop
+TRACKS.push({id:'prime',title:'Prime Pop',desc:'Dance-pop · 118 bpm · D A Bm G. Four-on-the-floor, a choir made from prime-number partials, plucked hook.',
+  build(){const bpm=118,B=16;const ch=[ns(['F#4','A4','D5']),ns(['E4','A4','C#5']),ns(['F#4','B4','D5']),ns(['D4','G4','B4'])],R=ns(['D2','A1','B1','G1']);
+    const drums=hits(B,4,b=>{const h=[[0,0.3,36,1],[1,0.3,36,1],[2,0.3,36,1],[3,0.3,36,1]];if(b>=2){h.push([1,0.3,38,0.85],[3,0.3,38,0.85]);for(let i=0;i<4;i++)h.push([i+0.5,0.25,46,0.42]);}return h;});
+    const bass=hits(B,4,b=>{const r=R[b%4]+12;return [0.5,1.5,2.5,3.5].map(t=>[t,0.4,r,0.85]);});
+    const choir=hits(B,4,b=>[[0,3.95,ch[b%4],0.6]]);
+    const hook=[[0,0.5,'F#5'],[1,0.5,'A5'],[1.5,0.5,'F#5'],[2.5,0.5,'E5'],[3,0.5,'D5'],[4,0.5,'E5'],[5,0.5,'F#5'],[6,0.5,'A5'],[7,0.5,'B5'],[7.5,0.5,'A5']];
+    const pl=[];for(let r=1;r<8;r++)for(const [t,d,n] of hook)pl.push([r*8+t,d,nm(n),0.7]);
+    return {bpm,parts:[{inst:'drums',ev:drums},{inst:'bass',ev:bass},{inst:'choir',ev:choir},{inst:'pluck',ev:pl}],fx:master({delay:{time:381,fb:0.3,mix:0.15},reverb:{mix:0.2,decay:2.2}}),len:B*4*60/bpm+2.5};}});
+// mix gain per track: brings every track to about -18 dB RMS with peaks under the limiter (measured offline)
+const TRACK_GAIN={clair:0.8,neon:0.25,ballad:0.75,funk:0.29,lofi:0.31,prime:0.28};
+// ---------- events ----------
+function trackEvents(tr){const T=tr.build();T.gain=TRACK_GAIN[tr.id]||1;const parts=T.parts.map(p=>{const out=[];const spb=T.bpm?60/T.bpm:1;
+    for(const e of p.ev){const t0=p.sec?e[0]:e[0]*spb,t1=p.sec?e[1]:(e[0]+e[1])*spb;const notes=Array.isArray(e[2])?e[2]:[e[2]];for(const n of notes){out.push({t:t0,type:'on',note:n,vel:Math.min(1,e[3])},{t:t1,type:'off',note:n});}}
+    out.sort((a,b)=>a.t-b.t||(a.type==='off'?-1:1));return {inst:p.inst,ev:out};});return {parts,fx:T.fx,len:T.len,gain:T.gain};}
+async function renderTrackOffline(tr,opts){opts=opts||{};const T=trackEvents(tr);const sr=opts.sr||48000;const dur=opts.dur||T.len;const ctx=new OfflineAudioContext(2,Math.ceil(sr*dur),sr);await ctx.audioWorklet.addModule(workletURL());
+  const mix=ctx.createGain();mix.gain.value=T.gain||1;for(const p of T.parts){const node=new AudioWorkletNode(ctx,'spectra',{numberOfInputs:0,numberOfOutputs:2,outputChannelCount:[2,FX_CH],processorOptions:{patch:INST[p.inst](),events:p.ev.filter(e=>e.t<dur).map(e=>Object.assign({},e,{f:Math.round(e.t*sr/128)*128})),report:false}});node.connect(mix,0);}
+  buildFX(ctx,mix,T.fx,null);const b=await ctx.startRendering();return {L:b.getChannelData(0),R:b.getChannelData(1),sr,len:T.len,parts:T.parts.length};}
+// live playback: one engine per part, all scheduled on the audio clock
+const DEMO={nodes:[],G:null,timer:null,playing:null,reports:{}};
+async function demoPlay(id,all){await startAudio();demoStop();const ctx=S.ctx;const tr=TRACKS.find(t=>t.id===id);const T=trackEvents(tr);const mix=ctx.createGain();mix.gain.value=T.gain;const t0=ctx.currentTime+0.35;const sr=ctx.sampleRate;
+  DEMO.playing=id;DEMO.all=all;DEMO.reports={};
+  T.parts.forEach((p,i)=>{const node=new AudioWorkletNode(ctx,'spectra',{numberOfInputs:0,numberOfOutputs:2,outputChannelCount:[2,FX_CH],processorOptions:{patch:INST[p.inst]()}});
+    node.port.onmessage=e=>{if(e.data.type==='report')DEMO.reports[i]=e.data;};node.connect(mix,0);node.port.postMessage({type:'sched',events:p.ev.map(e=>Object.assign({},e,{f:Math.round((t0+e.t)*sr)}))});DEMO.nodes.push(node);});
+  DEMO.G=buildFX(ctx,mix,T.fx,null);DEMO.mix=mix;DEMO.end=t0+T.len;
+  DEMO.timer=setTimeout(()=>{const k=TRACKS.findIndex(t=>t.id===id);if(DEMO.all&&k+1<TRACKS.length)demoPlay(TRACKS[k+1].id,true);else demoStop();},(T.len+0.6)*1000);
+  if(S.tab==='demo')render();}
+function demoStop(){clearTimeout(DEMO.timer);for(const n of DEMO.nodes){try{n.port.postMessage({type:'panic'});n.disconnect();}catch(e){}}if(DEMO.G){try{DEMO.G.teardown();}catch(e){}}DEMO.nodes=[];DEMO.G=null;DEMO.playing=null;DEMO.reports={};if(S.tab==='demo')render();}
+function demoReport(){const rs=Object.values(DEMO.reports);if(!rs.length)return null;let n=0;for(const r of rs)n+=r.spec.length;const spec=new Float32Array(n);let o=0;
+  rs.forEach((r,i)=>{for(let j=0;j<r.spec.length;j+=3){spec[o]=i;spec[o+1]=r.spec[j+1];spec[o+2]=r.spec[j+2];o+=3;}});
+  return {spec,load:rs.reduce((a,r)=>a+r.load,0),voices:rs.reduce((a,r)=>a+r.voices,0),partials:rs.reduce((a,r)=>a+r.partials,0),scale:Math.min(...rs.map(r=>r.scale)),guard:Math.min(...rs.map(r=>r.guard)),fxv:{}};}
+function renderDemo(c){const s=section('Demo — press play');const top=el('div','tgs');const all=el('button','b w','▶ play all');all.addEventListener('click',()=>demoPlay(TRACKS[0].id,true));const st=el('button','b w x','■ stop');st.addEventListener('click',demoStop);top.append(all,st);s.append(top);
+  for(const t of TRACKS){const b=el('button','pre'+(DEMO.playing===t.id?' playing':''));b.append(el('div','pt',(DEMO.playing===t.id?'♪ ':'▶ ')+t.title),el('div','hint',t.desc));b.addEventListener('click',()=>demoPlay(t.id,false));s.append(b);}
+  s.append(el('div','hint','Every sound here is SPECTRA itself — no samples. The pop pieces are original songs written for this demo in familiar styles; Clair de lune is Debussy\'s actual score.'));c.append(s);
+  const h=section('About');h.append(el('div','hint','SPECTRA is an additive synth: every sound is a sum of sine partials you can see in the top display. Each layer = one generator → spectral effects in order. Modulation: pick a source in MOD, tap ◎ next to any control. The true-math generators (Primes, Zeta zeros, Digits, Attractor) put the data itself into the partials — nothing quantized.'));c.append(h);}
 // ===== SPECTRA UI =====
 const $=s=>document.querySelector(s);
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;};
@@ -942,7 +1071,7 @@ function deleteRoute(i){S.patch.routes.splice(i,1);S.patch.routes=S.patch.routes
 // ---------- tabs ----------
 function render(){const c=$('#content');const st=c.scrollTop;c.innerHTML='';
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===S.tab));
-  ({layers:renderLayers,mod:renderMod,fx:renderFX,play:renderPlay,presets:renderPresets,help:renderHelp})[S.tab](c);c.scrollTop=st;flush();}
+  ({layers:renderLayers,mod:renderMod,fx:renderFX,play:renderPlay,presets:renderPresets,demo:renderDemo})[S.tab](c);c.scrollTop=st;flush();}
 function renderLayers(c){
   const P_=S.patch;if(S.layer>=P_.layers.length)S.layer=0;
   const chips=el('div','chips');P_.layers.forEach((L,i)=>{const b=el('button','chip'+(i===S.layer?' on':''),'L'+(i+1)+' '+GEN_TYPES[L.gen.type].label);b.style.borderColor=LCOL[i%6];b.addEventListener('click',()=>{S.layer=i;render();});chips.append(b);});
@@ -954,7 +1083,7 @@ function renderLayers(c){
   const dup=el('button','b w','dup');dup.addEventListener('click',()=>{if(P_.layers.length>=6)return;const cpy=clone(L);P_.layers.splice(li+1,0,cpy);fixRoutesInsert(li+1);S.layer=li+1;changed();render();});
   const del=el('button','b w','del');del.addEventListener('click',()=>{if(P_.layers.length<=1)return;P_.layers.splice(li,1);fixRoutesDelete(li);S.layer=Math.max(0,li-1);changed();render();});
   tg.append(dup,del);head.append(tg);
-  for(const k of ['vol','pan','pitch','oct','semi','cents','velsens'])head.append(numRow(k,LAYER_P[k],L,k,ch,['vol','pan','pitch','cents','velsens'].includes(k)?`layers.${li}.${k}`:null));
+  for(const k of ['vol','pan','pitch','oct','semi','cents','velsens','keyLo','keyHi'])head.append(numRow(k,LAYER_P[k],L,k,ch,['vol','pan','pitch','cents','velsens'].includes(k)?`layers.${li}.${k}`:null));
   head.append(optRow('keytrack',LAYER_P.keytrack,L,'keytrack',ch),optRow('envelope',LAYER_P.env,L,'env',ch));
   // generator
   const gs=section('Generator');const gsel=el('select','sel big');for(const k in GEN_TYPES){const o=el('option','',GEN_TYPES[k].label);o.value=k;gsel.append(o);}gsel.value=L.gen.type;
@@ -1113,7 +1242,7 @@ function drawViz(){const c=$('#viz');const W=c.width=c.clientWidth*devicePixelRa
   const top=H-wf.height;g.fillStyle='#0b0d12';g.fillRect(0,0,W,H);
   const fx=f=>Math.log(f/20)/Math.log(1000)*W;
   g.strokeStyle='#ffffff12';g.lineWidth=1;for(const f of [50,100,200,500,1000,2000,5000,10000]){const x=fx(f);g.beginPath();g.moveTo(x,0);g.lineTo(x,top);g.stroke();}
-  const r=S.report;const wg=wf.getContext('2d');wg.drawImage(wf,0,1);wg.fillStyle='#0b0d12';wg.fillRect(0,0,W,1);
+  const r=(typeof DEMO!=='undefined'&&DEMO.playing&&demoReport())||S.report;const wg=wf.getContext('2d');wg.drawImage(wf,0,1);wg.fillStyle='#0b0d12';wg.fillRect(0,0,W,1);
   if(r&&r.spec){const s=r.spec;g.lineWidth=Math.max(1,devicePixelRatio*0.8);
     for(let i=0;i<s.length;i+=3){const li=s[i],f=s[i+1],a=s[i+2];if(f<20||a<1e-5)continue;const db=20*Math.log10(a);const h=Math.max(0,(db+60)/60)*top;const x=fx(f);
       g.strokeStyle=LCOL[li%6];g.globalAlpha=0.85;g.beginPath();g.moveTo(x,top);g.lineTo(x,top-h);g.stroke();
@@ -1141,7 +1270,7 @@ function boot(){
   setInterval(()=>{if(S.dirty||S.fxDirty){flush();try{localStorage.setItem('spectra.last',JSON.stringify(S.patch));}catch(e){}}},40);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.ctx&&S.ctx.state!=='running')S.ctx.resume();});
 }
-window.SPECTRA={S,renderOffline,loadPatch,PRESETS,analyzeSample,flush};
+window.SPECTRA={S,renderOffline,loadPatch,PRESETS,analyzeSample,flush,TRACKS,renderTrackOffline,trackEvents,demoPlay,demoStop,DEMO};
 boot();
 </script>
 </body></html>

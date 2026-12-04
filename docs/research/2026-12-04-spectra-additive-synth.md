@@ -35,5 +35,12 @@ Alex asked for an iPhone web app similar to Sound Radix Radical1: on-screen keyb
 - Engine 33/33 (effect module bit-identical to the same chain inline; wet 0 identical to dry; global modes: latest=max when the newest note is loudest, max vs min 39.6 dB, average vs velocity-weighted 24.1 dB; FX modulation zero-amount output identical to unmodulated).
 - Controls 223/223; UI 20/20 incl. benchmark button and all 17 presets at −4 dBFS chord peak.
 
+## Stage 4 — DEMO tab
+- Request: a press-and-listen demo of mostly popular styles, no Christmas music, Debussy welcome.
+- Six tracks, every sound rendered by SPECTRA engines (one per part, all scheduled on the audio clock via a new `sched` message using absolute frames): Clair de lune bars 1–14 (Debussy, 1905, public domain) plus five original compositions in familiar styles (synthwave, piano ballad, funk, lo-fi, dance-pop). Pop pieces use common chord progressions with newly written melodies; no existing song is reproduced.
+- Debussy source: Mutopia Project LilyPond edition (public domain, typeset by Keith OHara, Mutopia-2010/12/21-1778), parsed by apps/spectra-dev/demo/lyparse.py. Checks: every one of the 4 staff voices sums to exactly 9/8 in each of the 14 bars; the opening is the F4–A♭4 third; same-pitch notes written in two staves are merged so a note-off never cuts a sounding duplicate.
+- New engine feature: per-layer key zones (keyLo/keyHi), used for the drum kit (kick 36, snare 38, hats 42/46).
+- Validation: all tracks finite, peaks −1.2 to −1.8 dBFS, RMS −15 to −18 dB (Debussy −23.5 dB, it is marked pp), no silent half-second after the first note, desktop real-time factor 4.8–9.3× (iPhone unmeasured). Live: 5 engines start, partials appear in the display, Stop removes every engine. Regression: engine 33/33, controls 225/225, UI 20/20.
+
 ## Post-change criteria
 Success: plays on Alex's iPhone with no dropouts at default budget, guard rarely engages. Failure: dropouts, guard constantly active, or controls that do nothing on device → revise.

@@ -87,7 +87,7 @@ function deleteRoute(i){S.patch.routes.splice(i,1);S.patch.routes=S.patch.routes
 // ---------- tabs ----------
 function render(){const c=$('#content');const st=c.scrollTop;c.innerHTML='';
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===S.tab));
-  ({layers:renderLayers,mod:renderMod,fx:renderFX,play:renderPlay,presets:renderPresets,help:renderHelp})[S.tab](c);c.scrollTop=st;flush();}
+  ({layers:renderLayers,mod:renderMod,fx:renderFX,play:renderPlay,presets:renderPresets,demo:renderDemo})[S.tab](c);c.scrollTop=st;flush();}
 function renderLayers(c){
   const P_=S.patch;if(S.layer>=P_.layers.length)S.layer=0;
   const chips=el('div','chips');P_.layers.forEach((L,i)=>{const b=el('button','chip'+(i===S.layer?' on':''),'L'+(i+1)+' '+GEN_TYPES[L.gen.type].label);b.style.borderColor=LCOL[i%6];b.addEventListener('click',()=>{S.layer=i;render();});chips.append(b);});
@@ -99,7 +99,7 @@ function renderLayers(c){
   const dup=el('button','b w','dup');dup.addEventListener('click',()=>{if(P_.layers.length>=6)return;const cpy=clone(L);P_.layers.splice(li+1,0,cpy);fixRoutesInsert(li+1);S.layer=li+1;changed();render();});
   const del=el('button','b w','del');del.addEventListener('click',()=>{if(P_.layers.length<=1)return;P_.layers.splice(li,1);fixRoutesDelete(li);S.layer=Math.max(0,li-1);changed();render();});
   tg.append(dup,del);head.append(tg);
-  for(const k of ['vol','pan','pitch','oct','semi','cents','velsens'])head.append(numRow(k,LAYER_P[k],L,k,ch,['vol','pan','pitch','cents','velsens'].includes(k)?`layers.${li}.${k}`:null));
+  for(const k of ['vol','pan','pitch','oct','semi','cents','velsens','keyLo','keyHi'])head.append(numRow(k,LAYER_P[k],L,k,ch,['vol','pan','pitch','cents','velsens'].includes(k)?`layers.${li}.${k}`:null));
   head.append(optRow('keytrack',LAYER_P.keytrack,L,'keytrack',ch),optRow('envelope',LAYER_P.env,L,'env',ch));
   // generator
   const gs=section('Generator');const gsel=el('select','sel big');for(const k in GEN_TYPES){const o=el('option','',GEN_TYPES[k].label);o.value=k;gsel.append(o);}gsel.value=L.gen.type;
@@ -258,7 +258,7 @@ function drawViz(){const c=$('#viz');const W=c.width=c.clientWidth*devicePixelRa
   const top=H-wf.height;g.fillStyle='#0b0d12';g.fillRect(0,0,W,H);
   const fx=f=>Math.log(f/20)/Math.log(1000)*W;
   g.strokeStyle='#ffffff12';g.lineWidth=1;for(const f of [50,100,200,500,1000,2000,5000,10000]){const x=fx(f);g.beginPath();g.moveTo(x,0);g.lineTo(x,top);g.stroke();}
-  const r=S.report;const wg=wf.getContext('2d');wg.drawImage(wf,0,1);wg.fillStyle='#0b0d12';wg.fillRect(0,0,W,1);
+  const r=(typeof DEMO!=='undefined'&&DEMO.playing&&demoReport())||S.report;const wg=wf.getContext('2d');wg.drawImage(wf,0,1);wg.fillStyle='#0b0d12';wg.fillRect(0,0,W,1);
   if(r&&r.spec){const s=r.spec;g.lineWidth=Math.max(1,devicePixelRatio*0.8);
     for(let i=0;i<s.length;i+=3){const li=s[i],f=s[i+1],a=s[i+2];if(f<20||a<1e-5)continue;const db=20*Math.log10(a);const h=Math.max(0,(db+60)/60)*top;const x=fx(f);
       g.strokeStyle=LCOL[li%6];g.globalAlpha=0.85;g.beginPath();g.moveTo(x,top);g.lineTo(x,top-h);g.stroke();
@@ -286,5 +286,5 @@ function boot(){
   setInterval(()=>{if(S.dirty||S.fxDirty){flush();try{localStorage.setItem('spectra.last',JSON.stringify(S.patch));}catch(e){}}},40);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.ctx&&S.ctx.state!=='running')S.ctx.resume();});
 }
-window.SPECTRA={S,renderOffline,loadPatch,PRESETS,analyzeSample,flush};
+window.SPECTRA={S,renderOffline,loadPatch,PRESETS,analyzeSample,flush,TRACKS,renderTrackOffline,trackEvents,demoPlay,demoStop,DEMO};
 boot();
