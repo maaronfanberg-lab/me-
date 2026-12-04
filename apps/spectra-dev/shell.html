@@ -1,0 +1,69 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#0b0d12">
+<title>SPECTRA — additive synth</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#0b0d12;color:#e8e6df;font:13px/1.25 -apple-system,system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+#app{position:fixed;inset:0;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+header{display:flex;align-items:center;gap:6px;padding:6px 8px;background:#14171f;border-bottom:1px solid #262a35;flex:none}
+.logo{font-weight:800;letter-spacing:2px;font-size:14px;background:linear-gradient(90deg,#f2c14e,#e0475b,#3d7dd8);-webkit-background-clip:text;background-clip:text;color:transparent}
+#pname{flex:1;text-align:center;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#stat{font:11px ui-monospace,monospace;color:#8a90a0;min-width:86px;text-align:right}#stat.hot{color:#e0475b}
+#guard{display:none;font-size:11px;background:#e0475b33;color:#ffb3bd;padding:2px 8px;flex:none}
+#viz{width:100%;height:100px;display:block;flex:none;background:#0b0d12}
+#tabs{display:flex;flex:none;background:#14171f;border-top:1px solid #262a35;border-bottom:1px solid #262a35}
+#tabs button{flex:1;background:none;border:0;color:#8a90a0;padding:9px 0;font:600 12px system-ui;letter-spacing:.5px}
+#tabs button.on{color:#f2c14e;box-shadow:inset 0 -2px #f2c14e}
+#content{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:6px 8px 20px;touch-action:pan-y}
+#kbd{flex:none;background:#14171f;border-top:1px solid #262a35;padding-bottom:env(safe-area-inset-bottom)}
+.kbar{display:flex;gap:4px;padding:4px 6px}
+#keys{position:relative;height:116px;touch-action:none;overflow:hidden;margin:0 2px 2px}
+.key{position:absolute;top:0;border-radius:0 0 5px 5px}
+.key.w{height:100%;background:linear-gradient(#e9e6dc,#cfcac0);z-index:1}
+.key.bk{height:60%;background:linear-gradient(#2b2f3a,#11131a);z-index:2;border:1px solid #000}
+.key.down.w{background:linear-gradient(#f2c14e,#d9a62e)}.key.down.bk{background:linear-gradient(#e0475b,#a3283a)}
+.kl{position:absolute;bottom:4px;left:0;right:0;text-align:center;font-size:9px;color:#666}
+button{font:inherit;color:inherit}
+.b{background:#232733;border:1px solid #333847;border-radius:7px;min-width:34px;height:32px;padding:0 8px;color:#e8e6df;touch-action:manipulation}
+.b:active,.tg:active,.chip:active,.pre:active{filter:brightness(1.4)}
+.b.w{min-width:56px}.b.x{color:#e0475b}.b.ma{color:#c86bdc;min-width:30px;padding:0}
+.tg{background:#1b1e27;border:1px solid #333847;border-radius:7px;height:32px;padding:0 10px;color:#8a90a0;touch-action:manipulation}.tg.on{background:#f2c14e22;color:#f2c14e;border-color:#f2c14e88}
+#power{min-width:44px}#power.on{background:#3fb68b33;color:#3fb68b;border-color:#3fb68b}
+.sec{background:#12151c;border:1px solid #232733;border-left:3px solid #3d7dd8;border-radius:9px;margin:8px 0;padding:6px 8px}
+.sech{display:flex;align-items:center;gap:6px;justify-content:space-between;font-weight:700;color:#cfd3dd;margin-bottom:4px;flex-wrap:wrap}
+.row{display:flex;align-items:center;gap:5px;padding:3px 0;position:relative;flex-wrap:wrap}
+.lab{flex:1;min-width:70px;color:#a9aebb}
+.val{min-width:84px;height:32px;background:#0b0d12;border:1px solid #2b2f3a;border-radius:7px;font:12px ui-monospace,monospace;color:#f2c14e;touch-action:manipulation}
+.mbar{position:absolute;left:0;right:0;bottom:0;height:2px;background:#ffffff0a;pointer-events:none}
+.mbar i{position:absolute;top:-1px;width:4px;height:4px;border-radius:2px;margin-left:-2px}
+.mbar .base{background:#f2c14e66}.mbar .live{background:#c86bdc;display:none;box-shadow:0 0 6px #c86bdc}
+.sel{background:#232733;color:#e8e6df;border:1px solid #333847;border-radius:7px;height:32px;padding:0 6px;font:inherit;max-width:100%}
+.sel.big{font-weight:700}.sel.tgt{flex:1;min-width:150px}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin:4px 0}
+.chip{background:#1b1e27;border:1px solid #333847;border-radius:16px;padding:6px 10px;color:#a9aebb;touch-action:manipulation;position:relative;overflow:hidden}
+.chip.on{color:#f2c14e;border-color:#f2c14e}.chip.add{color:#3fb68b}
+.meter{display:inline-block;width:34px;height:6px;border-radius:3px;background:linear-gradient(90deg,#c86bdc var(--v,50%),#2b2f3a var(--v,50%));margin:0 4px;vertical-align:middle}
+.tgs{display:flex;gap:5px;flex-wrap:wrap;margin:4px 0}
+.blk{border:1px solid #2b2f3a;border-radius:8px;padding:4px 6px;margin:6px 0;background:#0f1218}
+.blkh{display:flex;align-items:center;gap:5px;font-weight:600;color:#cfd3dd}.blkh span{flex:1}
+.route{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:5px 0;border-bottom:1px solid #1d2029}
+.route .row.amt{flex-basis:100%}
+.inroutes{flex-basis:100%;padding-left:10px;border-left:2px solid #c86bdc55}
+.hint{color:#7b8191;font-size:11px;padding:3px 0}.hint.ok{color:#3fb68b}.hint.err{color:#e0475b}
+.bars{width:100%;height:110px;background:#0b0d12;border-radius:6px;display:block;margin:4px 0;touch-action:pan-y}
+.expr{margin:4px 0}.ta{width:100%;background:#0b0d12;color:#f2c14e;border:1px solid #2b2f3a;border-radius:6px;font:13px ui-monospace,monospace;padding:6px;-webkit-user-select:text;user-select:text}
+.pre{display:block;width:100%;text-align:left;background:#1b1e27;border:1px solid #2b2f3a;border-radius:8px;padding:10px;margin:4px 0;color:#e8e6df;touch-action:manipulation;flex:1}
+</style></head><body>
+<div id="app">
+<header><span class="logo">SPECTRA</span><button class="b" id="pprev">◀</button><span id="pname"></span><button class="b" id="pnext">▶</button><button class="b" id="power">START</button></header>
+<div id="guard"></div>
+<canvas id="viz"></canvas>
+<div id="tabs"><button data-t="layers">LAYERS</button><button data-t="mod">MOD</button><button data-t="fx">FX</button><button data-t="play">PLAY</button><button data-t="presets">PRESETS</button><button data-t="help">?</button></div>
+<div id="content"></div>
+<div id="kbd"><div class="kbar"><button class="b" id="octd">−</button><button class="b" id="octl" style="min-width:44px">C4</button><button class="b" id="octu">+</button><button class="tg" id="hold">HOLD</button><span style="flex:1"></span><span id="stat">tap START</span><button class="b x" id="panic">■</button></div><div id="keys"></div></div>
+</div>
+<audio id="unlock" loop playsinline src="__SILENT__"></audio>
+<script id="engine-src" type="text/plain">__ENGINE__</script>
+<script>__HOST__</script>
+</body></html>
