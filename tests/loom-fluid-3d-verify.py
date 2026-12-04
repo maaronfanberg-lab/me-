@@ -38,6 +38,13 @@ with sync_playwright() as p:
         # spectral colour sanity: the fit's luminance peak is near 555 nm
         r=pg.evaluate("()=>{let best=0,bl=0;for(let l=380;l<=780;l++){const y=LM.cieXYZ(l)[1];if(y>best){best=y;bl=l;}}return bl;}")
         rep('CIE ȳ fit peak wavelength (nm)',r,'555±5',abs(r-555)<=5)
+        # Held controls: Flow never moves them; with nothing held, Flow is bit-identical to Flow without the feature
+        r=pg.evaluate("""()=>{const run=(hold)=>{const P=LM.defaults();const fl=LM.makeFlow(9,P);fl.speed=2.5;fl.reach=3;fl.leaps=true;fl.nextLeap=100;if(hold)fl.hold=hold;const out=[];
+            for(let i=0;i<1500;i++){LM.flowStep(fl,P);out.push(LM.PARAMS.map(q=>P[q[0]]));}return out;};
+          const a=run(null),b=run(new Set()),c=run(new Set(['psize','conf']));let diff=0;for(let i=0;i<a.length;i++)for(let k=0;k<a[i].length;k++)if(a[i][k]!==b[i][k])diff++;
+          const ip=LM.PARAMS.findIndex(q=>q[0]==='psize'),ic=LM.PARAMS.findIndex(q=>q[0]==='conf'),ig=LM.PARAMS.findIndex(q=>q[0]==='gam');
+          const d=LM.defaults();let moved=0,gMoved=0;for(const row of c){if(row[ip]!==d.psize||row[ic]!==d.conf)moved++;if(row[ig]!==d.gam)gMoved++;}return [diff,moved,gMoved];}""")
+        rep('held controls: Flow with nothing held vs no hold feature (differing values), held psize+conf moved (frames), unheld Γ moved (frames)',r,'[0, 0, >0]',r[0]==0 and r[1]==0 and r[2]>0)
         # A: FFT vs DFT
         r=pg.evaluate("""()=>{const E=window.__lm.E;E.setGrid('Tiny');const g=E.g;const n=g.W*g.H*4,d=new Float32Array(n);const rr=LM.rng(5);for(let i=0;i<n;i+=4){d[i]=rr()-.5;d[i+1]=rr()-.5;}
           const out=E.fftTest(d,1);const R=LMREF.make(g.N,g.TX,g.hv);const [nx,ny,nz]=g.N,N=nx*ny*nz,re=new Float64Array(N),im=new Float64Array(N);

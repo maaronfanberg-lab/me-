@@ -118,3 +118,13 @@ The tone curve is hue-preserving, so the palette is not bleached to white. Spect
 - **Particle light 2.4 (raised to help the drift control) was a mistake.** Bright particles took over the exposure, and five fluid controls
   (drag, viscosity, tilt, wander speed, buoyancy) fell under the threshold on CI. Reverted to 1.6, where they passed. The control tests now
   run on every change, so a balance shift like this is caught.
+
+## Revision 2026-12-03 evening (Alex: "some settings, like particle size, should stay where I set them, or the quality is inconsistent")
+- **Held controls (new).** Every control row has a Held/Drift button. Flow never moves a held control. Any control Alex changes becomes held
+  at once. These start held: particle size, streak length, particle light, time step, bloom, prism dispersion and exposure. Held values are
+  remembered on the device.
+  - Check: with nothing held, Flow is bit-identical to Flow without the feature (0 differing values over 1,500 frames).
+  - Check: held controls moved 0 times; an unheld one moved in all 1,500 frames.
+- **Auto detail now settles once and stays.** Grid, particle count and volume resolution are chosen from measured frame time. They are then
+  locked and remembered on the device. They step down only after three straight measurement windows below 24 fps.
+- **Settings rows.** The control's name now sits on its own line above its buttons. At 360 px wide the names were cut off.
