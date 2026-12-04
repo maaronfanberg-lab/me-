@@ -44,6 +44,10 @@ with sync_playwright() as p:
           const a=run(null),b=run(new Set()),c=run(new Set(['psize','conf']));let diff=0;for(let i=0;i<a.length;i++)for(let k=0;k<a[i].length;k++)if(a[i][k]!==b[i][k])diff++;
           const ip=LM.PARAMS.findIndex(q=>q[0]==='psize'),ic=LM.PARAMS.findIndex(q=>q[0]==='conf'),ig=LM.PARAMS.findIndex(q=>q[0]==='gam');
           const d=LM.defaults();let moved=0,gMoved=0;for(const row of c){if(row[ip]!==d.psize||row[ic]!==d.conf)moved++;if(row[ig]!==d.gam)gMoved++;}return [diff,moved,gMoved];}""")
+        r2=pg.evaluate("""()=>{const P=LM.defaults();P.view='World';const fl=LM.makeFlow(9,P);fl.speed=2.5;fl.hold=new Set(['view']);let sw=0;
+          for(let i=0;i<20000;i++){LM.flowStep(fl,P);if(P.view!=='World'||P.view2)sw++;}
+          const Q=LM.defaults();const f2=LM.makeFlow(9,Q);f2.speed=2.5;let sw2=0;for(let i=0;i<20000;i++){LM.flowStep(f2,Q);if(Q.view2)sw2++;}return [sw,sw2];}""")
+        rep('held view: frames off the chosen view in 20,000 Flow frames (held), and with view not held (Flow still able to switch)',r2,'[0, >0]',r2[0]==0 and r2[1]>0)
         rep('held controls: Flow with nothing held vs no hold feature (differing values), held psize+conf moved (frames), unheld Γ moved (frames)',r,'[0, 0, >0]',r[0]==0 and r[1]==0 and r[2]>0)
         # A: FFT vs DFT
         r=pg.evaluate("""()=>{const E=window.__lm.E;E.setGrid('Tiny');const g=E.g;const n=g.W*g.H*4,d=new Float32Array(n);const rr=LM.rng(5);for(let i=0;i<n;i+=4){d[i]=rr()-.5;d[i+1]=rr()-.5;}

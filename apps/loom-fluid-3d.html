@@ -562,7 +562,7 @@ function flowStep(fl,P){const sp=fl.speed;fl.t+=sp;const hold=fl.hold;
   const Sv=(0.6*Math.sin(a+c.ph[0])+0.3*Math.sin(a*1.6180339+c.ph[1])+0.2*Math.sin(a*2.4142136+c.ph[2]))/1.1;
   let v=fold(c.centre+(c.band?c.span:Math.min((c.hi-c.lo)/2,c.span*fl.reach))*Sv,c.lo,c.hi);if(c.int)v=Math.round(v);P[id]=v;}
  fl.vt+=sp;
- if(!P.view2&&fl.vt>fl.vHold){P.view2=P.view==='Box'?'World':'Box';P.viewMix=0;fl.vt=0;fl.vTrans=360+fl.r()*360;}
+ if(!P.view2&&fl.vt>fl.vHold&&!(hold&&hold.has('view'))){P.view2=P.view==='Box'?'World':'Box';P.viewMix=0;fl.vt=0;fl.vTrans=360+fl.r()*360;}
  if(P.view2){P.viewMix=smooth(fl.vt/fl.vTrans);if(fl.vt>=fl.vTrans){P.view=P.view2;P.view2=null;P.viewMix=0;fl.vt=0;fl.vHold=1800+fl.r()*3600;}}}
 
 return{IRIS,irisRGB,PARAMS,GRIDS,PCOUNTS,defaults,create,makeFlow,flowStep,fold,rng,spectralRGB,thinFilmRGB,cieXYZ,xyz2rgb,vdwRoots,Tsat,pendAcc,pendStep,pendEnergy,makePend,storms,toHalf};
@@ -590,6 +590,7 @@ const HOLD0=['psize','streak','pglow','dt','bloom','disp','expo'];let pinned;
 function lsGet(k){try{return JSON.parse(localStorage.getItem(k));}catch(e){return null;}}function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
 {const sv=lsGet('loom3d-held');pinned=new Set(sv&&sv.ids?sv.ids:HOLD0);if(sv&&sv.vals)for(const id in sv.vals)if(id in P&&isFinite(sv.vals[id]))P[id]=sv.vals[id];}
 function saveHeld(){const vals={};for(const id of pinned)vals[id]=P[id];lsSet('loom3d-held',{ids:[...pinned],vals});}
+pinned.add('view');{const v=lsGet('loom3d-view');if(v==='Box'||v==='World')P.view=v;}
 function newFlow(seed){fl=LM.makeFlow(seed,P);fl.speed=speed;fl.reach=reach;fl.leaps=leaps;fl.hold=pinned;}
 newFlow(P.seed);
 // ---- auto detail: measured frame time on this device decides grid, particles and volume resolution; never guessed ----
@@ -619,13 +620,13 @@ const holdBtns={};function syncHold(){for(const id in holdBtns){const on=pinned.
 const syncs=[];function sync(){syncs.forEach(f=>f());for(const r of LM.PARAMS)rows[r[0]].textContent=fmt(r[0],P[r[0]]);}
 function chipRow(label,list,key,cb){const b=document.getElementById('chips');const l=document.createElement('div');l.className='lab';l.textContent=label;b.appendChild(l);
  const els=[];for(const n of list){const e=document.createElement('button');e.textContent=n;e.onclick=()=>{cb(n);sync();};b.appendChild(e);els.push([n,e]);}return()=>els.forEach(([n,e])=>e.classList.toggle('on',key()===n));}
-function goView(n){if(flowing){if(n===P.view&&!P.view2)return;P.view2=n;P.viewMix=0;fl.vt=0;fl.vTrans=240;}else{P.view=n;P.view2=null;}}
+function goView(n){lsSet('loom3d-view',n);if(flowing){if(n===P.view&&!P.view2)return;P.view2=n;P.viewMix=0;fl.vt=0;fl.vTrans=240;}else{P.view=n;P.view2=null;}}
 const t=document.getElementById('tools');const mk=(txt,fn)=>{const b=document.createElement('button');b.textContent=txt;b.onclick=fn;t.appendChild(b);return b;};
 const pb=mk('Pause',()=>{running=!running;pb.textContent=running?'Pause':'Play';});
 const fb=mk('Flow: on',()=>{flowing=!flowing;fb.textContent=flowing?'Flow: on':'Flow: off';fb.classList.toggle('on',flowing);if(flowing)newFlow(1+Math.floor(Math.random()*9973));else{P.view2=null;P.viewMix=0;}});fb.classList.add('on');
 mk('New path',()=>newFlow(1+Math.floor(Math.random()*9973)));
 mk('New storm',()=>{E.reset(1+Math.floor(Math.random()*9973));});
-mk('Reset all',()=>{const s=P.seed;Object.assign(P,LM.defaults());P.seed=s;pinned=new Set(HOLD0);if(fl)fl.hold=pinned;saveHeld();syncHold();E.setColour('Iris');E.reset();if(flowing)newFlow(1+Math.floor(Math.random()*9973));sync();});
+mk('Reset all',()=>{const s=P.seed;Object.assign(P,LM.defaults());P.seed=s;pinned=new Set(HOLD0);pinned.add('view');if(fl)fl.hold=pinned;saveHeld();syncHold();E.setColour('Iris');E.reset();if(flowing)newFlow(1+Math.floor(Math.random()*9973));sync();});
 mk('Save',()=>{E.render();const o=document.getElementById('shot');o.querySelector('img').src=cv.toDataURL('image/png');o.style.display='flex';});
 syncs.push(chipRow('Drift speed',['Slow','Medium','Fast'],()=>({0.5:'Slow',1:'Medium',2.5:'Fast'})[speed],n=>{speed={Slow:0.5,Medium:1,Fast:2.5}[n];if(fl)fl.speed=speed;}));
 syncs.push(chipRow('Drift reach',['Near','Wide','Full'],()=>({1:'Near',1.4:'Wide',3:'Full'})[reach],n=>{reach={Near:1,Wide:1.4,Full:3}[n];if(fl)fl.reach=reach;}));

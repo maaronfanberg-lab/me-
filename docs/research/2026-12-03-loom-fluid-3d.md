@@ -128,3 +128,7 @@ The tone curve is hue-preserving, so the palette is not bleached to white. Spect
 - **Auto detail now settles once and stays.** Grid, particle count and volume resolution are chosen from measured frame time. They are then
   locked and remembered on the device. They step down only after three straight measurement windows below 24 fps.
 - **Settings rows.** The control's name now sits on its own line above its buttons. At 360 px wide the names were cut off.
+- **View is Alex's choice (2026-12-03, 18:08).** Flow no longer switches between Box and World. The view changes only from the View buttons,
+  and the choice is remembered on the device.
+  - Check: 0 frames off the chosen view in 20,000 Flow frames.
+  - Control: when view is not held, Flow still switches it (2,729 frames), so the check can detect a switch.
