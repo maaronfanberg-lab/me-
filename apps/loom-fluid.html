@@ -103,7 +103,6 @@ const PARAMS = [
  ['visc','Viscosity ν','Fluid',0.0002,0.08,0.0002,0.002],
  ['drag','Bottom drag α','Fluid',0.02,1.5,0.01,0.15],
  ['inj','Stirring strength','Fluid',0,5,0.1,1.5],
- ['glow','Fluid glow + backdrop','Fluid',0,3,0.05,1.2],
  ['tipst','Chain stirs fluid','Fluid',0,3,0.05,1],
  ['selfst','Swarm stirs fluid','Fluid',0,3,0.05,2],
  ['flaw','Force law α','Fluid',1,2.6,0.05,1.5],
@@ -120,13 +119,10 @@ const PARAMS = [
  ['yaw','Turn','Render',-180,180,5,20],
  ['pitch','Tilt','Render',-90,90,5,15],
  ['spin','Auto-turn','Render',-2,2,0.05,0],
- // Silk (after ChatGPT's SILK): threads that ride the fluid. Appended last so every other control keeps its Flow path.
- ['silk','Silk threads','Fluid',0,3,0.05,1.2],
- ['thread','Thread length (s of flow)','Fluid',0.02,1,0.01,0.15],
- ['persist','Silk persistence','Fluid',0,0.98,0.01,0.88],
- ['silkn','Silk count (thousands)','Fluid',4,30,1,18],
 ];
-const VIEWS = ['Slingshot','Chain','Gas','Terraces','Phase','Chemistry','Euler','Weave','Fluid'];
+// The fluid is not drawn in this app (backdrop, silk and the Fluid view removed 2026-12-04 at Alex's request);
+// it still runs and stirs the machine. P.glow / P.silk stay unset, so every fluid-drawing path is off.
+const VIEWS = ['Slingshot','Chain','Gas','Terraces','Phase','Chemistry','Euler','Weave'];
 const COLORS = ['Species','Terrace','Surprisal','Speed','Voltage','Pressure','Impact','Swirl','Vorticity'];
 const PALETTES = {
  Ember:[[20,4,2],[120,20,6],[230,90,20],[255,190,80],[255,245,220]],
@@ -597,7 +593,7 @@ function silkStep(sim,W,H,buf,silkCol){const P=sim.P,fl=sim.fl;if(!fl||!(P.silk>
 // Values fold back off the range ends instead of clamping, so nothing ever parks at a limit.
 const FLOWBAND={silk:[0.8,2.4],thread:[0.06,0.35],persist:[0.6,0.95],glow:[0.6,2.2],visc:[0.0004,0.012],drag:[0.04,0.35],fade:[0.006,0.04],bright:[0.7,1.5],zoom:[0.75,1.5],pitch:[-40,40],spin:[-0.5,0.5],sub:[3,10],dt:[0.002,0.006],swarm:[1200,3000]};
 // Flow's view draw: the Fluid view counts twice
-const FLOWVIEWS=VIEWS.concat(['Fluid']);
+const FLOWVIEWS=VIEWS;
 function fold(v,lo,hi){const w=hi-lo;if(w<=0)return lo;let t=(v-lo)/w;t=t-2*Math.floor(t/2);return lo+w*(t>1?2-t:t);}
 function setActive(sim,n){n=Math.max(50,Math.min(6000,n|0));const s=sim.s,a=sim.a,r=sim.r;
  for(let i=sim.N;i<n;i++){const L=Math.floor(r()*sim.N);for(let k=0;k<S;k++)s[i*S+k]=s[L*S+k];for(let k=0;k<AX;k++)a[i*AX+k]=a[L*AX+k];s[i*S]+=1e-4*gauss(r);}
@@ -652,7 +648,7 @@ let panelOpen=false,P=defaults(),sim,W,H,acc,img,running=true,flowing=true,speed
 const LUT=new Uint8ClampedArray(4096);for(let i=0;i<4096;i++)LUT[i]=255*(1-Math.exp(-i/512));
 const INIT=new Set(['swarm','theta0','spread','seed']);
 let SW=2,SH=2,SLUT=new Uint8Array(2048);for(let i=0;i<2048;i++)SLUT[i]=Math.round(255*Math.pow(1-Math.exp(-i/256),0.62));
-let show='Both',silkCol='White',silkAcc=null,silkGain=1,silkC=document.createElement('canvas'),sctx=silkC.getContext('2d'),silkImg;
+let show='Machine',silkCol='White',silkAcc=null,silkGain=1,silkC=document.createElement('canvas'),sctx=silkC.getContext('2d'),silkImg;
 let ink=document.createElement('canvas'),ictx=ink.getContext('2d'),bdc=document.createElement('canvas'),bctx=bdc.getContext('2d'),bdImg,bdBuf,BW,BH;
 function size(){let d=Math.min(window.devicePixelRatio||1,1.5);const cw=cv.clientWidth,ch=cv.clientHeight;if(cw*ch*d*d>1.3e6)d=Math.sqrt(1.3e6/(cw*ch));W=Math.round(cw*d);H=Math.round(ch*d);cv.width=W;cv.height=H;acc=new Float32Array(W*H*3);img=ctx.createImageData(W,H);ink.width=W;ink.height=H;
  {const c=Math.min(1,Math.sqrt(420000/(W*H)));SW=Math.max(2,Math.round(W*c));SH=Math.max(2,Math.round(H*c));}silkAcc=new Float32Array(SW*SH*3);silkC.width=SW;silkC.height=SH;silkImg=sctx.createImageData(SW,SH);
@@ -710,7 +706,6 @@ const PRESETS={
  Glass:{spread:0,nu:0,fade:0,Kc:800,view:'Phase',color:'Speed',palette:'Ice'},
  Alien:{pwlM:-2,R:1.2,mu:1.5,lamI:20,view:'Weave',color:'Surprisal',palette:'Venom'},
  Bone:{ncard:900,g:4,L2:3.6,damp:0,view:'Slingshot',color:'Impact',palette:'Bone'},
- Currents:{view:'Fluid',color:'Swirl',palette:'Aurora'},
 };
 const rows={};
 function fmt(id,v){const r=PARAMS.find(q=>q[0]===id);const st=r[5];const dp=st>=1?0:st>=0.1?1:st>=0.01?2:st>=0.001?3:4;
@@ -748,8 +743,6 @@ function build(){
  syncs.push(chipRow('Preset',Object.keys(PRESETS),()=>null,n=>{const pr=Object.assign(defaults(),PRESETS[n]);
   if(flowing){for(const q of PARAMS){const id=q[0];if(fl.ch[id]&&q[2]!=='Render')fl.ch[id].centre=pr[id];}goView(pr.view);goLook(pr.color,pr.palette);}
   else{P=pr;reset();}}));
- syncs.push(chipRow('Show',['Both','Fluid','Silk','Machine'],()=>show,n=>{show=n;sizeBd();}));
- syncs.push(chipRow('Silk colour',['White','Spin'],()=>silkCol,n=>{silkCol=n;}));
  syncs.push(chipRow('View',VIEWS,()=>P.view2&&P.viewMix>0.5?P.view2:P.view,n=>goView(n)));
  syncs.push(chipRow('Colour by',COLORS,()=>P.color2&&P.colorMix>0.5?P.color2:P.color,n=>goLook(n,P.palette2||P.palette)));
  syncs.push(chipRow('Palette',Object.keys(PALETTES),()=>P.color2&&P.colorMix>0.5?P.palette2:P.palette,n=>goLook(P.color2||P.color,n)));
