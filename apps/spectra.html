@@ -82,7 +82,11 @@ const GEN_TYPES={
   zeta:{label:'Zeta zeros',p:{parts:P(1,128,40,{int:1}),tilt:P(0,2,0.8),offset:P(0,80,0,{int:1})}},
   digits:{label:'Digits',p:{source:O(['pi','e']),parts:P(1,128,48,{int:1}),tilt:P(0,2,0.6),offset:P(0,900,0,{int:1,step:5}),scan:P(0,20,0)}},
   attractor:{label:'Attractor',p:{system:O(['Lorenz','Rossler','Thomas','Aizawa','Logistic']),parts:P(1,256,64,{int:1}),speed:P(0.05,8,1,{log:1}),window:P(1,32,3,{int:1}),bend:P(0,1,0),r:P(3.5,4,3.9),tilt:P(0,2,0.5)}},
-  sample:{label:'Sample',p:{parts:P(1,64,48,{int:1}),pos:P(0,1,0),scan:P(-2,2,1),loop:O(['off','on'],1)}}
+  sample:{label:'Sample',p:{parts:P(1,64,48,{int:1}),pos:P(0,1,0),scan:P(-2,2,1),loop:O(['off','on'],1)}},
+  wavetable:{label:'Wavetable',p:{parts:P(1,256,64,{int:1}),pos:P(0,1,0)}},
+  route:{label:'Route',p:{src:P(1,6,1,{int:1}),gain:P(-36,12,0,{unit:'dB'})}},
+  mixer:{label:'Mixer',p:{srcA:P(1,6,1,{int:1}),gainA:P(-36,12,0,{unit:'dB'}),srcB:P(1,6,2,{int:1}),gainB:P(-36,12,0,{unit:'dB'})}},
+  module:{label:'Module',p:{gain:P(-36,12,0,{unit:'dB'})}}
 };
 const FX_TYPES={
   filter:{label:'Morph filter',p:{morph:P(0,3,0),cut:P(30,18000,2400,{log:1,unit:'Hz'}),res:P(0,1,0.2),slope:O(['12 dB','24 dB'],1)}},
@@ -94,6 +98,8 @@ const FX_TYPES={
   noisify:{label:'Noisify',p:{amt:P(0,1,0.3),rate:P(1,60,20,{log:1})}},
   comb:{label:'Spectral comb',p:{freq:P(20,5000,400,{log:1,unit:'Hz'}),depth:P(0,1,0.7),phase:P(0,1,0)}},
   gain:{label:'Amplitude',p:{db:P(-36,12,-6,{unit:'dB'})}},
+  sidechain:{label:'SidechainFilter',p:{src:P(1,6,1,{int:1}),depth:P(0,1,1)}},
+  resonator:{label:'Resonator',p:{src:P(1,6,1,{int:1}),mix:P(0,1,1)}},
   ffx:{label:'Formula FX',p:{}}
 };
 const LAYER_P={vol:P(-60,6,-6,{unit:'dB'}),pan:P(-1,1,0),pitch:P(-24,24,0,{unit:'st'}),oct:P(-3,3,0,{int:1}),semi:P(-12,12,0,{int:1}),cents:P(-100,100,0,{unit:'c'}),velsens:P(0,48,24,{unit:'dB'}),keytrack:O(['off','on'],1),env:O(['env1','env2','none'],0)};
@@ -131,16 +137,18 @@ function newPatch(){
     routes:[],fx};
 }
 // Flatten modulatable per-voice params of a patch: returns [{path,spec}]
-function targetList(patch){
-  const out=[];
-  patch.layers.forEach((L,li)=>{
-    for(const k of ['vol','pan','pitch','cents','velsens'])out.push({path:`layers.${li}.${k}`,spec:LAYER_P[k],label:`L${li+1} ${k}`});
-    const g=GEN_TYPES[L.gen.type].p;
-    for(const k in g)if(!g[k].opts)out.push({path:`layers.${li}.gen.${k}`,spec:g[k],label:`L${li+1} ${L.gen.type}.${k}`});
-    L.fx.forEach((F,fi)=>{const s=FX_TYPES[F.type].p;for(const k in s)if(!s[k].opts)out.push({path:`layers.${li}.fx.${fi}.${k}`,spec:s[k],label:`L${li+1} fx${fi+1} ${F.type}.${k}`});});
-  });
-  return out;
+function layerTargets(L,base,lab,out,depth){
+  for(const k of ['vol','pan','pitch','cents','velsens'])out.push({path:`${base}.${k}`,spec:LAYER_P[k],label:`${lab} ${k}`});
+  const g=GEN_TYPES[L.gen.type].p;
+  for(const k in g)if(!g[k].opts)out.push({path:`${base}.gen.${k}`,spec:g[k],label:`${lab} ${L.gen.type}.${k}`});
+  (L.fx||[]).forEach((F,fi)=>{const s=FX_TYPES[F.type].p;for(const k in s)if(!s[k].opts)out.push({path:`${base}.fx.${fi}.${k}`,spec:s[k],label:`${lab} fx${fi+1} ${F.type}.${k}`});});
+  if(L.gen.type==='module'&&depth<3)(L.gen.layers||[]).forEach((S,si)=>layerTargets(S,`${base}.gen.layers.${si}`,`${lab}·m${si+1}`,out,depth+1));
 }
+function targetList(patch){const out=[];patch.layers.forEach((L,li)=>layerTargets(L,`layers.${li}`,`L${li+1}`,out,0));return out;}
+// master time-domain FX params that can be modulated live (AudioParam-backed), by global sources only
+const FX_MOD={drive:['mix'],filter:['cut','res'],ring:['mix'],chorus:['mix'],flanger:['fb','mix'],phaser:['fb','mix'],delay:['time','fb','mix'],reverb:['mix'],eq:['f1','g1','f2','g2'],comp:['thr','makeup']};
+const GLOBAL_SOURCES=['lfo1','lfo2','chaos','noise','macro1','macro2'];
+function fxTargets(){const out=[];for(const k of AFX_ORDER)for(const p of FX_MOD[k])out.push({path:`fx.${k}.${p}`,spec:AFX[k].p[p],label:`FX ${k}.${p}`});return out;}
 function getPath(o,path){const a=path.split('.');for(const k of a){if(o==null)return undefined;o=o[k];}return o;}
 function setPath(o,path,v){const a=path.split('.');for(let i=0;i<a.length-1;i++)o=o[a[i]];o[a[a.length-1]]=v;}
 // normalized <-> value (log aware)
@@ -198,6 +206,17 @@ const SYS_NAMES=['Lorenz','Rossler','Thomas','Aizawa','Logistic'];
 const JI=[1,16/15,9/8,6/5,5/4,4/3,45/32,3/2,8/5,5/3,9/5,15/8];
 const MAXCAP=2048; // partial slots per voice-layer
 
+function makeState(osc){const st={n:0,R:new Float64Array(MAXCAP),A:new Float64Array(MAXCAP),PN:new Float64Array(MAXCAP),T:new Float64Array(MAXCAP),H:new Float64Array(MAXCAP),
+  hist:new Float64Array(8448),hp:0,as:null,asys:'',acc:0,lx:0.5,digit:0,spos:-1,init:false,sub:[]};
+  if(osc){st.c=new Float64Array(MAXCAP);st.s=new Float64Array(MAXCAP);st.aL=new Float64Array(MAXCAP);st.aR=new Float64Array(MAXCAP);st.w=new Float64Array(MAXCAP);}return st;}
+// spectral envelope lookup: amplitude of spectrum (fr Hz, A) at frequency f, linear interpolation on log-frequency, normalized to its max
+function envBuild(st,f0,buf){const n=st.n;const F=buf.F,E=buf.E;let m=0,mx=0;const idx=buf.I;for(let k=0;k<n;k++){idx[k]=k;}
+  const arr=Array.prototype.slice.call(idx.subarray(0,n)).sort((a,b)=>st.R[a]-st.R[b]);
+  for(const k of arr){const f=Math.log(f0*st.R[k]);const a=Math.abs(st.A[k]);if(m>0&&Math.abs(F[m-1]-f)<1e-9){E[m-1]+=a;}else{F[m]=f;E[m]=a;m++;}}
+  for(let i=0;i<m;i++)if(E[i]>mx)mx=E[i];buf.m=m;buf.mx=mx||1;return buf;}
+function envAt(buf,f){const F=buf.F,E=buf.E,m=buf.m;if(m===0)return 0;const x=Math.log(f);if(x<=F[0])return E[0]/buf.mx;if(x>=F[m-1])return E[m-1]/buf.mx;
+  let lo=0,hi=m-1;while(hi-lo>1){const md=(lo+hi)>>1;if(F[md]<=x)lo=md;else hi=md;}const t=(x-F[lo])/(F[hi]-F[lo]);return (E[lo]+(E[hi]-E[lo])*t)/buf.mx;}
+const ENVBUF={F:new Float64Array(MAXCAP),E:new Float64Array(MAXCAP),I:new Int32Array(MAXCAP),m:0,mx:1};
 class Spectra extends AudioWorkletProcessor{
   constructor(opt){
     super();const po=(opt&&opt.processorOptions)||{};
@@ -227,20 +246,25 @@ class Spectra extends AudioWorkletProcessor{
     const add=(path,spec,v)=>{idx[path]=base.length;base.push(v);specs.push(spec);};
     const T=targetList(patch);for(const t of T)add(t.path,t.spec,getPath(patch,t.path));
     this.base=Float64Array.from(base);this.specs=specs;this.idx=idx;this.np=base.length;
-    this.routes=[];for(const r of patch.routes||[]){const i=idx[r.tgt];const s=MOD_SOURCES.indexOf(r.src);if(i!==undefined&&s>=0&&r.amt)this.routes.push({i,s,amt:r.amt,on:r.on!==0});}
+    // routes; a route may target another route's amount (nested modulation, one level)
+    this.routes=[];const rmap={};(patch.routes||[]).forEach((r,ri)=>{const i=idx[r.tgt];const s=MOD_SOURCES.indexOf(r.src);if(i!==undefined&&s>=0){rmap[ri]=this.routes.length;this.routes.push({i,s,amt:r.amt,on:r.on!==0,nest:[]});}});
+    (patch.routes||[]).forEach(r=>{const m=/^routes\.(\d+)\.amt$/.exec(r.tgt||'');const s=MOD_SOURCES.indexOf(r.src);if(m&&s>=0&&rmap[+m[1]]!==undefined&&r.on!==0)this.routes[rmap[+m[1]]].nest.push({s,amt:r.amt});});
+    this.routes=this.routes.filter(r=>r.amt||r.nest.length);
     this.modded=new Uint8Array(this.np);for(const r of this.routes)this.modded[r.i]=1;
     const anySolo=patch.layers.some(l=>l.solo&&l.on);
-    this.layers=patch.layers.map((L,li)=>{
-      const c={li,on:!!L.on&&!L.mute&&(!anySolo||L.solo),gen:L.gen.type,gp:{},fx:[],keytrack:L.keytrack,env:L.env,oct:L.oct,semi:L.semi,
-        vol:idx[`layers.${li}.vol`],pan:idx[`layers.${li}.pan`],pitch:idx[`layers.${li}.pitch`],cents:idx[`layers.${li}.cents`],velsens:idx[`layers.${li}.velsens`]};
-      const gp=GEN_TYPES[L.gen.type].p;for(const k in gp){c.gp[k]=gp[k].opts?L.gen[k]:idx[`layers.${li}.gen.${k}`];}
+    const compileLayer=(L,base,top,depth)=>{
+      const c={top,gen:L.gen.type,gp:{},fx:[],keytrack:L.keytrack,env:L.env,oct:L.oct,semi:L.semi,
+        vol:idx[`${base}.vol`],pan:idx[`${base}.pan`],pitch:idx[`${base}.pitch`],cents:idx[`${base}.cents`],velsens:idx[`${base}.velsens`]};
+      const gp=GEN_TYPES[L.gen.type].p;for(const k in gp){c.gp[k]=gp[k].opts?L.gen[k]:idx[`${base}.gen.${k}`];}
       if(L.gen.type==='draw')c.bars=Float64Array.from(L.gen.bars||new Array(32).fill(0));
       if(L.gen.type==='formula')c.fn=self.mkfn(L.gen.expr||'1/h');
-      if(L.gen.type==='sample')c.sid=L.gen.sampleId;
-      L.fx.forEach((F,fi)=>{if(!F.on)return;const s=FX_TYPES[F.type].p;const f={type:F.type,p:{}};
-        for(const k in s)f.p[k]=s[k].opts?F[k]:idx[`layers.${li}.fx.${fi}.${k}`];
+      if(L.gen.type==='sample'||L.gen.type==='wavetable')c.sid=L.gen.sampleId;
+      if(L.gen.type==='module')c.sub=depth<3?(L.gen.layers||[]).filter(S=>S.on!==0&&!S.mute).map((S,si)=>Object.assign(compileLayer(S,`${base}.gen.layers.${si}`,top,depth+1),{si})):[];
+      (L.fx||[]).forEach((F,fi)=>{if(!F.on)return;const s=FX_TYPES[F.type].p;const f={type:F.type,p:{}};
+        for(const k in s)f.p[k]=s[k].opts?F[k]:idx[`${base}.fx.${fi}.${k}`];
         if(F.type==='ffx')f.fn=self.mkfn(F.expr||'a');c.fx.push(f);});
-      return c;});
+      return c;};
+    this.layers=patch.layers.map((L,li)=>Object.assign(compileLayer(L,`layers.${li}`,li,0),{li,on:!!L.on,audible:!!L.on&&!L.mute&&(!anySolo||L.solo)}));
     const M=patch.master;this.poly=M.poly;this.mono=M.mono===1;this.glide=M.glide;this.a4=M.a4;this.tuning=M.tuning;this.root=M.root;
     this.budget=M.budget;this.guard=M.guard===1;this.seed=M.seed|0;this.vol=Math.pow(10,M.vol/20);
     this.mods=patch.mods;this.arpP=patch.arp;
@@ -276,9 +300,7 @@ class Spectra extends AudioWorkletProcessor{
   ensureVoice(v){
     if(v.eff.length!==this.np)v.eff=new Float64Array(this.np);
     for(let li=0;li<this.layers.length;li++){
-      if(!v.L[li])v.L[li]={c:new Float64Array(MAXCAP),s:new Float64Array(MAXCAP),aL:new Float64Array(MAXCAP),aR:new Float64Array(MAXCAP),w:new Float64Array(MAXCAP),n:0,
-        R:new Float64Array(MAXCAP),A:new Float64Array(MAXCAP),PN:new Float64Array(MAXCAP),T:new Float64Array(MAXCAP),H:new Float64Array(MAXCAP),
-        hist:new Float64Array(8448),hp:0,as:null,asys:'',acc:0,lx:0.5,digit:0,spos:-1,init:false};
+      if(!v.L[li])v.L[li]=makeState(true);
     }
   }
   // ---------- modulators ----------
@@ -322,22 +344,21 @@ class Spectra extends AudioWorkletProcessor{
       // params
       const eff=v.eff;eff.set(this.base);
       if(this.routes.length){const acc=v.acc&&v.acc.length===this.np?v.acc:(v.acc=new Float64Array(this.np));acc.fill(0);
-        for(const r of this.routes)if(r.on)acc[r.i]+=r.amt*src[r.s];
+        for(const r of this.routes)if(r.on){let a=r.amt;for(const q of r.nest)a+=q.amt*src[q.s];acc[r.i]+=a*src[r.s];}
         for(let i=0;i<this.np;i++)if(this.modded[i]){const sp=this.specs[i];let nv=fromNorm(sp,toNorm(sp,this.base[i])+acc[i]);if(sp.int)nv=Math.round(nv);eff[i]=nv;}}
       // glide
       if(this.glide>0){const k=1-Math.exp(-dt*4.605/(this.glide/1000));v.pitchNow+=(v.target-v.pitchNow)*k;}else v.pitchNow=v.target;
       v.envs=[e1,e2,1];
-      for(const c of this.layers){if(!c.on)continue;const st=v.L[c.li];this.buildLayer(v,c,st,eff,dt);total+=st.n;}
+      this.curV=v;for(const c of this.layers){if(!c.on){v.L[c.li].n=0;continue;}const st=v.L[c.li];this.buildLayer(v,c,st,eff,dt,false);if(c.audible)total+=st.n;}
     }
     // budget (+ guard)
     let budget=this.budget*(this.guard?this.guardScale:1);let scale=total>budget?budget/total:1;this.lastTotal=total;this.scaleUsed=scale;
     oL.fill(0);if(oR!==oL)oR.fill(0);
     for(let vi=this.voices.length-1;vi>=0;vi--){const v=this.voices[vi];
       let alive=false;
-      for(const c of this.layers){const st=v.L[c.li];if(!c.on){st.n=0;}
-        if(scale<1&&st.n>0)st.n=Math.max(1,Math.floor(st.n*scale));
-        if(this.synth(v,c,st,oL,oR,N))alive=true;}
-      let gmax=0;for(const c of this.layers)if(c.on&&v.L[c.li].gain>gmax)gmax=v.L[c.li].gain;
+      for(const c of this.layers){const st=v.L[c.li];const nOut=c.audible?(scale<1&&st.n>0?Math.max(1,Math.floor(st.n*scale)):st.n):0;
+        if(this.synth(v,c,st,oL,oR,N,nOut))alive=true;}
+      let gmax=0;for(const c of this.layers)if(c.audible&&v.L[c.li].gain>gmax)gmax=v.L[c.li].gain;
       if(v.dying&&v.dieT>0.012)this.voices.splice(vi,1);
       else if(v.rel&&v.relT>0.004&&(gmax<1e-4||!alive))this.voices.splice(vi,1);
     }
@@ -366,7 +387,7 @@ class Spectra extends AudioWorkletProcessor{
     }
   }
   // ---------- spectrum construction ----------
-  buildLayer(v,c,st,eff,dt){
+  buildLayer(v,c,st,eff,dt,inMod){
     const R=st.R,A=st.A,PN=st.PN,H=st.H;const g=c.gp;let n=0;
     const note=c.keytrack===1?v.pitchNow:60;
     const pm=eff[c.pitch]+(c.oct*12+c.semi)+eff[c.cents]/100;
@@ -402,6 +423,13 @@ class Spectra extends AudioWorkletProcessor{
       st.acc+=sp*2;while(st.acc>=1){this.attStep(st,sysN,gv('r'));st.acc-=1;}
       const HL=st.hist.length;for(let h=1;h<=P;h++){const x=st.hist[(st.hp-1-(h-1)*win+HL*8)%HL];let ratio=h;
         if(bend>0&&sysN!=='Logistic'){ratio=h*(1+bend*0.03*lim(norm3(sysN,st.as,2)));}if(f0*ratio>fmax)break;R[n]=ratio;A[n]=Math.abs(x)*Math.pow(h,-tl)*0.8;PN[n]=0;H[n]=h;n++;}break;}
+    case 'wavetable':{const S=this.samples[c.sid];if(!S)break;const P=Math.min(Math.round(gv('parts')),S.H);const F=S.frames.length/S.H;const x=gv('pos')*(F-1);const fi=Math.floor(x),ff=x-fi,fj=Math.min(fi+1,F-1);
+      for(let h=1;h<=P;h++){if(f0*h>fmax)break;R[n]=h;A[n]=S.frames[fi*S.H+h-1]*(1-ff)+S.frames[fj*S.H+h-1]*ff;PN[n]=0;H[n]=h;n++;}break;}
+    case 'route':case 'mixer':{const srcs=c.gen==='route'?[[Math.round(gv('src'))-1,gv('gain')]]:[[Math.round(gv('srcA'))-1,gv('gainA')],[Math.round(gv('srcB'))-1,gv('gainB')]];
+      for(const [si,gdb] of srcs){const sc=this.layers[si];if(!sc||si===c.top||!sc.on)continue;const ss=v.L[si];const gg=Math.pow(10,gdb/20)*(ss.volg||0);const rr=(ss.f0||f0)/f0;
+        for(let k=0;k<ss.n&&n<MAXCAP;k++){R[n]=ss.R[k]*rr;A[n]=ss.A[k]*gg;PN[n]=ss.PN[k];H[n]=ss.H[k];n++;}}break;}
+    case 'module':{const gg=Math.pow(10,gv('gain')/20);for(let k=0;k<c.sub.length;k++){const cs=c.sub[k];const ss=st.sub[k]||(st.sub[k]=makeState(false));this.buildLayer(v,cs,ss,eff,dt,true);
+        const rr=ss.f0/f0;const ag=ss.gain*gg;for(let j=0;j<ss.n&&n<MAXCAP;j++){R[n]=ss.R[j]*rr;A[n]=ss.A[j]*ag;PN[n]=lim(ss.PN[j]+ss.pan);H[n]=ss.H[j];n++;}}break;}
     case 'sample':{const S=this.samples[c.sid];if(!S)break;const P=Math.min(Math.round(gv('parts')),S.H);const F=S.frames.length/S.H;
       if(st.spos<0||v.time<=dt*1.01)st.spos=gv('pos')*(F-1);else st.spos+=gv('scan')*dt/S.hop;
       if(g.loop===1){st.spos=((st.spos%F)+F)%F;}else st.spos=Math.max(0,Math.min(F-1,st.spos));
@@ -414,6 +442,8 @@ class Spectra extends AudioWorkletProcessor{
     let m=0;for(let k=0;k<n;k++){if(f0*R[k]<fmax&&R[k]>0){if(m!==k){R[m]=R[k];A[m]=A[k];PN[m]=PN[k];H[m]=H[k];}m++;}}
     st.n=m;
     // layer gain
+    st.volg=Math.pow(10,eff[c.vol]/20);
+    if(inMod){st.gain=st.volg;st.pan=eff[c.pan];return;}
     const env=c.env===2?(v.rel?0:1):v.envs[c.env];
     const velg=Math.pow(10,-eff[c.velsens]*(1-v.vel)/20); // velocity range in dB
     let die=v.dying?Math.max(0,1-v.dieT/0.008):1;
@@ -443,14 +473,19 @@ class Spectra extends AudioWorkletProcessor{
     case 'noisify':{const am=p('amt'),rt=p('rate');const tt=v.time*rt,ii=Math.floor(tt),ff=tt-ii;
       for(let k=0;k<n;k++){const r0=hash32(this.seed,v.id,k,ii*2+c.li*7919),r1=hash32(this.seed,v.id,k,(ii+1)*2+c.li*7919);const u=r0+(r1-r0)*ff;A[k]*=1-am+am*2*u;R[k]*=Math.pow(2,am*(u-0.5)*0.5/12);}return n;}
     case 'comb':{const fc=p('freq'),dp=p('depth'),ph=p('phase');for(let k=0;k<n;k++){A[k]*=1-dp+dp*(0.5+0.5*Math.cos(TAU*(f0*R[k]/fc+ph)));}return n;}
+    case 'sidechain':case 'resonator':{const si=Math.round(p('src'))-1;const sc=this.layers[si];if(!sc||si===c.top||!sc.on)return n;const ss=v.L[si];
+      if(f.type==='sidechain'){const eb=envBuild(ss,ss.f0||f0,ENVBUF);const d=p('depth');for(let k=0;k<n;k++)A[k]*=1-d+d*envAt(eb,f0*R[k]);return n;}
+      // resonator: this layer's spectrum is the cavity (envelope); the source layer's partials excite it
+      st.n=n;const eb=envBuild(st,f0,ENVBUF);const mx=p('mix');const rr=(ss.f0||f0)/f0;for(let k=0;k<n;k++)A[k]*=1-mx;let m=n;
+      for(let k=0;k<ss.n&&m<MAXCAP;k++){const r=ss.R[k]*rr;R[m]=r;A[m]=mx*ss.A[k]*envAt(eb,f0*r);PN[m]=ss.PN[k];H[m]=ss.H[k];m++;}return m;}
     case 'gain':{const gg=Math.pow(10,p('db')/20);for(let k=0;k<n;k++)A[k]*=gg;return n;}
     case 'ffx':{const fn=f.fn;if(!fn)return n;for(let k=0;k<n;k++){let a=0;try{a=fn(H[k],A[k],v.time,this.gtime,v.relT,f0*R[k],v.vel,v.note,(v.note-60)/60,this.curVi,this.voices.length,hash32(this.seed,v.id,c.li,k+5000),this.cx,this.cy,this.cz,this.mods.macro1.value,this.mods.macro2.value,lim,smoothNoise,frac);}catch(e){a=0;}A[k]=isFinite(a)?lim(a):0;}return n;}
     }
     return n;
   }
   // ---------- oscillator bank ----------
-  synth(v,c,st,oL,oR,N){
-    const n=st.n,prev=st.prevN||0,top=Math.max(n,prev);if(top===0)return false;
+  synth(v,c,st,oL,oR,N,nOut){
+    const n=nOut,prev=st.prevN||0,top=Math.max(n,prev);if(top===0)return false;
     const C=st.c,S=st.s,AL=st.aL,AR=st.aR,W=st.w,R=st.R,A=st.A,PN=st.PN;const g=st.gain||0,pan=st.pan||0;const f0=st.f0;const k2=TAU/this.sr;const inv=1/N;
     let alive=false;
     if(!st.init){for(let k=0;k<MAXCAP;k++){C[k]=1;S[k]=0;}st.init=true;}
@@ -468,9 +503,9 @@ class Spectra extends AudioWorkletProcessor{
   }
   post(){
     // compact spectrum report: [layer, freqHz, amp] for every sounding partial (capped)
-    let cnt=0;for(const v of this.voices)for(const c of this.layers)if(c.on)cnt+=v.L[c.li].n;cnt=Math.min(cnt,6000);
+    let cnt=0;for(const v of this.voices)for(const c of this.layers)if(c.audible)cnt+=v.L[c.li].n;cnt=Math.min(cnt,6000);
     const buf=new Float32Array(cnt*3);let j=0;
-    outer:for(const v of this.voices)for(const c of this.layers){if(!c.on)continue;const st=v.L[c.li];for(let k=0;k<st.n;k++){if(j>=cnt*3)break outer;buf[j++]=c.li;buf[j++]=st.f0*st.R[k];buf[j++]=Math.abs(st.A[k]*st.gain);}}
+    outer:for(const v of this.voices)for(const c of this.layers){if(!c.audible)continue;const st=v.L[c.li];for(let k=0;k<st.n;k++){if(j>=cnt*3)break outer;buf[j++]=c.li;buf[j++]=st.f0*st.R[k];buf[j++]=Math.abs(st.A[k]*st.gain);}}
     const nv=this.voices[this.voices.length-1];let mv=null,sv=null;
     if(nv){mv={};for(const r of this.routes)mv[r.i]=nv.eff[r.i];sv=Array.from(nv.src||[]);}
     else{sv=Array.from(this.srcNow||[]);}
@@ -497,7 +532,11 @@ const GEN_TYPES={
   zeta:{label:'Zeta zeros',p:{parts:P(1,128,40,{int:1}),tilt:P(0,2,0.8),offset:P(0,80,0,{int:1})}},
   digits:{label:'Digits',p:{source:O(['pi','e']),parts:P(1,128,48,{int:1}),tilt:P(0,2,0.6),offset:P(0,900,0,{int:1,step:5}),scan:P(0,20,0)}},
   attractor:{label:'Attractor',p:{system:O(['Lorenz','Rossler','Thomas','Aizawa','Logistic']),parts:P(1,256,64,{int:1}),speed:P(0.05,8,1,{log:1}),window:P(1,32,3,{int:1}),bend:P(0,1,0),r:P(3.5,4,3.9),tilt:P(0,2,0.5)}},
-  sample:{label:'Sample',p:{parts:P(1,64,48,{int:1}),pos:P(0,1,0),scan:P(-2,2,1),loop:O(['off','on'],1)}}
+  sample:{label:'Sample',p:{parts:P(1,64,48,{int:1}),pos:P(0,1,0),scan:P(-2,2,1),loop:O(['off','on'],1)}},
+  wavetable:{label:'Wavetable',p:{parts:P(1,256,64,{int:1}),pos:P(0,1,0)}},
+  route:{label:'Route',p:{src:P(1,6,1,{int:1}),gain:P(-36,12,0,{unit:'dB'})}},
+  mixer:{label:'Mixer',p:{srcA:P(1,6,1,{int:1}),gainA:P(-36,12,0,{unit:'dB'}),srcB:P(1,6,2,{int:1}),gainB:P(-36,12,0,{unit:'dB'})}},
+  module:{label:'Module',p:{gain:P(-36,12,0,{unit:'dB'})}}
 };
 const FX_TYPES={
   filter:{label:'Morph filter',p:{morph:P(0,3,0),cut:P(30,18000,2400,{log:1,unit:'Hz'}),res:P(0,1,0.2),slope:O(['12 dB','24 dB'],1)}},
@@ -509,6 +548,8 @@ const FX_TYPES={
   noisify:{label:'Noisify',p:{amt:P(0,1,0.3),rate:P(1,60,20,{log:1})}},
   comb:{label:'Spectral comb',p:{freq:P(20,5000,400,{log:1,unit:'Hz'}),depth:P(0,1,0.7),phase:P(0,1,0)}},
   gain:{label:'Amplitude',p:{db:P(-36,12,-6,{unit:'dB'})}},
+  sidechain:{label:'SidechainFilter',p:{src:P(1,6,1,{int:1}),depth:P(0,1,1)}},
+  resonator:{label:'Resonator',p:{src:P(1,6,1,{int:1}),mix:P(0,1,1)}},
   ffx:{label:'Formula FX',p:{}}
 };
 const LAYER_P={vol:P(-60,6,-6,{unit:'dB'}),pan:P(-1,1,0),pitch:P(-24,24,0,{unit:'st'}),oct:P(-3,3,0,{int:1}),semi:P(-12,12,0,{int:1}),cents:P(-100,100,0,{unit:'c'}),velsens:P(0,48,24,{unit:'dB'}),keytrack:O(['off','on'],1),env:O(['env1','env2','none'],0)};
@@ -546,16 +587,18 @@ function newPatch(){
     routes:[],fx};
 }
 // Flatten modulatable per-voice params of a patch: returns [{path,spec}]
-function targetList(patch){
-  const out=[];
-  patch.layers.forEach((L,li)=>{
-    for(const k of ['vol','pan','pitch','cents','velsens'])out.push({path:`layers.${li}.${k}`,spec:LAYER_P[k],label:`L${li+1} ${k}`});
-    const g=GEN_TYPES[L.gen.type].p;
-    for(const k in g)if(!g[k].opts)out.push({path:`layers.${li}.gen.${k}`,spec:g[k],label:`L${li+1} ${L.gen.type}.${k}`});
-    L.fx.forEach((F,fi)=>{const s=FX_TYPES[F.type].p;for(const k in s)if(!s[k].opts)out.push({path:`layers.${li}.fx.${fi}.${k}`,spec:s[k],label:`L${li+1} fx${fi+1} ${F.type}.${k}`});});
-  });
-  return out;
+function layerTargets(L,base,lab,out,depth){
+  for(const k of ['vol','pan','pitch','cents','velsens'])out.push({path:`${base}.${k}`,spec:LAYER_P[k],label:`${lab} ${k}`});
+  const g=GEN_TYPES[L.gen.type].p;
+  for(const k in g)if(!g[k].opts)out.push({path:`${base}.gen.${k}`,spec:g[k],label:`${lab} ${L.gen.type}.${k}`});
+  (L.fx||[]).forEach((F,fi)=>{const s=FX_TYPES[F.type].p;for(const k in s)if(!s[k].opts)out.push({path:`${base}.fx.${fi}.${k}`,spec:s[k],label:`${lab} fx${fi+1} ${F.type}.${k}`});});
+  if(L.gen.type==='module'&&depth<3)(L.gen.layers||[]).forEach((S,si)=>layerTargets(S,`${base}.gen.layers.${si}`,`${lab}·m${si+1}`,out,depth+1));
 }
+function targetList(patch){const out=[];patch.layers.forEach((L,li)=>layerTargets(L,`layers.${li}`,`L${li+1}`,out,0));return out;}
+// master time-domain FX params that can be modulated live (AudioParam-backed), by global sources only
+const FX_MOD={drive:['mix'],filter:['cut','res'],ring:['mix'],chorus:['mix'],flanger:['fb','mix'],phaser:['fb','mix'],delay:['time','fb','mix'],reverb:['mix'],eq:['f1','g1','f2','g2'],comp:['thr','makeup']};
+const GLOBAL_SOURCES=['lfo1','lfo2','chaos','noise','macro1','macro2'];
+function fxTargets(){const out=[];for(const k of AFX_ORDER)for(const p of FX_MOD[k])out.push({path:`fx.${k}.${p}`,spec:AFX[k].p[p],label:`FX ${k}.${p}`});return out;}
 function getPath(o,path){const a=path.split('.');for(const k of a){if(o==null)return undefined;o=o[k];}return o;}
 function setPath(o,path,v){const a=path.split('.');for(let i=0;i<a.length-1;i++)o=o[a[i]];o[a[a.length-1]]=v;}
 // normalized <-> value (log aware)
@@ -582,6 +625,36 @@ function compileExpr(src){
   try{new Function(...F_VARS,'_lim','_nz','_fr','return +('+out+');');}catch(e){return {ok:0,err:'syntax: '+e.message};}
   return {ok:1,js:out};
 }
+// ===== SPECTRA engine (AudioWorklet) — additive, polyphonic, control rate = 1 render quantum =====
+const TAU=Math.PI*2;
+function hash32(a,b,c,d){let h=(a|0)^Math.imul(b|0,0x9E3779B1)^Math.imul(c|0,0x85EBCA77)^Math.imul(d|0,0xC2B2AE3D);
+  h=Math.imul(h^(h>>>16),0x7FEB352D);h=Math.imul(h^(h>>>15),0x846CA68B);h^=h>>>16;return (h>>>0)/4294967296;}
+function lim(v){return v>1?1:v<-1?-1:v;}
+function frac(v){return v-Math.floor(v);}
+function smoothNoise(t,seed){const i=Math.floor(t),f=t-i,u=f*f*(3-2*f);const a=hash32(seed,i,7,1)*2-1,b=hash32(seed,i+1,7,1)*2-1;return a+(b-a)*u;}
+// ---- attractors (standard published parameters) ----
+const SYS={
+  Lorenz:{dt:0.005,ic:[1,1,20],f:(s,o)=>{o[0]=10*(s[1]-s[0]);o[1]=s[0]*(28-s[2])-s[1];o[2]=s[0]*s[1]-8/3*s[2];}},
+  Rossler:{dt:0.03,ic:[1,0,0],f:(s,o)=>{o[0]=-s[1]-s[2];o[1]=s[0]+0.2*s[1];o[2]=0.2+s[2]*(s[0]-5.7);}},
+  Thomas:{dt:0.06,ic:[0.1,0,-0.1],f:(s,o)=>{const b=0.208186;o[0]=Math.sin(s[1])-b*s[0];o[1]=Math.sin(s[2])-b*s[1];o[2]=Math.sin(s[0])-b*s[2];}},
+  Aizawa:{dt:0.01,ic:[0.1,0,0],f:(s,o)=>{const a=0.95,b=0.7,c=0.6,d=3.5,e=0.25,f=0.1;o[0]=(s[2]-b)*s[0]-d*s[1];o[1]=d*s[0]+(s[2]-b)*s[1];o[2]=c+a*s[2]-s[2]*s[2]*s[2]/3-(s[0]*s[0]+s[1]*s[1])*(1+e*s[2])+f*s[2]*s[0]*s[0]*s[0];}}
+};
+const _k=[new Float64Array(3),new Float64Array(3),new Float64Array(3),new Float64Array(3)],_t=new Float64Array(3);
+function rk4(sys,s){const dt=sys.dt,f=sys.f;f(s,_k[0]);for(let i=0;i<3;i++)_t[i]=s[i]+dt/2*_k[0][i];f(_t,_k[1]);for(let i=0;i<3;i++)_t[i]=s[i]+dt/2*_k[1][i];f(_t,_k[2]);
+  for(let i=0;i<3;i++)_t[i]=s[i]+dt*_k[2][i];f(_t,_k[3]);for(let i=0;i<3;i++)s[i]+=dt/6*(_k[0][i]+2*_k[1][i]+2*_k[2][i]+_k[3][i]);}
+// bounds measured once by integration (deterministic)
+const BOUNDS={};
+for(const n in SYS){const s=Float64Array.from(SYS[n].ic);for(let i=0;i<3000;i++)rk4(SYS[n],s);const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];
+  for(let i=0;i<40000;i++){rk4(SYS[n],s);for(let j=0;j<3;j++){if(s[j]<lo[j])lo[j]=s[j];if(s[j]>hi[j])hi[j]=s[j];}}
+  BOUNDS[n]={c:[0,1,2].map(j=>(lo[j]+hi[j])/2),h:[0,1,2].map(j=>(hi[j]-lo[j])/2||1)};}
+function norm3(n,s,j){const b=BOUNDS[n];return (s[j]-b.c[j])/b.h[j];}
+// morph filter magnitude responses at ratio fr=f/fc: [LP, BP, HP, Notch], Butterworth-style order ord, Gaussian resonance peak (0.15 oct)
+const _fg=new Float64Array(4);
+function filtGains(fr,ord,q){const lp=1/Math.sqrt(1+Math.pow(fr,ord)),hp=1/Math.sqrt(1+Math.pow(fr,-ord));const l2=Math.log2(fr);const pk=1+q*6*Math.exp(-l2*l2/(2*0.0225));
+  _fg[0]=lp*pk;_fg[1]=2*lp*hp*pk;_fg[2]=hp*pk;_fg[3]=1-Math.exp(-l2*l2/(2*0.05));return _fg;}
+const SYS_NAMES=['Lorenz','Rossler','Thomas','Aizawa','Logistic'];
+const JI=[1,16/15,9/8,6/5,5/4,4/3,45/32,3/2,8/5,5/3,9/5,15/8];
+const MAXCAP=2048; // partial slots per voice-layer
 // ===== SPECTRA host: time-domain FX graph, sample analysis, offline render =====
 function seeded(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 // WebAudio biquad: lowpass/highpass Q is a resonance peak in dB; bandpass Q is a true Q
@@ -666,8 +739,31 @@ async function renderOffline(patch,events,dur,opts){
   await ctx.audioWorklet.addModule(workletURL());
   const ev=events.map(e=>Object.assign({},e,{f:Math.round(e.t*sr/128)*128}));
   const node=new AudioWorkletNode(ctx,'spectra',{numberOfInputs:0,outputChannelCount:[2],processorOptions:{patch:JSON.parse(JSON.stringify(patch)),events:ev,report:false,samples:opts.samples,rawDistort:opts.rawDistort,simLoad:opts.simLoad}});
-  if(opts.raw)node.connect(ctx.destination);else buildFX(ctx,node,patch,null);
+  let G=null;if(opts.raw)node.connect(ctx.destination);else G=buildFX(ctx,node,patch,null);
+  const fm=new FxMod(patch,sr);if(G&&fm.routes.length){const step=1024;for(let f=step;f<ctx.length;f+=step){const t=f/sr;ctx.suspend(t).then(()=>{fm.advanceTo(Math.floor(f/128));const o=fm.apply();for(const k in o)updateFX(ctx,G,k,o[k]);ctx.resume();});}}
   const b=await ctx.startRendering();return {L:b.getChannelData(0),R:b.getChannelData(1),sr};
+}
+// ---- wavetable import: consecutive single-cycle frames (default 2048 samples) -> harmonic magnitudes ----
+function analyzeWavetable(buf,frame,H){
+  const len=buf.length;const x=new Float32Array(len);for(let ch=0;ch<buf.numberOfChannels;ch++){const d=buf.getChannelData(ch);for(let i=0;i<len;i++)x[i]+=d[i]/buf.numberOfChannels;}
+  let N=frame||2048;if(len<N)N=len;const F=Math.max(1,Math.floor(len/N));H=Math.min(H||256,N>>1);const frames=new Float32Array(F*H);
+  for(let f=0;f<F;f++){const s=f*N;for(let h=1;h<=H;h++){let re=0,im=0;const om=2*Math.PI*h/N;for(let i=0;i<N;i++){re+=x[s+i]*Math.cos(om*i);im-=x[s+i]*Math.sin(om*i);}frames[f*H+h-1]=2*Math.hypot(re,im)/N;}}
+  let mx=0;for(const v of frames)if(v>mx)mx=v;if(mx>0)for(let i=0;i<frames.length;i++)frames[i]*=0.8/mx;
+  return {f0:0,H,hop:0,frames,F,N};
+}
+// ---- master-FX modulation by global sources (same math as the engine's global modulators, block-synchronous) ----
+class FxMod{
+  constructor(patch,sr){this.p=patch;this.sr=sr;this.b=0;this.ph=[0,0];this.sys='';this.cs=null;this.acc=0;this.vals=new Float64Array(MOD_SOURCES.length);this.routes=(patch.routes||[]).filter(r=>/^fx\./.test(r.tgt)&&r.on!==0&&GLOBAL_SOURCES.includes(r.src));}
+  advanceTo(block){const M=this.p.mods,dt=128/this.sr,seed=this.p.master.seed|0;
+    while(this.b<block){this.b++;for(let k=0;k<2;k++)this.ph[k]+=M['lfo'+(k+1)].rate*dt;
+      const cs=CHAOS_P.system.opts[M.chaos.system];if(cs!==this.sys){this.sys=cs;this.cs=Float64Array.from(SYS[cs].ic);for(let i=0;i<2000;i++)rk4(SYS[cs],this.cs);}
+      this.acc+=M.chaos.speed*2;while(this.acc>=1){rk4(SYS[cs],this.cs);this.acc-=1;}}
+    const v=this.vals;const lfo=(P,ph,k)=>{const f=ph-Math.floor(ph);switch(P.shape){case 0:return Math.sin(2*Math.PI*f);case 1:return 1-4*Math.abs(f-0.5);case 2:return 2*f-1;case 3:return f<0.5?1:-1;default:return hash32(seed+k*31,Math.floor(ph),5,5)*2-1;}};
+    v[2]=lfo(M.lfo1,this.ph[0],0);v[3]=lfo(M.lfo2,this.ph[1],1);v[4]=this.cs?lim(norm3(this.sys,this.cs,M.chaos.axis)):0;v[6]=smoothNoise(this.b*dt*M.noise.rate,seed+17);v[12]=M.macro1.value;v[13]=M.macro2.value;return v;}
+  // effective FX params for the current source values
+  apply(){const out={};const acc={};for(const r of this.routes){acc[r.tgt]=(acc[r.tgt]||0)+r.amt*this.vals[MOD_SOURCES.indexOf(r.src)];}
+    for(const path in acc){const [,k,pn]=path.split('.');const spec=AFX[k]&&AFX[k].p[pn];if(!spec||!this.p.fx[k].on)continue;if(!out[k])out[k]=Object.assign({},this.p.fx[k]);out[k][pn]=fromNorm(spec,toNorm(spec,this.p.fx[k][pn])+acc[path]);}
+    return out;}
 }
 // ===== built-in presets =====
 function _pp(name,fn){const p=newPatch();p.name=name;fn(p);return p;}
@@ -707,7 +803,7 @@ for(const p of PRESETS)if(_LV[p.name]!==undefined)p.master.vol=_LV[p.name];
 const $=s=>document.querySelector(s);
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;};
 const LCOL=['#f2c14e','#e0475b','#3d7dd8','#3fb68b','#c86bdc','#f08a3c'];
-const S={patch:null,ctx:null,node:null,fxg:null,tab:'layers',layer:0,assignSrc:'lfo1',report:null,octave:4,hold:false,held:new Set(),deferred:new Set(),samples:{},tidx:{},dirty:false,fxDirty:false,started:false};
+const S={fxModVals:{},patch:null,ctx:null,node:null,fxg:null,tab:'layers',layer:0,assignSrc:'lfo1',report:null,octave:4,hold:false,held:new Set(),deferred:new Set(),samples:{},tidx:{},dirty:false,fxDirty:false,started:false};
 function clone(o){return JSON.parse(JSON.stringify(o));}
 // ---------- formatting ----------
 function fmt(spec,v){if(spec.int)return String(Math.round(v));const u=spec.unit||'';const a=Math.abs(v);
@@ -735,10 +831,15 @@ async function startAudio(){
   S.node=new AudioWorkletNode(ctx,'spectra',{numberOfInputs:0,outputChannelCount:[2],processorOptions:{patch:clone(S.patch)}});
   S.node.port.onmessage=e=>{if(e.data.type==='report')S.report=e.data;else if(e.data.type==='pong')S.pong=e.data.h;};
   for(const id in S.samples)S.node.port.postMessage({type:'sample',id,data:S.samples[id]});
-  S.fxg=buildFX(ctx,S.node,S.patch,null);
+  S.fxg=buildFX(ctx,S.node,S.patch,null);S.fxm=new FxMod(S.patch,ctx.sampleRate);
+  setInterval(fxModTick,30);
   if(ctx.state!=='running')await ctx.resume();
   $('#power').classList.add('on');$('#power').textContent='ON';
 }
+function fxModTick(){if(!S.ctx||!S.fxm||!S.fxg)return;const fm=S.fxm;fm.p=S.patch;fm.routes=(S.patch.routes||[]).filter(r=>/^fx\./.test(r.tgt)&&r.on!==0&&GLOBAL_SOURCES.includes(r.src));
+  fm.advanceTo(Math.floor(S.ctx.currentTime*S.ctx.sampleRate/128));const o=fm.apply();const vals={};
+  for(const k in o){updateFX(S.ctx,S.fxg,k,o[k]);for(const pn of FX_MOD[k])if(o[k][pn]!==S.patch.fx[k][pn])vals[`fx.${k}.${pn}`]=o[k][pn];}
+  for(const k of (S.fxModPrev||[]))if(!o[k]&&S.patch.fx[k].on)updateFX(S.ctx,S.fxg,k,S.patch.fx[k]);S.fxModPrev=Object.keys(o);S.fxModVals=vals;}
 function send(m){if(S.node)S.node.port.postMessage(m);}
 // ---------- controls ----------
 function holdRepeat(btn,fn){let t=null,iv=null,x0=0,y0=0,rep=false;
@@ -758,7 +859,7 @@ function numRow(label,spec,obj,key,onChange,path){
   val.addEventListener('click',()=>{const s=prompt(label+' ('+fmt(spec,spec.min)+' … '+fmt(spec,spec.max)+')',String(+(+obj[key]).toPrecision(6)));if(s===null)return;const v=parseFloat(s);if(!isFinite(v))return;
     obj[key]=Math.max(spec.min,Math.min(spec.max,spec.int?Math.round(v):v));upd();onChange();});
   r.append(lab,minus,val,plus);
-  if(path){const ma=el('button','b ma','◎');ma.title='modulate with selected source';ma.addEventListener('click',()=>{S.patch.routes.push({src:S.assignSrc,tgt:path,amt:0.25,on:1});changed();render();});r.append(ma);r.dataset.path=path;}
+  if(path){const ma=el('button','b ma','◎');ma.title='modulate with selected source';ma.addEventListener('click',()=>{const fxp=/^fx\./.test(path);const src=fxp&&!GLOBAL_SOURCES.includes(S.assignSrc)?'lfo1':S.assignSrc;S.patch.routes.push({src,tgt:path,amt:0.25,on:1});changed();if(fxp)changed(true,false);render();});r.append(ma);r.dataset.path=path;}
   r.append(bar);upd();r._upd=upd;r._spec=spec;r._live=live;
   // inline routes into this target
   if(path){const rs=S.patch.routes.filter(x=>x.tgt===path);if(rs.length){const box=el('div','inroutes');for(const rt of rs){box.append(routeRow(rt,true));}r.append(box);}}
@@ -781,10 +882,13 @@ function barEditor(values,n,color,onChange){const c=el('canvas','bars');c.height
 function routeRow(rt,compact){const r=el('div','route');const s=el('select','sel');MOD_SOURCES.forEach(m=>{const o=el('option','',m);o.value=m;s.append(o);});s.value=rt.src;s.addEventListener('change',()=>{rt.src=s.value;changed();});
   const meter=el('span','meter');meter.dataset.src=rt.src;r.append(meter);
   r.append(s);
-  if(!compact){const t=el('select','sel tgt');for(const x of targetList(S.patch)){const o=el('option','',x.label);o.value=x.path;t.append(o);}t.value=rt.tgt;t.addEventListener('change',()=>{rt.tgt=t.value;changed();render();});r.append(t);}
-  const spec=P(-1,1,0);const a=numRow('amt',spec,rt,'amt',()=>changed());a.classList.add('amt');r.append(a);
+  const ri=S.patch.routes.indexOf(rt);
+  if(!compact){const t=el('select','sel tgt');const opts=targetList(S.patch).concat(fxTargets(),S.patch.routes.map((q,qi)=>({path:`routes.${qi}.amt`,label:`route ${qi+1} amount (${q.src}→${q.tgt.split('.').slice(-1)[0]})`})).filter(o=>o.path!==`routes.${ri}.amt`));
+    for(const x of opts){const o=el('option','',x.label);o.value=x.path;t.append(o);}t.value=rt.tgt;t.addEventListener('change',()=>{rt.tgt=t.value;changed();changed(true,false);render();});r.append(t);}
+  const spec=P(-1,1,0);const a=numRow(compact?'amt':'amt (route '+(ri+1)+')',spec,rt,'amt',()=>{changed();changed(true,false);},`routes.${ri}.amt`);a.classList.add('amt');r.append(a);
   const on=toggle('on',rt,'on',()=>changed());if(rt.on===undefined){rt.on=1;on.classList.add('on');}r.append(on);
-  const del=el('button','b x','✕');del.addEventListener('click',()=>{S.patch.routes.splice(S.patch.routes.indexOf(rt),1);changed();render();});r.append(del);return r;}
+  const del=el('button','b x','✕');del.addEventListener('click',()=>{deleteRoute(S.patch.routes.indexOf(rt));changed();changed(true,false);render();});r.append(del);return r;}
+function deleteRoute(i){S.patch.routes.splice(i,1);S.patch.routes=S.patch.routes.filter(q=>q.tgt!==`routes.${i}.amt`).map(q=>{const m=/^routes\.(\d+)\.amt$/.exec(q.tgt);if(m&&+m[1]>i)q.tgt=`routes.${+m[1]-1}.amt`;return q;});}
 // ---------- tabs ----------
 function render(){const c=$('#content');const st=c.scrollTop;c.innerHTML='';
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===S.tab));
@@ -812,6 +916,9 @@ function renderLayers(c){
     const rnd=el('button','b w','random');rnd.addEventListener('click',()=>{const r=seeded((S.patch.master.seed*1000)+(L.gen.rs=(L.gen.rs||0)+1));for(let i=0;i<32;i++)L.gen.bars[i]=Math.round(r()*20)/20;ed._draw();ch();});row.append(rnd);gs.append(row);}
   if(L.gen.type==='formula')gs.append(exprBox(L.gen,'expr','amplitude of harmonic h  —  vars: h time freq vel note key rnd x y z m1 m2 vi vc rtime gtime',ch));
   if(L.gen.type==='sample')gs.append(sampleBox(L,li));
+  if(L.gen.type==='wavetable')gs.append(wavetableBox(L));
+  if(L.gen.type==='route'||L.gen.type==='mixer')gs.append(el('div','hint','src = layer number. The source layer\'s spectrum (after its effects, times its volume) is copied here. Mute the source to hear only this copy.'));
+  if(L.gen.type==='module')gs.append(moduleBox(L,li));
   if(L.gen.type==='primes'||L.gen.type==='zeta'||L.gen.type==='digits')gs.append(dataNote(L.gen));
   // fx chain
   const fs=section('Spectral effects (in order)');
@@ -823,6 +930,8 @@ function renderLayers(c){
     h.append(on,up,dn,x);b.append(h);specRows(b,FX_TYPES[F.type].p,F,ch,`layers.${li}.fx.${fi}`);
     if(F.type==='ffx'){if(F.expr===undefined)F.expr='a*(1+0.5*sin(h*0.8-time*4))';b.append(exprBox(F,'expr','new amplitude from input a — vars: a h time freq(partial Hz) vel note key rnd x y z m1 m2',ch));}
     if(F.type==='filter')b.append(el('div','hint','morph: 0 low-pass · 1 band-pass · 2 high-pass · 3 notch'));
+    if(F.type==='sidechain')b.append(el('div','hint','src layer\'s spectral shape becomes this layer\'s filter.'));
+    if(F.type==='resonator')b.append(el('div','hint','this layer becomes a resonant body; src layer\'s partials excite it.'));
     fs.append(b);});
   const addRow=el('div','row');const asel=el('select','sel');const o0=el('option','','+ add spectral effect…');o0.value='';asel.append(o0);for(const k in FX_TYPES){const o=el('option','',FX_TYPES[k].label);o.value=k;asel.append(o);}
   asel.addEventListener('change',()=>{if(!asel.value)return;L.fx.push(newFx(asel.value));changed();render();});addRow.append(asel);fs.append(addRow);
@@ -843,14 +952,33 @@ function sampleBox(L,li){const w=el('div','expr');const inp=el('input');inp.type
       const A=analyzeSample(buf,64,0.02);if(A.err){msg.textContent=A.err;return;}const id='s'+Date.now();S.samples[id]={f0:A.f0,H:A.H,hop:A.hop,frames:A.frames};L.gen.sampleId=id;L.gen.sampleData=packSample(S.samples[id]);L.gen.sampleName=f.name;
       send({type:'sample',id,data:S.samples[id]});msg.textContent=sampleInfo(S.samples[id])+' — '+f.name;changed();}catch(e){msg.textContent='could not read: '+e.message;}});
   w.append(b,inp,msg);return w;}
+// decode at the file's own rate so single-cycle frame boundaries are not moved by resampling
+function wavRate(ab){try{const d=new DataView(ab);if(d.getUint32(0,false)===0x52494646&&d.getUint32(8,false)===0x57415645){let o=12;while(o+8<=d.byteLength){const id=d.getUint32(o,false),sz=d.getUint32(o+4,true);if(id===0x666d7420)return d.getUint32(o+12,true);o+=8+sz+(sz&1);}}}catch(e){}return 0;}
+function wavetableBox(L){const w=el('div','expr');const inp=el('input');inp.type='file';inp.accept='audio/*';inp.style.display='none';const b=el('button','b w','load wavetable (.wav)…');
+  const msg=el('div','hint',L.gen.sampleId&&S.samples[L.gen.sampleId]?`${S.samples[L.gen.sampleId].frames.length/S.samples[L.gen.sampleId].H} frames`:'single-cycle frames of 2048 samples (Serum-style tables work)');
+  b.addEventListener('click',()=>inp.click());
+  inp.addEventListener('change',async()=>{const f=inp.files[0];if(!f)return;msg.textContent='reading…';try{const ab=await f.arrayBuffer();const fsr=wavRate(ab);const ac=new OfflineAudioContext(1,1,fsr||48000);const buf=await ac.decodeAudioData(ab);
+      const A=analyzeWavetable(buf,2048,256);const id='w'+Date.now();S.samples[id]={f0:0,H:A.H,hop:0,frames:A.frames};L.gen.sampleId=id;L.gen.sampleData=packSample(S.samples[id]);L.gen.sampleName=f.name;
+      send({type:'sample',id,data:S.samples[id]});msg.textContent=`${A.F} frames · ${A.H} harmonics — ${f.name}`;changed();}catch(e){msg.textContent='could not read: '+e.message;}});
+  w.append(b,inp,msg);return w;}
+function moduleBox(L,li){const w=el('div','expr');const sel=el('select','sel');const o0=el('option','','load module from preset…');o0.value='';sel.append(o0);
+  const all=PRESETS.map(p=>['b:'+p.name,p]);const u=userPresets();for(const n in u)all.push(['u:'+n,u[n]]);for(const [k,p] of all){const o=el('option','',(k[0]==='u'?'★ ':'')+p.name);o.value=k;sel.append(o);}
+  sel.addEventListener('change',()=>{const hit=all.find(x=>x[0]===sel.value);if(!hit)return;L.gen.layers=clone(hit[1].layers).map(x=>migrate({layers:[x]}).layers[0]);L.gen.from=hit[1].name;
+    S.patch.routes=S.patch.routes.filter(r=>!r.tgt.startsWith(`layers.${li}.gen.layers.`));changed();render();});w.append(sel);
+  const subs=L.gen.layers||[];w.append(el('div','hint',subs.length?`module “${L.gen.from||''}”: ${subs.length} inner layer(s). Its envelopes come from this layer.`:'empty — load a preset (built-in or saved) to use its layers inside this one'));
+  subs.forEach((Sx,si)=>{const box=el('div','blk');const h=el('div','blkh');h.append(el('span','',`m${si+1}. ${GEN_TYPES[Sx.gen.type].label}${Sx.fx.length?' + '+Sx.fx.map(f=>FX_TYPES[f.type].label).join(' → '):''}`));
+    const on=toggle('on',Sx,'on',()=>changed());const x=el('button','b x','✕');x.addEventListener('click',()=>{subs.splice(si,1);S.patch.routes=S.patch.routes.filter(r=>!r.tgt.startsWith(`layers.${li}.gen.layers.`));changed();render();});
+    h.append(on,x);box.append(h);for(const k of ['vol','pan','pitch'])box.append(numRow(k,LAYER_P[k],Sx,k,()=>changed(),`layers.${li}.gen.layers.${si}.${k}`));w.append(box);});
+  return w;}
 function sampleInfo(s){return `pitch ${s.f0.toFixed(1)} Hz · ${s.frames.length/s.H} frames · ${s.H} harmonics`;}
 function packSample(s){const q=new Uint8Array(s.frames.length);for(let i=0;i<q.length;i++){const d=20*Math.log10(s.frames[i]+1e-9);q[i]=Math.max(0,Math.min(255,Math.round((d+96)/96*255)));}
   let bin='';for(let i=0;i<q.length;i++)bin+=String.fromCharCode(q[i]);return {f0:s.f0,H:s.H,hop:s.hop,q:btoa(bin)};}
 function unpackSample(p){const bin=atob(p.q);const fr=new Float32Array(bin.length);for(let i=0;i<bin.length;i++){const q=bin.charCodeAt(i);fr[i]=q===0?0:Math.pow(10,(q/255*96-96)/20);}return {f0:p.f0,H:p.H,hop:p.hop,frames:fr};}
 // route index maintenance when layers/blocks move
 function remapRoutes(fn){S.patch.routes=S.patch.routes.map(r=>{const t=fn(r.tgt);return t?Object.assign(r,{tgt:t}):null;}).filter(Boolean);}
-function fixRoutesInsert(at){remapRoutes(t=>{const m=t.match(/^layers\.(\d+)\.(.*)$/);if(!m)return t;const i=+m[1];return `layers.${i>=at?i+1:i}.${m[2]}`;});}
-function fixRoutesDelete(at){remapRoutes(t=>{const m=t.match(/^layers\.(\d+)\.(.*)$/);if(!m)return t;const i=+m[1];if(i===at)return null;return `layers.${i>at?i-1:i}.${m[2]}`;});}
+function fixSrcRefs(fn){for(const L of S.patch.layers){for(const k of ['src','srcA','srcB'])if(L.gen[k]!==undefined&&GEN_TYPES[L.gen.type].p[k])L.gen[k]=fn(L.gen[k]);for(const F of L.fx)if(F.src!==undefined)F.src=fn(F.src);}}
+function fixRoutesInsert(at){fixSrcRefs(v=>v-1>=at?v+1:v);remapRoutes(t=>{const m=t.match(/^layers\.(\d+)\.(.*)$/);if(!m)return t;const i=+m[1];return `layers.${i>=at?i+1:i}.${m[2]}`;});}
+function fixRoutesDelete(at){fixSrcRefs(v=>v-1>at?v-1:v);remapRoutes(t=>{const m=t.match(/^layers\.(\d+)\.(.*)$/);if(!m)return t;const i=+m[1];if(i===at)return null;return `layers.${i>at?i-1:i}.${m[2]}`;});}
 function swapFxRoutes(li,a,b){remapRoutes(t=>{const m=t.match(/^layers\.(\d+)\.fx\.(\d+)\.(.*)$/);if(!m||+m[1]!==li)return t;const f=+m[2];return `layers.${li}.fx.${f===a?b:f===b?a:f}.${m[3]}`;});}
 function dropFxRoutes(li,fi){remapRoutes(t=>{const m=t.match(/^layers\.(\d+)\.fx\.(\d+)\.(.*)$/);if(!m||+m[1]!==li)return t;const f=+m[2];if(f===fi)return null;return `layers.${li}.fx.${f>fi?f-1:f}.${m[3]}`;});}
 function renderMod(c){const M=S.patch.mods;const ch=()=>changed();
@@ -866,8 +994,8 @@ function renderMod(c){const M=S.patch.mods;const ch=()=>changed();
   const mc=section('MACROS');mc.append(numRow('macro1',MACRO_P.value,M.macro1,'value',ch),numRow('macro2',MACRO_P.value,M.macro2,'value',ch));c.append(mc);
   c.append(el('div','hint','touchY = finger slide up/down on a held key · press = touch force (3D-Touch phones)'));
 }
-function renderFX(c){for(const k of AFX_ORDER){const P_=S.patch.fx[k];const s=section(AFX[k].label);const on=toggle('on',P_,'on',()=>changed(true,true));s._h.append(on);
-  specRows(s,AFX[k].p,P_,()=>fxChanged(k,['drive','reverb','chorus','ring'].includes(k)||(k==='flanger'||k==='phaser')),null,()=>fxChanged(k,true));c.append(s);}
+function renderFX(c){c.append(el('div','hint','◎ here modulates with the selected global source (lfo1/2, chaos, noise, macros).'));for(const k of AFX_ORDER){const P_=S.patch.fx[k];const s=section(AFX[k].label);const on=toggle('on',P_,'on',()=>changed(true,true));s._h.append(on);
+  const oc=()=>fxChanged(k,['drive','reverb','chorus','ring'].includes(k)||(k==='flanger'||k==='phaser'));for(const pn in AFX[k].p){const sp=AFX[k].p[pn];if(sp.opts)s.append(optRow(pn,sp,P_,pn,()=>fxChanged(k,true)));else s.append(numRow(pn,sp,P_,pn,oc,FX_MOD[k].includes(pn)?`fx.${k}.${pn}`:null));}c.append(s);}
   c.append(el('div','hint','A safety limiter is always on at the end of the chain.'));}
 function renderPlay(c){const ch=()=>changed();const m=section('Master');specRows(m,MASTER_P,S.patch.master,ch);
   m.append(el('div','hint','budget = max partials sounding at once (all voices). guard = automatically lowers it if this phone runs out of time; the top bar shows when it does.'));c.append(m);
@@ -885,8 +1013,8 @@ function userPresets(){try{return JSON.parse(localStorage.getItem('spectra.prese
 function saveUser(l){try{localStorage.setItem('spectra.presets',JSON.stringify(l));return true;}catch(e){return false;}}
 function migrate(p){const d=newPatch();const out=Object.assign(d,p);out.master=Object.assign(newPatch().master,p.master||{});out.arp=Object.assign(newPatch().arp,p.arp||{});
   for(const k of AFX_ORDER)out.fx[k]=Object.assign(newPatch().fx[k],(p.fx||{})[k]||{});for(const k in d.mods)out.mods[k]=Object.assign(newPatch().mods[k],(p.mods||{})[k]||{});out.routes=(p.routes||[]).map(r=>Object.assign({on:1},r));
-  out.layers=(p.layers||[newLayer()]).map(L=>{const n=Object.assign(newLayer(L.gen?L.gen.type:'basic'),L);n.gen=Object.assign(defaults(GEN_TYPES[n.gen.type].p),n.gen);initGen(n.gen);n.fx=(n.fx||[]).map(F=>Object.assign(newFx(F.type),F));return n;});return out;}
-function loadPatch(p){S.patch=migrate(p);for(const L of S.patch.layers)if(L.gen.type==='sample'&&L.gen.sampleData&&!S.samples[L.gen.sampleId]){S.samples[L.gen.sampleId]=unpackSample(L.gen.sampleData);send({type:'sample',id:L.gen.sampleId,data:S.samples[L.gen.sampleId]});}
+  out.layers=(p.layers||[newLayer()]).map(L=>{const n=Object.assign(newLayer(L.gen?L.gen.type:'basic'),L);n.gen=Object.assign(defaults(GEN_TYPES[n.gen.type].p),n.gen);initGen(n.gen);n.fx=(n.fx||[]).map(F=>Object.assign(newFx(F.type),F));if(n.gen.type==='module')n.gen.layers=(n.gen.layers||[]).map(x=>migrate({layers:[x]}).layers[0]);return n;});return out;}
+function loadPatch(p){S.patch=migrate(p);for(const L of S.patch.layers)if((L.gen.type==='sample'||L.gen.type==='wavetable')&&L.gen.sampleData&&!S.samples[L.gen.sampleId]){S.samples[L.gen.sampleId]=unpackSample(L.gen.sampleData);send({type:'sample',id:L.gen.sampleId,data:S.samples[L.gen.sampleId]});}
   S.layer=0;changed();changed(true,true);showName();render();try{localStorage.setItem('spectra.last',JSON.stringify(S.patch));}catch(e){}}
 function showName(){$('#pname').textContent=S.patch.name;}
 // ---------- keyboard ----------
@@ -930,14 +1058,14 @@ function drawViz(){const c=$('#viz');const W=c.width=c.clientWidth*devicePixelRa
   if(r){const ld=Math.round(r.load*100);$('#stat').textContent=`${r.voices}v · ${r.partials}p · ${ld}%`;$('#stat').classList.toggle('hot',r.load>0.75);
     const gd=$('#guard');if(r.scale<0.999||r.guard<0.999){gd.textContent=r.guard<0.999?`guard: CPU-limited to ${Math.round(S.patch.master.budget*r.guard)} partials`:`budget: thinning to ${Math.round(r.scale*100)}%`;gd.style.display='block';}else gd.style.display='none';
     // live modulation markers + source meters
-    if(r.mv){document.querySelectorAll('.row[data-path]').forEach(row=>{const i=S.tidx[row.dataset.path];const v=r.mv[i];if(v===undefined){row._live&&(row._live.style.display='none');return;}row._live.style.display='block';row._live.style.left=(toNorm(row._spec,v)*100)+'%';});}
+    document.querySelectorAll('.row[data-path]').forEach(row=>{const p=row.dataset.path;const v=p.startsWith('fx.')?S.fxModVals[p]:(r.mv?r.mv[S.tidx[p]]:undefined);if(v===undefined){row._live&&(row._live.style.display='none');return;}row._live.style.display='block';row._live.style.left=(toNorm(row._spec,v)*100)+'%';});
     if(r.sv){document.querySelectorAll('.meter').forEach(m=>{const i=MOD_SOURCES.indexOf(m.dataset.src);const v=r.sv[i]||0;m.style.setProperty('--v',((v+1)/2*100)+'%');});}}
   requestAnimationFrame(drawViz);}
 // ---------- boot ----------
 function boot(){
   let p=null;try{const t=localStorage.getItem('spectra.last');if(t)p=JSON.parse(t);}catch(e){}
   S.patch=migrate(p||clone(PRESETS[1]));
-  for(const L of S.patch.layers)if(L.gen.type==='sample'&&L.gen.sampleData)S.samples[L.gen.sampleId]=unpackSample(L.gen.sampleData);
+  for(const L of S.patch.layers)if((L.gen.type==='sample'||L.gen.type==='wavetable')&&L.gen.sampleData)S.samples[L.gen.sampleId]=unpackSample(L.gen.sampleData);
   showName();S.tidx={};targetList(S.patch).forEach((t,i)=>S.tidx[t.path]=i);
   document.querySelectorAll('#tabs button').forEach(b=>b.addEventListener('click',()=>{S.tab=b.dataset.t;$('#content').scrollTop=0;render();}));
   $('#power').addEventListener('click',()=>startAudio());

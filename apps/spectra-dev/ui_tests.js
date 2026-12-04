@@ -63,3 +63,19 @@ async function vizTruth(){const S=SPECTRA.S;const p=JSON.parse(JSON.stringify(SP
   const o=await renderOffline(JSON.parse(JSON.stringify(S.patch)),[{t:0,type:'on',note:57,vel:1}],1,{raw:1});const g=Math.cos(Math.PI/4)*Math.pow(10,S.patch.master.vol/20);let worstF=0,worstA=0;
   for(let i=0;i<Math.min(rep.length,60);i+=3){const f=rep[i+1],a=rep[i+2];const m=dft(o.L,f,48000,24000,19200).mag/g;worstF=Math.max(worstF,Math.abs(1200*Math.log2(f/(220*(i/3+1)))));worstA=Math.max(worstA,Math.abs(20*Math.log10(m/a)));}
   return {pass:worstF<0.01&&worstA<0.1,worstFreq_cents:worstF,worstAmp_dB:worstA,partialsShown:rep.length/3};}
+async function uiNew(){const S=SPECTRA.S;const V={};const UT2=async(n,f)=>{try{V[n]=await f();}catch(e){V[n]={pass:false,err:String(e.stack||e)};}};
+await UT2('module_loader',async()=>{const p=newPatch();p.layers[0]=newLayer('module');SPECTRA.loadPatch(p);S.tab='layers';render();const sel=[...document.querySelectorAll('#content select')].find(s=>s.options[0]&&s.options[0].text.startsWith('load module'));
+  sel.value='b:Twin Worlds Pad';sel.dispatchEvent(new Event('change'));SPECTRA.flush();await sleep(30);const n=S.patch.layers[0].gen.layers.length;const pong=await waitPong();
+  const o=await renderOffline(JSON.parse(JSON.stringify(S.patch)),EV_DEF,1.2);let e=0;for(const v of o.L)e+=v*v;return {pass:n===2&&pong===hashStr(JSON.stringify(S.patch))&&e>1&&document.querySelectorAll('#content .blk').length>=2,inner:n,energy:e};});
+await UT2('fx_assign_and_live_mod',async()=>{const p=newPatch();p.fx.filter.on=1;p.mods.lfo1.rate=4;SPECTRA.loadPatch(p);S.assignSrc='lfo1';S.tab='fx';render();
+  const row=document.querySelector('#content .row[data-path="fx.filter.cut"]');row.querySelector('.ma').click();SPECTRA.flush();await sleep(400);
+  const vals=[];for(let i=0;i<6;i++){vals.push(S.fxg.live.filter.b.frequency.value);await sleep(60);}const varied=Math.max(...vals)-Math.min(...vals);
+  return {pass:S.patch.routes.length===1&&S.patch.routes[0].tgt==='fx.filter.cut'&&varied>50,liveCutoffs:vals.map(v=>Math.round(v))};});
+await UT2('nested_assign',async()=>{const p=newPatch();p.routes=[{src:'lfo1',tgt:'layers.0.pitch',amt:0.2,on:1}];SPECTRA.loadPatch(p);S.assignSrc='macro1';S.tab='mod';render();
+  const row=document.querySelector('#content .row[data-path="routes.0.amt"]');row.querySelector('.ma').click();const r=S.patch.routes[1];
+  // deleting route 1 removes routes that target it
+  S.tab='mod';render();const outer=document.querySelector('#content .sec .route');[...outer.children].find(c=>c.matches('.b.x')).click();
+  return {pass:r&&r.src==='macro1'&&r.tgt==='routes.0.amt'&&S.patch.routes.length===0,left:S.patch.routes.length};});
+await UT2('src_refs_follow_layer_delete',async()=>{const p=newPatch();p.layers.push(newLayer('zeta'),Object.assign(newLayer('route'),{}));p.layers[2].gen.src=2;SPECTRA.loadPatch(p);S.layer=0;S.tab='layers';render();
+  [...document.querySelectorAll('#content .tgs button')].find(b=>b.textContent==='del').click();return {pass:S.patch.layers[1].gen.type==='route'&&S.patch.layers[1].gen.src===1,src:S.patch.layers[1].gen.src};});
+return V;}

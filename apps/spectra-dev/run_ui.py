@@ -13,6 +13,18 @@ try:
   pg.goto('http://localhost:8765/spectra.html');pg.click('#power');time.sleep(0.5)
   pg.add_script_tag(path='tests.js');pg.add_script_tag(path='sweep.js');pg.add_script_tag(path='ui_tests.js');pg.set_default_timeout(0)
   r=pg.evaluate('uiTests()');r['display_matches_audio']=pg.evaluate('vizTruth()')
+  r.update(pg.evaluate('uiNew()'))
+  # wavetable through the real file input: 3 frames of 2048
+  import struct as _s,math as _m
+  fr=[]
+  for f in range(3):
+    for i in range(2048): fr.append(sum((0.4/h if f>0 else (0.4 if h==1 else 0))*_m.sin(2*_m.pi*h*i/2048) for h in range(1,1+8*f+1)))
+  d=b''.join(_s.pack('<h',int(max(-1,min(1,v))*32000)) for v in fr)
+  open('wt.wav','wb').write(b'RIFF'+_s.pack('<I',36+len(d))+b'WAVEfmt '+_s.pack('<IHHIIHH',16,1,1,48000,96000,2,16)+b'data'+_s.pack('<I',len(d))+d)
+  pg.evaluate("(()=>{const p=newPatch();p.layers[0]=newLayer('wavetable');SPECTRA.loadPatch(p);SPECTRA.S.tab='layers';render();})()")
+  pg.set_input_files('#content input[type=file]','wt.wav');time.sleep(2)
+  m=pg.evaluate("document.querySelector('#content .expr .hint').textContent")
+  r['wavetable_file_input']={'pass':m.startswith('3 frames'),'msg':m}
   # sample load through the real file input
   pg.evaluate("(()=>{const p=newPatch();p.layers[0]=newLayer('sample');SPECTRA.loadPatch(p);SPECTRA.S.tab='layers';render();})()")
   pg.set_input_files('#content input[type=file]','tone.wav');time.sleep(2.5)

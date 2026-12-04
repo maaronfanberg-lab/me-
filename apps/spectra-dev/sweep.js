@@ -46,13 +46,18 @@ function synthSample(){const H=64,F=60,fr=new Float32Array(F*H);for(let f=0;f<F;
   const s={f0:220,H,hop:0.02,frames:fr};SPECTRA.S.samples.syn=s;SPECTRA.S.node.port.postMessage({type:'sample',id:'syn',data:s});}
 function P0(gen,extra){const p=newPatch();p.layers[0]=newLayer(gen);initGen(p.layers[0].gen);if(extra)extra(p);return p;}
 async function runSweep(){const all=[];const push=a=>{for(const x of a)all.push(x);};synthSample();
-  for(const g in GEN_TYPES){const pre=p=>{if(g==='sample'){p.layers[0].gen.sampleId='syn';}};
+  { const H=256,F=8,fr=new Float32Array(F*H);for(let f=0;f<F;f++)for(let h=1;h<=H;h++)fr[f*H+h-1]=f%2?0.6/h:(h===1?0.6:0.6/(h*h)*(h%2));const s={f0:0,H,hop:0,frames:fr};SPECTRA.S.samples.wt=s;SPECTRA.S.node.port.postMessage({type:'sample',id:'wt',data:s});}
+  for(const g of ['route','mixer']){const p=P0('basic',p=>{p.layers.push(newLayer('zeta'));p.layers.push(newLayer(g));});push(await sweepContext('gen '+g,p,'layers',{layer:2,only:(l,w)=>w==='Generator'}));}
+  {const p=P0('module',p=>{p.layers[0].gen.layers=[newLayer('basic'),Object.assign(newLayer('zeta'),{oct:1})];});push(await sweepContext('gen module',p,'layers',{only:(l,w)=>w==='Generator'||/^m\d/.test(w)}));push(await sweepToggles('gen module',p,'layers',{only:(l,w)=>/^m\d/.test(w)}));}
+  for(const f of ['sidechain','resonator']){const p=P0('basic',p=>{p.layers[0].fx=[Object.assign(newFx(f),{src:2})];p.layers.push(Object.assign(newLayer('zeta'),{mute:1}));});push(await sweepContext('spectral '+f,p,'layers',{only:(l,w)=>w.indexOf(FX_TYPES[f].label)>=0}));push(await sweepToggles('spectral '+f,p,'layers',{only:(l,w)=>w.indexOf(FX_TYPES[f].label)>=0}));}
+  for(const g in GEN_TYPES){if(['route','mixer','module'].includes(g))continue;const pre=p=>{if(g==='sample'){p.layers[0].gen.sampleId='syn';}if(g==='wavetable'){p.layers[0].gen.sampleId='wt';}};
     if(g==='attractor'){push(await sweepContext('gen attractor/Lorenz',P0(g,pre),'layers',{only:(l,w)=>w==='Generator'&&l!=='r'}));push(await sweepContext('gen attractor/Logistic',P0(g,p=>{p.layers[0].gen.system=4;}),'layers',{only:(l,w)=>w==='Generator'&&l==='r'}));}
     else push(await sweepContext('gen '+g,P0(g,pre),'layers',{only:(l,w)=>w==='Generator'}));}
   push(await sweepContext('layer',P0('basic'),'layers',{only:(l,w)=>w.startsWith('Layer')}));
   const two=P0('basic',p=>{p.layers.push(newLayer('zeta'));});push(await sweepToggles('layer toggles (2 layers)',two,'layers',{only:(l,w)=>w.startsWith('Layer')}));
-  for(const f in FX_TYPES){if(f==='ffx')continue;const p=P0('basic',p=>{p.layers[0].fx=[newFx(f)];});push(await sweepContext('spectral '+f,p,'layers',{only:(l,w)=>w.indexOf(FX_TYPES[f].label)>=0}));push(await sweepToggles('spectral '+f,p,'layers',{only:(l,w)=>w.indexOf(FX_TYPES[f].label)>=0}));}
-  const mp=P0('basic',p=>{p.routes=['env2','lfo1','lfo2','chaos','mseg','noise','vel','key','rand','macro1','macro2'].map((s,i)=>({src:s,tgt:'layers.0.pitch',amt:0.08,on:1}));p.mods.macro1.value=0.4;p.mods.macro2.value=0.6;});
+  for(const f in FX_TYPES){if(f==='ffx'||f==='sidechain'||f==='resonator')continue;const p=P0('basic',p=>{p.layers[0].fx=[newFx(f)];});push(await sweepContext('spectral '+f,p,'layers',{only:(l,w)=>w.indexOf(FX_TYPES[f].label)>=0}));push(await sweepToggles('spectral '+f,p,'layers',{only:(l,w)=>w.indexOf(FX_TYPES[f].label)>=0}));}
+  const mp=P0('basic',p=>{p.routes=['env2','lfo1','lfo2','chaos','mseg','noise','vel','key','rand','macro1','macro2'].map((s,i)=>({src:s,tgt:'layers.0.pitch',amt:0.08,on:1}));p.mods.macro1.value=0.4;p.mods.macro2.value=0.6;
+    p.fx.filter.on=1;p.fx.filter.cut=1200;p.routes.push({src:'lfo2',tgt:'fx.filter.cut',amt:0.3,on:1},{src:'macro2',tgt:'routes.1.amt',amt:0.3,on:1});});
   push(await sweepContext('mod',mp,'mod',{}));push(await sweepToggles('mod routes',mp,'mod',{}));
   for(const k of AFX_ORDER){const p=P0('basic',p=>{p.fx[k].on=1;if(k==='eq'){p.fx.eq.g1=6;p.fx.eq.g2=-6;}});push(await sweepContext('fx '+k,p,'fx',{only:(l,w)=>w===AFX[k].label,dur:2.2}));push(await sweepToggles('fx '+k,p,'fx',{only:(l,w)=>w===AFX[k].label,dur:2.2}));}
   const pp=P0('basic',p=>{p.master.tuning=1;p.master.root=2;p.master.poly=2;p.layers[0].gen.parts=128;p.layers[0].fx=[Object.assign(newFx('unison'),{voices:7}),newFx('detune')];});

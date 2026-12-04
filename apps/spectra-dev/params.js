@@ -12,7 +12,11 @@ const GEN_TYPES={
   zeta:{label:'Zeta zeros',p:{parts:P(1,128,40,{int:1}),tilt:P(0,2,0.8),offset:P(0,80,0,{int:1})}},
   digits:{label:'Digits',p:{source:O(['pi','e']),parts:P(1,128,48,{int:1}),tilt:P(0,2,0.6),offset:P(0,900,0,{int:1,step:5}),scan:P(0,20,0)}},
   attractor:{label:'Attractor',p:{system:O(['Lorenz','Rossler','Thomas','Aizawa','Logistic']),parts:P(1,256,64,{int:1}),speed:P(0.05,8,1,{log:1}),window:P(1,32,3,{int:1}),bend:P(0,1,0),r:P(3.5,4,3.9),tilt:P(0,2,0.5)}},
-  sample:{label:'Sample',p:{parts:P(1,64,48,{int:1}),pos:P(0,1,0),scan:P(-2,2,1),loop:O(['off','on'],1)}}
+  sample:{label:'Sample',p:{parts:P(1,64,48,{int:1}),pos:P(0,1,0),scan:P(-2,2,1),loop:O(['off','on'],1)}},
+  wavetable:{label:'Wavetable',p:{parts:P(1,256,64,{int:1}),pos:P(0,1,0)}},
+  route:{label:'Route',p:{src:P(1,6,1,{int:1}),gain:P(-36,12,0,{unit:'dB'})}},
+  mixer:{label:'Mixer',p:{srcA:P(1,6,1,{int:1}),gainA:P(-36,12,0,{unit:'dB'}),srcB:P(1,6,2,{int:1}),gainB:P(-36,12,0,{unit:'dB'})}},
+  module:{label:'Module',p:{gain:P(-36,12,0,{unit:'dB'})}}
 };
 const FX_TYPES={
   filter:{label:'Morph filter',p:{morph:P(0,3,0),cut:P(30,18000,2400,{log:1,unit:'Hz'}),res:P(0,1,0.2),slope:O(['12 dB','24 dB'],1)}},
@@ -24,6 +28,8 @@ const FX_TYPES={
   noisify:{label:'Noisify',p:{amt:P(0,1,0.3),rate:P(1,60,20,{log:1})}},
   comb:{label:'Spectral comb',p:{freq:P(20,5000,400,{log:1,unit:'Hz'}),depth:P(0,1,0.7),phase:P(0,1,0)}},
   gain:{label:'Amplitude',p:{db:P(-36,12,-6,{unit:'dB'})}},
+  sidechain:{label:'SidechainFilter',p:{src:P(1,6,1,{int:1}),depth:P(0,1,1)}},
+  resonator:{label:'Resonator',p:{src:P(1,6,1,{int:1}),mix:P(0,1,1)}},
   ffx:{label:'Formula FX',p:{}}
 };
 const LAYER_P={vol:P(-60,6,-6,{unit:'dB'}),pan:P(-1,1,0),pitch:P(-24,24,0,{unit:'st'}),oct:P(-3,3,0,{int:1}),semi:P(-12,12,0,{int:1}),cents:P(-100,100,0,{unit:'c'}),velsens:P(0,48,24,{unit:'dB'}),keytrack:O(['off','on'],1),env:O(['env1','env2','none'],0)};
@@ -61,16 +67,18 @@ function newPatch(){
     routes:[],fx};
 }
 // Flatten modulatable per-voice params of a patch: returns [{path,spec}]
-function targetList(patch){
-  const out=[];
-  patch.layers.forEach((L,li)=>{
-    for(const k of ['vol','pan','pitch','cents','velsens'])out.push({path:`layers.${li}.${k}`,spec:LAYER_P[k],label:`L${li+1} ${k}`});
-    const g=GEN_TYPES[L.gen.type].p;
-    for(const k in g)if(!g[k].opts)out.push({path:`layers.${li}.gen.${k}`,spec:g[k],label:`L${li+1} ${L.gen.type}.${k}`});
-    L.fx.forEach((F,fi)=>{const s=FX_TYPES[F.type].p;for(const k in s)if(!s[k].opts)out.push({path:`layers.${li}.fx.${fi}.${k}`,spec:s[k],label:`L${li+1} fx${fi+1} ${F.type}.${k}`});});
-  });
-  return out;
+function layerTargets(L,base,lab,out,depth){
+  for(const k of ['vol','pan','pitch','cents','velsens'])out.push({path:`${base}.${k}`,spec:LAYER_P[k],label:`${lab} ${k}`});
+  const g=GEN_TYPES[L.gen.type].p;
+  for(const k in g)if(!g[k].opts)out.push({path:`${base}.gen.${k}`,spec:g[k],label:`${lab} ${L.gen.type}.${k}`});
+  (L.fx||[]).forEach((F,fi)=>{const s=FX_TYPES[F.type].p;for(const k in s)if(!s[k].opts)out.push({path:`${base}.fx.${fi}.${k}`,spec:s[k],label:`${lab} fx${fi+1} ${F.type}.${k}`});});
+  if(L.gen.type==='module'&&depth<3)(L.gen.layers||[]).forEach((S,si)=>layerTargets(S,`${base}.gen.layers.${si}`,`${lab}·m${si+1}`,out,depth+1));
 }
+function targetList(patch){const out=[];patch.layers.forEach((L,li)=>layerTargets(L,`layers.${li}`,`L${li+1}`,out,0));return out;}
+// master time-domain FX params that can be modulated live (AudioParam-backed), by global sources only
+const FX_MOD={drive:['mix'],filter:['cut','res'],ring:['mix'],chorus:['mix'],flanger:['fb','mix'],phaser:['fb','mix'],delay:['time','fb','mix'],reverb:['mix'],eq:['f1','g1','f2','g2'],comp:['thr','makeup']};
+const GLOBAL_SOURCES=['lfo1','lfo2','chaos','noise','macro1','macro2'];
+function fxTargets(){const out=[];for(const k of AFX_ORDER)for(const p of FX_MOD[k])out.push({path:`fx.${k}.${p}`,spec:AFX[k].p[p],label:`FX ${k}.${p}`});return out;}
 function getPath(o,path){const a=path.split('.');for(const k of a){if(o==null)return undefined;o=o[k];}return o;}
 function setPath(o,path,v){const a=path.split('.');for(let i=0;i<a.length-1;i++)o=o[a[i]];o[a[a.length-1]]=v;}
 // normalized <-> value (log aware)

@@ -1,34 +1,15 @@
-// ===== SPECTRA engine (AudioWorklet) — additive, polyphonic, control rate = 1 render quantum =====
-const TAU=Math.PI*2;
-function hash32(a,b,c,d){let h=(a|0)^Math.imul(b|0,0x9E3779B1)^Math.imul(c|0,0x85EBCA77)^Math.imul(d|0,0xC2B2AE3D);
-  h=Math.imul(h^(h>>>16),0x7FEB352D);h=Math.imul(h^(h>>>15),0x846CA68B);h^=h>>>16;return (h>>>0)/4294967296;}
-function lim(v){return v>1?1:v<-1?-1:v;}
-function frac(v){return v-Math.floor(v);}
-function smoothNoise(t,seed){const i=Math.floor(t),f=t-i,u=f*f*(3-2*f);const a=hash32(seed,i,7,1)*2-1,b=hash32(seed,i+1,7,1)*2-1;return a+(b-a)*u;}
-// ---- attractors (standard published parameters) ----
-const SYS={
-  Lorenz:{dt:0.005,ic:[1,1,20],f:(s,o)=>{o[0]=10*(s[1]-s[0]);o[1]=s[0]*(28-s[2])-s[1];o[2]=s[0]*s[1]-8/3*s[2];}},
-  Rossler:{dt:0.03,ic:[1,0,0],f:(s,o)=>{o[0]=-s[1]-s[2];o[1]=s[0]+0.2*s[1];o[2]=0.2+s[2]*(s[0]-5.7);}},
-  Thomas:{dt:0.06,ic:[0.1,0,-0.1],f:(s,o)=>{const b=0.208186;o[0]=Math.sin(s[1])-b*s[0];o[1]=Math.sin(s[2])-b*s[1];o[2]=Math.sin(s[0])-b*s[2];}},
-  Aizawa:{dt:0.01,ic:[0.1,0,0],f:(s,o)=>{const a=0.95,b=0.7,c=0.6,d=3.5,e=0.25,f=0.1;o[0]=(s[2]-b)*s[0]-d*s[1];o[1]=d*s[0]+(s[2]-b)*s[1];o[2]=c+a*s[2]-s[2]*s[2]*s[2]/3-(s[0]*s[0]+s[1]*s[1])*(1+e*s[2])+f*s[2]*s[0]*s[0]*s[0];}}
-};
-const _k=[new Float64Array(3),new Float64Array(3),new Float64Array(3),new Float64Array(3)],_t=new Float64Array(3);
-function rk4(sys,s){const dt=sys.dt,f=sys.f;f(s,_k[0]);for(let i=0;i<3;i++)_t[i]=s[i]+dt/2*_k[0][i];f(_t,_k[1]);for(let i=0;i<3;i++)_t[i]=s[i]+dt/2*_k[1][i];f(_t,_k[2]);
-  for(let i=0;i<3;i++)_t[i]=s[i]+dt*_k[2][i];f(_t,_k[3]);for(let i=0;i<3;i++)s[i]+=dt/6*(_k[0][i]+2*_k[1][i]+2*_k[2][i]+_k[3][i]);}
-// bounds measured once by integration (deterministic)
-const BOUNDS={};
-for(const n in SYS){const s=Float64Array.from(SYS[n].ic);for(let i=0;i<3000;i++)rk4(SYS[n],s);const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];
-  for(let i=0;i<40000;i++){rk4(SYS[n],s);for(let j=0;j<3;j++){if(s[j]<lo[j])lo[j]=s[j];if(s[j]>hi[j])hi[j]=s[j];}}
-  BOUNDS[n]={c:[0,1,2].map(j=>(lo[j]+hi[j])/2),h:[0,1,2].map(j=>(hi[j]-lo[j])/2||1)};}
-function norm3(n,s,j){const b=BOUNDS[n];return (s[j]-b.c[j])/b.h[j];}
-// morph filter magnitude responses at ratio fr=f/fc: [LP, BP, HP, Notch], Butterworth-style order ord, Gaussian resonance peak (0.15 oct)
-const _fg=new Float64Array(4);
-function filtGains(fr,ord,q){const lp=1/Math.sqrt(1+Math.pow(fr,ord)),hp=1/Math.sqrt(1+Math.pow(fr,-ord));const l2=Math.log2(fr);const pk=1+q*6*Math.exp(-l2*l2/(2*0.0225));
-  _fg[0]=lp*pk;_fg[1]=2*lp*hp*pk;_fg[2]=hp*pk;_fg[3]=1-Math.exp(-l2*l2/(2*0.05));return _fg;}
-const SYS_NAMES=['Lorenz','Rossler','Thomas','Aizawa','Logistic'];
-const JI=[1,16/15,9/8,6/5,5/4,4/3,45/32,3/2,8/5,5/3,9/5,15/8];
-const MAXCAP=2048; // partial slots per voice-layer
 
+function makeState(osc){const st={n:0,R:new Float64Array(MAXCAP),A:new Float64Array(MAXCAP),PN:new Float64Array(MAXCAP),T:new Float64Array(MAXCAP),H:new Float64Array(MAXCAP),
+  hist:new Float64Array(8448),hp:0,as:null,asys:'',acc:0,lx:0.5,digit:0,spos:-1,init:false,sub:[]};
+  if(osc){st.c=new Float64Array(MAXCAP);st.s=new Float64Array(MAXCAP);st.aL=new Float64Array(MAXCAP);st.aR=new Float64Array(MAXCAP);st.w=new Float64Array(MAXCAP);}return st;}
+// spectral envelope lookup: amplitude of spectrum (fr Hz, A) at frequency f, linear interpolation on log-frequency, normalized to its max
+function envBuild(st,f0,buf){const n=st.n;const F=buf.F,E=buf.E;let m=0,mx=0;const idx=buf.I;for(let k=0;k<n;k++){idx[k]=k;}
+  const arr=Array.prototype.slice.call(idx.subarray(0,n)).sort((a,b)=>st.R[a]-st.R[b]);
+  for(const k of arr){const f=Math.log(f0*st.R[k]);const a=Math.abs(st.A[k]);if(m>0&&Math.abs(F[m-1]-f)<1e-9){E[m-1]+=a;}else{F[m]=f;E[m]=a;m++;}}
+  for(let i=0;i<m;i++)if(E[i]>mx)mx=E[i];buf.m=m;buf.mx=mx||1;return buf;}
+function envAt(buf,f){const F=buf.F,E=buf.E,m=buf.m;if(m===0)return 0;const x=Math.log(f);if(x<=F[0])return E[0]/buf.mx;if(x>=F[m-1])return E[m-1]/buf.mx;
+  let lo=0,hi=m-1;while(hi-lo>1){const md=(lo+hi)>>1;if(F[md]<=x)lo=md;else hi=md;}const t=(x-F[lo])/(F[hi]-F[lo]);return (E[lo]+(E[hi]-E[lo])*t)/buf.mx;}
+const ENVBUF={F:new Float64Array(MAXCAP),E:new Float64Array(MAXCAP),I:new Int32Array(MAXCAP),m:0,mx:1};
 class Spectra extends AudioWorkletProcessor{
   constructor(opt){
     super();const po=(opt&&opt.processorOptions)||{};
@@ -58,20 +39,25 @@ class Spectra extends AudioWorkletProcessor{
     const add=(path,spec,v)=>{idx[path]=base.length;base.push(v);specs.push(spec);};
     const T=targetList(patch);for(const t of T)add(t.path,t.spec,getPath(patch,t.path));
     this.base=Float64Array.from(base);this.specs=specs;this.idx=idx;this.np=base.length;
-    this.routes=[];for(const r of patch.routes||[]){const i=idx[r.tgt];const s=MOD_SOURCES.indexOf(r.src);if(i!==undefined&&s>=0&&r.amt)this.routes.push({i,s,amt:r.amt,on:r.on!==0});}
+    // routes; a route may target another route's amount (nested modulation, one level)
+    this.routes=[];const rmap={};(patch.routes||[]).forEach((r,ri)=>{const i=idx[r.tgt];const s=MOD_SOURCES.indexOf(r.src);if(i!==undefined&&s>=0){rmap[ri]=this.routes.length;this.routes.push({i,s,amt:r.amt,on:r.on!==0,nest:[]});}});
+    (patch.routes||[]).forEach(r=>{const m=/^routes\.(\d+)\.amt$/.exec(r.tgt||'');const s=MOD_SOURCES.indexOf(r.src);if(m&&s>=0&&rmap[+m[1]]!==undefined&&r.on!==0)this.routes[rmap[+m[1]]].nest.push({s,amt:r.amt});});
+    this.routes=this.routes.filter(r=>r.amt||r.nest.length);
     this.modded=new Uint8Array(this.np);for(const r of this.routes)this.modded[r.i]=1;
     const anySolo=patch.layers.some(l=>l.solo&&l.on);
-    this.layers=patch.layers.map((L,li)=>{
-      const c={li,on:!!L.on&&!L.mute&&(!anySolo||L.solo),gen:L.gen.type,gp:{},fx:[],keytrack:L.keytrack,env:L.env,oct:L.oct,semi:L.semi,
-        vol:idx[`layers.${li}.vol`],pan:idx[`layers.${li}.pan`],pitch:idx[`layers.${li}.pitch`],cents:idx[`layers.${li}.cents`],velsens:idx[`layers.${li}.velsens`]};
-      const gp=GEN_TYPES[L.gen.type].p;for(const k in gp){c.gp[k]=gp[k].opts?L.gen[k]:idx[`layers.${li}.gen.${k}`];}
+    const compileLayer=(L,base,top,depth)=>{
+      const c={top,gen:L.gen.type,gp:{},fx:[],keytrack:L.keytrack,env:L.env,oct:L.oct,semi:L.semi,
+        vol:idx[`${base}.vol`],pan:idx[`${base}.pan`],pitch:idx[`${base}.pitch`],cents:idx[`${base}.cents`],velsens:idx[`${base}.velsens`]};
+      const gp=GEN_TYPES[L.gen.type].p;for(const k in gp){c.gp[k]=gp[k].opts?L.gen[k]:idx[`${base}.gen.${k}`];}
       if(L.gen.type==='draw')c.bars=Float64Array.from(L.gen.bars||new Array(32).fill(0));
       if(L.gen.type==='formula')c.fn=self.mkfn(L.gen.expr||'1/h');
-      if(L.gen.type==='sample')c.sid=L.gen.sampleId;
-      L.fx.forEach((F,fi)=>{if(!F.on)return;const s=FX_TYPES[F.type].p;const f={type:F.type,p:{}};
-        for(const k in s)f.p[k]=s[k].opts?F[k]:idx[`layers.${li}.fx.${fi}.${k}`];
+      if(L.gen.type==='sample'||L.gen.type==='wavetable')c.sid=L.gen.sampleId;
+      if(L.gen.type==='module')c.sub=depth<3?(L.gen.layers||[]).filter(S=>S.on!==0&&!S.mute).map((S,si)=>Object.assign(compileLayer(S,`${base}.gen.layers.${si}`,top,depth+1),{si})):[];
+      (L.fx||[]).forEach((F,fi)=>{if(!F.on)return;const s=FX_TYPES[F.type].p;const f={type:F.type,p:{}};
+        for(const k in s)f.p[k]=s[k].opts?F[k]:idx[`${base}.fx.${fi}.${k}`];
         if(F.type==='ffx')f.fn=self.mkfn(F.expr||'a');c.fx.push(f);});
-      return c;});
+      return c;};
+    this.layers=patch.layers.map((L,li)=>Object.assign(compileLayer(L,`layers.${li}`,li,0),{li,on:!!L.on,audible:!!L.on&&!L.mute&&(!anySolo||L.solo)}));
     const M=patch.master;this.poly=M.poly;this.mono=M.mono===1;this.glide=M.glide;this.a4=M.a4;this.tuning=M.tuning;this.root=M.root;
     this.budget=M.budget;this.guard=M.guard===1;this.seed=M.seed|0;this.vol=Math.pow(10,M.vol/20);
     this.mods=patch.mods;this.arpP=patch.arp;
@@ -107,9 +93,7 @@ class Spectra extends AudioWorkletProcessor{
   ensureVoice(v){
     if(v.eff.length!==this.np)v.eff=new Float64Array(this.np);
     for(let li=0;li<this.layers.length;li++){
-      if(!v.L[li])v.L[li]={c:new Float64Array(MAXCAP),s:new Float64Array(MAXCAP),aL:new Float64Array(MAXCAP),aR:new Float64Array(MAXCAP),w:new Float64Array(MAXCAP),n:0,
-        R:new Float64Array(MAXCAP),A:new Float64Array(MAXCAP),PN:new Float64Array(MAXCAP),T:new Float64Array(MAXCAP),H:new Float64Array(MAXCAP),
-        hist:new Float64Array(8448),hp:0,as:null,asys:'',acc:0,lx:0.5,digit:0,spos:-1,init:false};
+      if(!v.L[li])v.L[li]=makeState(true);
     }
   }
   // ---------- modulators ----------
@@ -153,22 +137,21 @@ class Spectra extends AudioWorkletProcessor{
       // params
       const eff=v.eff;eff.set(this.base);
       if(this.routes.length){const acc=v.acc&&v.acc.length===this.np?v.acc:(v.acc=new Float64Array(this.np));acc.fill(0);
-        for(const r of this.routes)if(r.on)acc[r.i]+=r.amt*src[r.s];
+        for(const r of this.routes)if(r.on){let a=r.amt;for(const q of r.nest)a+=q.amt*src[q.s];acc[r.i]+=a*src[r.s];}
         for(let i=0;i<this.np;i++)if(this.modded[i]){const sp=this.specs[i];let nv=fromNorm(sp,toNorm(sp,this.base[i])+acc[i]);if(sp.int)nv=Math.round(nv);eff[i]=nv;}}
       // glide
       if(this.glide>0){const k=1-Math.exp(-dt*4.605/(this.glide/1000));v.pitchNow+=(v.target-v.pitchNow)*k;}else v.pitchNow=v.target;
       v.envs=[e1,e2,1];
-      for(const c of this.layers){if(!c.on)continue;const st=v.L[c.li];this.buildLayer(v,c,st,eff,dt);total+=st.n;}
+      this.curV=v;for(const c of this.layers){if(!c.on){v.L[c.li].n=0;continue;}const st=v.L[c.li];this.buildLayer(v,c,st,eff,dt,false);if(c.audible)total+=st.n;}
     }
     // budget (+ guard)
     let budget=this.budget*(this.guard?this.guardScale:1);let scale=total>budget?budget/total:1;this.lastTotal=total;this.scaleUsed=scale;
     oL.fill(0);if(oR!==oL)oR.fill(0);
     for(let vi=this.voices.length-1;vi>=0;vi--){const v=this.voices[vi];
       let alive=false;
-      for(const c of this.layers){const st=v.L[c.li];if(!c.on){st.n=0;}
-        if(scale<1&&st.n>0)st.n=Math.max(1,Math.floor(st.n*scale));
-        if(this.synth(v,c,st,oL,oR,N))alive=true;}
-      let gmax=0;for(const c of this.layers)if(c.on&&v.L[c.li].gain>gmax)gmax=v.L[c.li].gain;
+      for(const c of this.layers){const st=v.L[c.li];const nOut=c.audible?(scale<1&&st.n>0?Math.max(1,Math.floor(st.n*scale)):st.n):0;
+        if(this.synth(v,c,st,oL,oR,N,nOut))alive=true;}
+      let gmax=0;for(const c of this.layers)if(c.audible&&v.L[c.li].gain>gmax)gmax=v.L[c.li].gain;
       if(v.dying&&v.dieT>0.012)this.voices.splice(vi,1);
       else if(v.rel&&v.relT>0.004&&(gmax<1e-4||!alive))this.voices.splice(vi,1);
     }
@@ -197,7 +180,7 @@ class Spectra extends AudioWorkletProcessor{
     }
   }
   // ---------- spectrum construction ----------
-  buildLayer(v,c,st,eff,dt){
+  buildLayer(v,c,st,eff,dt,inMod){
     const R=st.R,A=st.A,PN=st.PN,H=st.H;const g=c.gp;let n=0;
     const note=c.keytrack===1?v.pitchNow:60;
     const pm=eff[c.pitch]+(c.oct*12+c.semi)+eff[c.cents]/100;
@@ -233,6 +216,13 @@ class Spectra extends AudioWorkletProcessor{
       st.acc+=sp*2;while(st.acc>=1){this.attStep(st,sysN,gv('r'));st.acc-=1;}
       const HL=st.hist.length;for(let h=1;h<=P;h++){const x=st.hist[(st.hp-1-(h-1)*win+HL*8)%HL];let ratio=h;
         if(bend>0&&sysN!=='Logistic'){ratio=h*(1+bend*0.03*lim(norm3(sysN,st.as,2)));}if(f0*ratio>fmax)break;R[n]=ratio;A[n]=Math.abs(x)*Math.pow(h,-tl)*0.8;PN[n]=0;H[n]=h;n++;}break;}
+    case 'wavetable':{const S=this.samples[c.sid];if(!S)break;const P=Math.min(Math.round(gv('parts')),S.H);const F=S.frames.length/S.H;const x=gv('pos')*(F-1);const fi=Math.floor(x),ff=x-fi,fj=Math.min(fi+1,F-1);
+      for(let h=1;h<=P;h++){if(f0*h>fmax)break;R[n]=h;A[n]=S.frames[fi*S.H+h-1]*(1-ff)+S.frames[fj*S.H+h-1]*ff;PN[n]=0;H[n]=h;n++;}break;}
+    case 'route':case 'mixer':{const srcs=c.gen==='route'?[[Math.round(gv('src'))-1,gv('gain')]]:[[Math.round(gv('srcA'))-1,gv('gainA')],[Math.round(gv('srcB'))-1,gv('gainB')]];
+      for(const [si,gdb] of srcs){const sc=this.layers[si];if(!sc||si===c.top||!sc.on)continue;const ss=v.L[si];const gg=Math.pow(10,gdb/20)*(ss.volg||0);const rr=(ss.f0||f0)/f0;
+        for(let k=0;k<ss.n&&n<MAXCAP;k++){R[n]=ss.R[k]*rr;A[n]=ss.A[k]*gg;PN[n]=ss.PN[k];H[n]=ss.H[k];n++;}}break;}
+    case 'module':{const gg=Math.pow(10,gv('gain')/20);for(let k=0;k<c.sub.length;k++){const cs=c.sub[k];const ss=st.sub[k]||(st.sub[k]=makeState(false));this.buildLayer(v,cs,ss,eff,dt,true);
+        const rr=ss.f0/f0;const ag=ss.gain*gg;for(let j=0;j<ss.n&&n<MAXCAP;j++){R[n]=ss.R[j]*rr;A[n]=ss.A[j]*ag;PN[n]=lim(ss.PN[j]+ss.pan);H[n]=ss.H[j];n++;}}break;}
     case 'sample':{const S=this.samples[c.sid];if(!S)break;const P=Math.min(Math.round(gv('parts')),S.H);const F=S.frames.length/S.H;
       if(st.spos<0||v.time<=dt*1.01)st.spos=gv('pos')*(F-1);else st.spos+=gv('scan')*dt/S.hop;
       if(g.loop===1){st.spos=((st.spos%F)+F)%F;}else st.spos=Math.max(0,Math.min(F-1,st.spos));
@@ -245,6 +235,8 @@ class Spectra extends AudioWorkletProcessor{
     let m=0;for(let k=0;k<n;k++){if(f0*R[k]<fmax&&R[k]>0){if(m!==k){R[m]=R[k];A[m]=A[k];PN[m]=PN[k];H[m]=H[k];}m++;}}
     st.n=m;
     // layer gain
+    st.volg=Math.pow(10,eff[c.vol]/20);
+    if(inMod){st.gain=st.volg;st.pan=eff[c.pan];return;}
     const env=c.env===2?(v.rel?0:1):v.envs[c.env];
     const velg=Math.pow(10,-eff[c.velsens]*(1-v.vel)/20); // velocity range in dB
     let die=v.dying?Math.max(0,1-v.dieT/0.008):1;
@@ -274,14 +266,19 @@ class Spectra extends AudioWorkletProcessor{
     case 'noisify':{const am=p('amt'),rt=p('rate');const tt=v.time*rt,ii=Math.floor(tt),ff=tt-ii;
       for(let k=0;k<n;k++){const r0=hash32(this.seed,v.id,k,ii*2+c.li*7919),r1=hash32(this.seed,v.id,k,(ii+1)*2+c.li*7919);const u=r0+(r1-r0)*ff;A[k]*=1-am+am*2*u;R[k]*=Math.pow(2,am*(u-0.5)*0.5/12);}return n;}
     case 'comb':{const fc=p('freq'),dp=p('depth'),ph=p('phase');for(let k=0;k<n;k++){A[k]*=1-dp+dp*(0.5+0.5*Math.cos(TAU*(f0*R[k]/fc+ph)));}return n;}
+    case 'sidechain':case 'resonator':{const si=Math.round(p('src'))-1;const sc=this.layers[si];if(!sc||si===c.top||!sc.on)return n;const ss=v.L[si];
+      if(f.type==='sidechain'){const eb=envBuild(ss,ss.f0||f0,ENVBUF);const d=p('depth');for(let k=0;k<n;k++)A[k]*=1-d+d*envAt(eb,f0*R[k]);return n;}
+      // resonator: this layer's spectrum is the cavity (envelope); the source layer's partials excite it
+      st.n=n;const eb=envBuild(st,f0,ENVBUF);const mx=p('mix');const rr=(ss.f0||f0)/f0;for(let k=0;k<n;k++)A[k]*=1-mx;let m=n;
+      for(let k=0;k<ss.n&&m<MAXCAP;k++){const r=ss.R[k]*rr;R[m]=r;A[m]=mx*ss.A[k]*envAt(eb,f0*r);PN[m]=ss.PN[k];H[m]=ss.H[k];m++;}return m;}
     case 'gain':{const gg=Math.pow(10,p('db')/20);for(let k=0;k<n;k++)A[k]*=gg;return n;}
     case 'ffx':{const fn=f.fn;if(!fn)return n;for(let k=0;k<n;k++){let a=0;try{a=fn(H[k],A[k],v.time,this.gtime,v.relT,f0*R[k],v.vel,v.note,(v.note-60)/60,this.curVi,this.voices.length,hash32(this.seed,v.id,c.li,k+5000),this.cx,this.cy,this.cz,this.mods.macro1.value,this.mods.macro2.value,lim,smoothNoise,frac);}catch(e){a=0;}A[k]=isFinite(a)?lim(a):0;}return n;}
     }
     return n;
   }
   // ---------- oscillator bank ----------
-  synth(v,c,st,oL,oR,N){
-    const n=st.n,prev=st.prevN||0,top=Math.max(n,prev);if(top===0)return false;
+  synth(v,c,st,oL,oR,N,nOut){
+    const n=nOut,prev=st.prevN||0,top=Math.max(n,prev);if(top===0)return false;
     const C=st.c,S=st.s,AL=st.aL,AR=st.aR,W=st.w,R=st.R,A=st.A,PN=st.PN;const g=st.gain||0,pan=st.pan||0;const f0=st.f0;const k2=TAU/this.sr;const inv=1/N;
     let alive=false;
     if(!st.init){for(let k=0;k<MAXCAP;k++){C[k]=1;S[k]=0;}st.init=true;}
@@ -299,9 +296,9 @@ class Spectra extends AudioWorkletProcessor{
   }
   post(){
     // compact spectrum report: [layer, freqHz, amp] for every sounding partial (capped)
-    let cnt=0;for(const v of this.voices)for(const c of this.layers)if(c.on)cnt+=v.L[c.li].n;cnt=Math.min(cnt,6000);
+    let cnt=0;for(const v of this.voices)for(const c of this.layers)if(c.audible)cnt+=v.L[c.li].n;cnt=Math.min(cnt,6000);
     const buf=new Float32Array(cnt*3);let j=0;
-    outer:for(const v of this.voices)for(const c of this.layers){if(!c.on)continue;const st=v.L[c.li];for(let k=0;k<st.n;k++){if(j>=cnt*3)break outer;buf[j++]=c.li;buf[j++]=st.f0*st.R[k];buf[j++]=Math.abs(st.A[k]*st.gain);}}
+    outer:for(const v of this.voices)for(const c of this.layers){if(!c.audible)continue;const st=v.L[c.li];for(let k=0;k<st.n;k++){if(j>=cnt*3)break outer;buf[j++]=c.li;buf[j++]=st.f0*st.R[k];buf[j++]=Math.abs(st.A[k]*st.gain);}}
     const nv=this.voices[this.voices.length-1];let mv=null,sv=null;
     if(nv){mv={};for(const r of this.routes)mv[r.i]=nv.eff[r.i];sv=Array.from(nv.src||[]);}
     else{sv=Array.from(this.srcNow||[]);}

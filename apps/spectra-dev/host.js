@@ -82,6 +82,29 @@ async function renderOffline(patch,events,dur,opts){
   await ctx.audioWorklet.addModule(workletURL());
   const ev=events.map(e=>Object.assign({},e,{f:Math.round(e.t*sr/128)*128}));
   const node=new AudioWorkletNode(ctx,'spectra',{numberOfInputs:0,outputChannelCount:[2],processorOptions:{patch:JSON.parse(JSON.stringify(patch)),events:ev,report:false,samples:opts.samples,rawDistort:opts.rawDistort,simLoad:opts.simLoad}});
-  if(opts.raw)node.connect(ctx.destination);else buildFX(ctx,node,patch,null);
+  let G=null;if(opts.raw)node.connect(ctx.destination);else G=buildFX(ctx,node,patch,null);
+  const fm=new FxMod(patch,sr);if(G&&fm.routes.length){const step=1024;for(let f=step;f<ctx.length;f+=step){const t=f/sr;ctx.suspend(t).then(()=>{fm.advanceTo(Math.floor(f/128));const o=fm.apply();for(const k in o)updateFX(ctx,G,k,o[k]);ctx.resume();});}}
   const b=await ctx.startRendering();return {L:b.getChannelData(0),R:b.getChannelData(1),sr};
+}
+// ---- wavetable import: consecutive single-cycle frames (default 2048 samples) -> harmonic magnitudes ----
+function analyzeWavetable(buf,frame,H){
+  const len=buf.length;const x=new Float32Array(len);for(let ch=0;ch<buf.numberOfChannels;ch++){const d=buf.getChannelData(ch);for(let i=0;i<len;i++)x[i]+=d[i]/buf.numberOfChannels;}
+  let N=frame||2048;if(len<N)N=len;const F=Math.max(1,Math.floor(len/N));H=Math.min(H||256,N>>1);const frames=new Float32Array(F*H);
+  for(let f=0;f<F;f++){const s=f*N;for(let h=1;h<=H;h++){let re=0,im=0;const om=2*Math.PI*h/N;for(let i=0;i<N;i++){re+=x[s+i]*Math.cos(om*i);im-=x[s+i]*Math.sin(om*i);}frames[f*H+h-1]=2*Math.hypot(re,im)/N;}}
+  let mx=0;for(const v of frames)if(v>mx)mx=v;if(mx>0)for(let i=0;i<frames.length;i++)frames[i]*=0.8/mx;
+  return {f0:0,H,hop:0,frames,F,N};
+}
+// ---- master-FX modulation by global sources (same math as the engine's global modulators, block-synchronous) ----
+class FxMod{
+  constructor(patch,sr){this.p=patch;this.sr=sr;this.b=0;this.ph=[0,0];this.sys='';this.cs=null;this.acc=0;this.vals=new Float64Array(MOD_SOURCES.length);this.routes=(patch.routes||[]).filter(r=>/^fx\./.test(r.tgt)&&r.on!==0&&GLOBAL_SOURCES.includes(r.src));}
+  advanceTo(block){const M=this.p.mods,dt=128/this.sr,seed=this.p.master.seed|0;
+    while(this.b<block){this.b++;for(let k=0;k<2;k++)this.ph[k]+=M['lfo'+(k+1)].rate*dt;
+      const cs=CHAOS_P.system.opts[M.chaos.system];if(cs!==this.sys){this.sys=cs;this.cs=Float64Array.from(SYS[cs].ic);for(let i=0;i<2000;i++)rk4(SYS[cs],this.cs);}
+      this.acc+=M.chaos.speed*2;while(this.acc>=1){rk4(SYS[cs],this.cs);this.acc-=1;}}
+    const v=this.vals;const lfo=(P,ph,k)=>{const f=ph-Math.floor(ph);switch(P.shape){case 0:return Math.sin(2*Math.PI*f);case 1:return 1-4*Math.abs(f-0.5);case 2:return 2*f-1;case 3:return f<0.5?1:-1;default:return hash32(seed+k*31,Math.floor(ph),5,5)*2-1;}};
+    v[2]=lfo(M.lfo1,this.ph[0],0);v[3]=lfo(M.lfo2,this.ph[1],1);v[4]=this.cs?lim(norm3(this.sys,this.cs,M.chaos.axis)):0;v[6]=smoothNoise(this.b*dt*M.noise.rate,seed+17);v[12]=M.macro1.value;v[13]=M.macro2.value;return v;}
+  // effective FX params for the current source values
+  apply(){const out={};const acc={};for(const r of this.routes){acc[r.tgt]=(acc[r.tgt]||0)+r.amt*this.vals[MOD_SOURCES.indexOf(r.src)];}
+    for(const path in acc){const [,k,pn]=path.split('.');const spec=AFX[k]&&AFX[k].p[pn];if(!spec||!this.p.fx[k].on)continue;if(!out[k])out[k]=Object.assign({},this.p.fx[k]);out[k][pn]=fromNorm(spec,toNorm(spec,this.p.fx[k][pn])+acc[path]);}
+    return out;}
 }
