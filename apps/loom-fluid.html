@@ -120,6 +120,11 @@ const PARAMS = [
  ['yaw','Turn','Render',-180,180,5,20],
  ['pitch','Tilt','Render',-90,90,5,15],
  ['spin','Auto-turn','Render',-2,2,0.05,0],
+ // Silk (after ChatGPT's SILK): threads that ride the fluid. Appended last so every other control keeps its Flow path.
+ ['silk','Silk threads','Fluid',0,3,0.05,1.2],
+ ['thread','Thread length (s of flow)','Fluid',0.02,1,0.01,0.15],
+ ['persist','Silk persistence','Fluid',0,0.98,0.01,0.88],
+ ['silkn','Silk count (thousands)','Fluid',4,30,1,18],
 ];
 const VIEWS = ['Slingshot','Chain','Gas','Terraces','Phase','Chemistry','Euler','Weave','Fluid'];
 const COLORS = ['Species','Terrace','Surprisal','Speed','Voltage','Pressure','Impact','Swirl','Vorticity'];
@@ -550,16 +555,47 @@ function normCol(c){const m=Math.max(c[0],c[1],c[2],1);return[c[0]/m,c[1]/m,c[2]
 // log curve (the field is intermittent: median |ω| ≈ 0.1 rms, cores ≈ 5 rms; log keeps the weak filaments visible, full at 3 rms);
 // overall brightness rises with the fluid's strength (rms ω) but never falls below 35% of the glow setting.
 function backdrop(sim,W,H,bw,bh,out){out.fill(0);const P=sim.P,fl=sim.fl;if(!fl||!(P.glow>0))return 0;
- const mp=viewMap(sim,W,H),cm=P.color2&&P.colorMix>0?P.colorMix:0,k=0.42*P.glow*(1-0.3*mp.wF)*(0.35+0.65*Math.tanh(fl.wrms/WREF));
+ const mp=viewMap(sim,W,H),cm=P.color2&&P.colorMix>0?P.colorMix:0,k=0.75*P.glow*(1+0.8*mp.wF)*(0.35+0.65*Math.tanh(fl.wrms/WREF));
  const lut=[];for(let b=0;b<=32;b++){const t=b/32;let c=normCol(palColor(P.palette,t));if(cm>0){const d=normCol(palColor(P.palette2,t));c=[c[0]+(d[0]-c[0])*cm,c[1]+(d[1]-c[1])*cm,c[2]+(d[2]-c[2])*cm];}lut.push(c);}
  let s=0;
  for(let j=0;j<bh;j++)for(let i=0;i<bw;i++){const wv=screenW(fl,mp,W,H,(i+0.5)*W/bw,(j+0.5)*H/bh),a=Math.min(1,Math.log1p(Math.abs(wv)/0.05)/4.1);if(!isFinite(a))continue;
   const t=wv>=0?0.5+0.45*a:0.5-0.45*a,c=lut[Math.round(t*32)],I=k*a*(1-bdOut*mp.wA),o=(j*bw+i)*3;out[o]=Math.min(1,c[0]*I);out[o+1]=Math.min(1,c[1]*I);out[o+2]=Math.min(1,c[2]*I);s+=I;}
  return s/(bw*bh);}
+// ---------- SILK: thousands of threads riding the fluid (after ChatGPT's SILK) ----------
+// Each thread is a point in the fluid's periodic box, carried by the fluid's own velocity (RK2, the same field the
+// machine feels) and drawn as a stroke from where the flow would have put it `thread` seconds earlier to where it is
+// now — so stroke direction and length are the local velocity. Threads live a random span then are reborn at a
+// seeded random spot. Screen map: the backdrop's (cover the screen; follow the Fluid view's own framing there).
+// Colour: White, or by spin — sign of ω picks a palette end, as in the backdrop.
+function silkStep(sim,W,H,buf,silkCol){const P=sim.P,fl=sim.fl;if(!fl||!(P.silk>0))return 0;
+ const n=Math.round(P.silkn*1000);let s=sim.silk;
+ if(!s||s.n!==n){const r=rng((P.seed|0)*7919+3),x=new Float32Array(n),y=new Float32Array(n),age=new Float32Array(n),life=new Float32Array(n);
+  for(let i=0;i<n;i++){x[i]=(r()-0.5)*fl.L;y[i]=(r()-0.5)*fl.L;life[i]=1.5+3*r();age[i]=life[i]*r();}s=sim.silk={n,x,y,age,life,r};}
+ const mp=viewMap(sim,W,H),L=fl.L,h=L/2,dt=P.dt*P.sub,T=P.thread,wA=mp.wA,lim=0.3*Math.max(W,H);
+ const toS=(px,py,o)=>{let sx=W/2+px/mp.q,sy=H/2-py/mp.q;
+  if(wA>0){const X=(px-mp.M[0])/mp.D[0],Y=(py-mp.M[1])/mp.D[1],x1=X*mp.cy+mp.Z*mp.sy,y1=Y*mp.cp-(-X*mp.sy+mp.Z*mp.cy)*mp.sp;sx+=(W/2+x1*mp.sc-sx)*wA;sy+=(H/2-y1*mp.sc-sy)*wA;}
+  o[0]=sx;o[1]=sy;};
+ // brightness follows speed (SILK's rule): fast streams glow, slow water stays dark — that contrast is the combed look
+ const a=[0,0],b=[0,0],k=0.5*W*H/(n*40),F=fl.wd||fl.w,inv=1/Math.max(fl.wrms,1e-9),uref=Math.max(0.05,0.35*fl.umax);
+ let lut=null;if(silkCol==='Spin'){lut=[];for(let i=0;i<=32;i++)lut.push(normCol(palColor(P.palette,i/32)));}
+ for(let i=0;i<n;i++){let x=s.x[i],y=s.y[i];
+  const u1=fluidSample(fl,fl.ux,x,y),v1=fluidSample(fl,fl.uy,x,y),mx=x+0.5*dt*u1,my=y+0.5*dt*v1;
+  let u=fluidSample(fl,fl.ux,mx,my),v=fluidSample(fl,fl.uy,mx,my);if(!isFinite(u+v)){u=0;v=0;}
+  x+=dt*u;y+=dt*v;x-=L*Math.floor((x+h)/L);y-=L*Math.floor((y+h)/L);s.x[i]=x;s.y[i]=y;
+  s.age[i]+=dt;if(s.age[i]>s.life[i]){s.x[i]=(s.r()-0.5)*L;s.y[i]=(s.r()-0.5)*L;s.age[i]=0;s.life[i]=1.5+3*s.r();continue;}
+  // fade in/out over the thread's life so births and deaths don't pop
+  const lf=s.age[i]/s.life[i],fade=Math.min(1,4*lf,4*(1-lf)),sp=Math.hypot(u,v)/uref,lit=0.15+0.85*Math.min(1,sp*sp);
+  toS(x,y,a);toS(x-T*u,y-T*v,b);const dx=a[0]-b[0],dy=a[1]-b[1],len=Math.hypot(dx,dy);if(len>lim)continue;   // stroke split by the box's wrap: skip
+  let cr=1,cg=1,cb=1;if(lut){const wv=fluidSample(fl,F,x,y)*inv,t2=wv>=0?0.5+0.45*Math.tanh(0.8*wv):0.5-0.45*Math.tanh(-0.8*wv),c=lut[Math.round(t2*32)];cr=c[0];cg=c[1];cb=c[2];}
+  // a crisp one-pixel hairline (nearest pixel, like SILK), not a soft splat
+  const m=Math.max(1,Math.min(48,Math.ceil(len))),w=k*fade*lit/(m===1?2:1)*Math.min(1,m/6+0.4);
+  for(let j=0;j<=m;j++){const ix=Math.round(b[0]+dx*j/m),iy=Math.round(b[1]+dy*j/m);if(ix<0||iy<0||ix>=W||iy>=H)continue;
+   const o=(iy*W+ix)*3;buf[o]+=cr*w;buf[o+1]+=cg*w;buf[o+2]+=cb*w;}}
+ return n;}
 // ---------- FLOW: every control drifts forever on its own slow, never-repeating path ----------
 // Each control: three sines at incommensurate ratios (1, φ, 1+√2) with its own period (25 s to 4 min).
 // Values fold back off the range ends instead of clamping, so nothing ever parks at a limit.
-const FLOWBAND={glow:[0.6,2.2],visc:[0.0004,0.012],drag:[0.04,0.35],fade:[0.006,0.04],bright:[0.7,1.5],zoom:[0.75,1.5],pitch:[-40,40],spin:[-0.5,0.5],sub:[3,10],dt:[0.002,0.006],swarm:[1200,3000]};
+const FLOWBAND={silk:[0.8,2.4],thread:[0.06,0.35],persist:[0.6,0.95],glow:[0.6,2.2],visc:[0.0004,0.012],drag:[0.04,0.35],fade:[0.006,0.04],bright:[0.7,1.5],zoom:[0.75,1.5],pitch:[-40,40],spin:[-0.5,0.5],sub:[3,10],dt:[0.002,0.006],swarm:[1200,3000]};
 // Flow's view draw: the Fluid view counts twice
 const FLOWVIEWS=VIEWS.concat(['Fluid']);
 function fold(v,lo,hi){const w=hi-lo;if(w<=0)return lo;let t=(v-lo)/w;t=t-2*Math.floor(t/2);return lo+w*(t>1?2-t:t);}
@@ -575,7 +611,7 @@ function respawn(sim,frac,src){const P=sim.P,s=sim.s,N=sim.N,r=sim.r;const n=Mat
   for(let k=0;k<S;k++)if(k!==11&&k!==12)s[o+k]=s[l+k];s[o]+=sp*gauss(r);s[o+2]+=0.02*sp*gauss(r);s[o+4]+=0.02*sp*gauss(r);
   if(r()<0.25){s[o]=P.theta0*Math.PI/180+Math.max(P.spread,0.05)*Math.PI/180*gauss(r);s[o+1]=0;}}}
 function makeFlow(seed,P){const r=rng(seed*104729+7),ch={};
- for(const q of PARAMS){const id=q[0];if(id==='yaw'||id==='fres')continue;const per=Math.exp(Math.log(1500)+r()*(Math.log(14400)-Math.log(1500)));
+ for(const q of PARAMS){const id=q[0];if(id==='yaw'||id==='fres'||id==='silkn')continue;const per=Math.exp(Math.log(1500)+r()*(Math.log(14400)-Math.log(1500)));
   const band=FLOWBAND[id];ch[id]={f:1/per,ph:[r()*6.2832,r()*6.2832,r()*6.2832],
    lo:band?band[0]:q[3],hi:band?band[1]:q[4],centre:band?(band[0]+band[1])/2:P[id],span:band?(band[1]-band[0])/2:0.35*(q[4]-q[3]),int:q[5]>=1,band:!!band};ch[id].target=ch[id].centre;}
  // reach widens every drift (1 = near the home values, up to the whole range); leaps move a third of the home values somewhere new now and then
@@ -607,7 +643,7 @@ function flowStep(fl,P,sim){const sp=fl.speed;fl.t+=sp;
  if(!P.color2&&fl.ct>fl.cHold){P.color2=COLORS[Math.floor(fl.r()*COLORS.length)];let pp;do{pp=pk[Math.floor(fl.r()*pk.length)];}while(pp===P.palette&&P.color2===P.color);P.palette2=pp;P.colorMix=0;fl.ct=0;fl.cTrans=240+fl.r()*360;}
  if(P.color2){P.colorMix=smooth(fl.ct/fl.cTrans);if(fl.ct>=fl.cTrans){P.color=P.color2;P.palette=P.palette2;P.color2=null;P.colorMix=0;fl.ct=0;fl.cHold=300+fl.r()*1200;}}
 }
-if(typeof module!=='undefined')module.exports={fluidRegrid,backdrop,viewMap,TRIFAIL,makeFluid,fluidStep,fluidRun,fluidJob,makeFlow,flowStep,respawn,setActive,fold,relaunch,exposure,makeEvolver,evolveStep,initNorm,PARAMS,VIEWS,COLORS,PALETTES,defaults,makeSim,frame,cardano,pwl,wey,S,AX};
+if(typeof module!=='undefined')module.exports={silkStep,fluidRegrid,backdrop,viewMap,TRIFAIL,makeFluid,fluidStep,fluidRun,fluidJob,makeFlow,flowStep,respawn,setActive,fold,relaunch,exposure,makeEvolver,evolveStep,initNorm,PARAMS,VIEWS,COLORS,PALETTES,defaults,makeSim,frame,cardano,pwl,wey,S,AX};
 /*ENGINE_END*/
 
 (function(){
@@ -615,9 +651,11 @@ const cv=document.getElementById('c'),ctx=cv.getContext('2d');
 let panelOpen=false,P=defaults(),sim,W,H,acc,img,running=true,flowing=true,speed=1,reach=1.4,leaps=true,fl=null,gain=1,fc=0;
 const LUT=new Uint8ClampedArray(4096);for(let i=0;i<4096;i++)LUT[i]=255*(1-Math.exp(-i/512));
 const INIT=new Set(['swarm','theta0','spread','seed']);
-let show='Both';
+let SW=2,SH=2,SLUT=new Uint8Array(2048);for(let i=0;i<2048;i++)SLUT[i]=Math.round(255*Math.pow(1-Math.exp(-i/256),0.62));
+let show='Both',silkCol='White',silkAcc=null,silkGain=1,silkC=document.createElement('canvas'),sctx=silkC.getContext('2d'),silkImg;
 let ink=document.createElement('canvas'),ictx=ink.getContext('2d'),bdc=document.createElement('canvas'),bctx=bdc.getContext('2d'),bdImg,bdBuf,BW,BH;
 function size(){let d=Math.min(window.devicePixelRatio||1,1.5);const cw=cv.clientWidth,ch=cv.clientHeight;if(cw*ch*d*d>1.3e6)d=Math.sqrt(1.3e6/(cw*ch));W=Math.round(cw*d);H=Math.round(ch*d);cv.width=W;cv.height=H;acc=new Float32Array(W*H*3);img=ctx.createImageData(W,H);ink.width=W;ink.height=H;
+ {const c=Math.min(1,Math.sqrt(420000/(W*H)));SW=Math.max(2,Math.round(W*c));SH=Math.max(2,Math.round(H*c));}silkAcc=new Float32Array(SW*SH*3);silkC.width=SW;silkC.height=SH;silkImg=sctx.createImageData(SW,SH);
  sizeBd();}
 function sizeBd(){const f=show==='Fluid'?3:6;BW=Math.ceil(W/f);BH=Math.ceil(H/f);bdc.width=BW;bdc.height=BH;bdImg=bctx.createImageData(BW,BH);bdBuf=new Float32Array(BW*BH*3);}
 // The fluid steps in a Web Worker, two frames behind the machine (the engine's own order), so it runs alongside the particles.
@@ -652,9 +690,16 @@ function tickBody(){
   const d=img.data,G=512*gain;for(let i=0,j=0;i<acc.length;i+=3,j+=4){
    let v=acc[i]*G;d[j]=LUT[v>4095?4095:v|0];v=acc[i+1]*G;d[j+1]=LUT[v>4095?4095:v|0];v=acc[i+2]*G;d[j+2]=LUT[v>4095?4095:v|0];d[j+3]=255;}
   ictx.putImageData(img,0,0);
-  if(show==='Machine')bdBuf.fill(0);else backdrop(sim,W,H,BW,BH,bdBuf);{const e=bdImg.data;for(let i=0,j=0;i<bdBuf.length;i+=3,j+=4){e[j]=255*bdBuf[i];e[j+1]=255*bdBuf[i+1];e[j+2]=255*bdBuf[i+2];e[j+3]=255;}}
+  if(show==='Machine'||show==='Silk')bdBuf.fill(0);else backdrop(sim,W,H,BW,BH,bdBuf);{const e=bdImg.data;for(let i=0,j=0;i<bdBuf.length;i+=3,j+=4){e[j]=255*bdBuf[i];e[j+1]=255*bdBuf[i+1];e[j+2]=255*bdBuf[i+2];e[j+3]=255;}}
   bctx.putImageData(bdImg,0,0);ctx.globalCompositeOperation='source-over';ctx.imageSmoothingEnabled=true;ctx.drawImage(bdc,0,0,W,H);
-  if(show!=='Fluid'){ctx.globalCompositeOperation='screen';ctx.drawImage(ink,0,0);ctx.globalCompositeOperation='source-over';}
+  if(show==='Both'||show==='Machine'){ctx.globalCompositeOperation='screen';ctx.drawImage(ink,0,0);ctx.globalCompositeOperation='source-over';}
+  // silk: own buffer, own persistence and exposure (97th percentile of lit pixels → 0.8), screen-blended on top
+  if(show!=='Machine'&&P.silk>0&&silkAcc){const pk=Math.max(0,Math.min(0.98,P.persist));for(let i=0;i<silkAcc.length;i++)silkAcc[i]*=pk;
+   silkStep(sim,SW,SH,silkAcc,silkCol);
+   if(fc%10===1){const v=[];for(let i=0;i<silkAcc.length;i+=29)if(silkAcc[i]>1e-6)v.push(silkAcc[i]);v.sort((x,y)=>x-y);const tg=v.length?0.55/v[Math.floor(0.97*(v.length-1))]:1;silkGain+=(isFinite(tg)?tg-silkGain:0)*(fc<30?1:0.2);}
+   const d2=silkImg.data,g=256*silkGain*P.silk/1.2; /* exposure finds the level; Silk threads scales it, so the setting really brightens/dims */
+   for(let i=0,j=0;i<silkAcc.length;i+=3,j+=4){let v=g*silkAcc[i];d2[j]=SLUT[v>2047?2047:v|0];v=g*silkAcc[i+1];d2[j+1]=SLUT[v>2047?2047:v|0];v=g*silkAcc[i+2];d2[j+2]=SLUT[v>2047?2047:v|0];d2[j+3]=255;}
+   sctx.putImageData(silkImg,0,0);if(show==='Silk'){ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);}ctx.globalCompositeOperation='screen';ctx.imageSmoothingEnabled=true;ctx.drawImage(silkC,0,0,W,H);ctx.globalCompositeOperation='source-over';}
  }
 }
 // ---------- controls ----------
@@ -703,7 +748,8 @@ function build(){
  syncs.push(chipRow('Preset',Object.keys(PRESETS),()=>null,n=>{const pr=Object.assign(defaults(),PRESETS[n]);
   if(flowing){for(const q of PARAMS){const id=q[0];if(fl.ch[id]&&q[2]!=='Render')fl.ch[id].centre=pr[id];}goView(pr.view);goLook(pr.color,pr.palette);}
   else{P=pr;reset();}}));
- syncs.push(chipRow('Show',['Both','Fluid','Machine'],()=>show,n=>{show=n;sizeBd();}));
+ syncs.push(chipRow('Show',['Both','Fluid','Silk','Machine'],()=>show,n=>{show=n;sizeBd();}));
+ syncs.push(chipRow('Silk colour',['White','Spin'],()=>silkCol,n=>{silkCol=n;}));
  syncs.push(chipRow('View',VIEWS,()=>P.view2&&P.viewMix>0.5?P.view2:P.view,n=>goView(n)));
  syncs.push(chipRow('Colour by',COLORS,()=>P.color2&&P.colorMix>0.5?P.color2:P.color,n=>goLook(n,P.palette2||P.palette)));
  syncs.push(chipRow('Palette',Object.keys(PALETTES),()=>P.color2&&P.colorMix>0.5?P.palette2:P.palette,n=>goLook(P.color2||P.color,n)));
@@ -725,7 +771,7 @@ document.getElementById('hide').onclick=()=>{wrap.classList.remove('open');gear.
 build();size();startWorker();
 {const m=/^#seed-(\d+)$/.exec(location.hash);P.seed=m?+m[1]:1+Math.floor(Math.random()*9973);}
 reset();newFlow(P.seed);sync();
-window.__loom={fluidFallback,setShow(n){show=n;sizeBd();},get sim(){return sim},get P(){return P},get mode(){return mode},get flow(){return fl}};
+window.__loom={setSilkCol(n){silkCol=n;},get silkAcc(){return silkAcc},fluidFallback,setShow(n){show=n;sizeBd();},get sim(){return sim},get P(){return P},get mode(){return mode},get flow(){return fl}};
 let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{const w=W,h=H;size();if(W!==w||H!==h)gain=1;},200);});
 requestAnimationFrame(tick);
 })();
