@@ -34,3 +34,9 @@ Changes (drawing only; physics untouched, colcheck still 8/8):
 - Chamber views ease face-on under Flow, as the Fluid view did. Defaults: bubble life 6 s, strand 0.7 s, palette Ice,
   tracks push the liquid ×1 (was 0.25).
 Headless: 26 fps (21.5 before skipping strands too faint to see), no errors, min brightness 0.018.
+
+## Pace (2026-12-05, "It's very fast")
+The chamber and the liquid used P.dt·P.sub per frame, which Flow drifts across 0.006–0.06 (10×). They now advance a steady
+0.024·pace per frame. New control: Pace (default 0.3; Flow leaves it alone).
+Measured on-screen speed (tools/loom-fluid/pace.js), track advance per frame: default 116 → 39 mm. Across Flow's extremes
+29–271 mm before vs 31–39 mm now. Collisions per 300 frames 15 → 6. Pace 0.1 → 1.0 changes track speed 14 → 116 mm/frame.

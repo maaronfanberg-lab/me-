@@ -91,6 +91,7 @@ const PARAMS = [
  ['yaw','Turn','Render',-180,180,5,20],
  ['pitch','Tilt','Render',-90,90,5,15],
  ['spin','Auto-turn','Render',-2,2,0.05,0],
+ ['pace','Pace (chamber + liquid)','Collider',0.05,1.5,0.05,0.3],
  ['crate','Collisions per second','Collider',0,8,0.1,2.5],
  ['cm','Machine light speed c','Collider',1,20,0.5,4],
  ['escale','Energy scale (GeV per unit)','Collider',0.05,10,0.05,1],
@@ -595,9 +596,11 @@ function frame(sim,W,H,splat,splatB){
  const rb=robust(sim);if(rb)for(let d=0;d<3;d++){sim.mean[d]+=aC*(rb[0][d]-sim.mean[d]);const g=rb[1][d]>sim.sd[d]?(lost?1:0.25):al;sim.sd[d]+=g*(rb[1][d]-sim.sd[d]);}
  sim.onScreen=tot?onS/tot:1; sim.occ=occN/1024;
  if(mix>0){const r2=robust(sim,P.view2);if(r2)for(let d=0;d<3;d++){sim.mean2[d]+=aC*(r2[0][d]-sim.mean2[d]);const g=r2[1][d]>sim.sd2[d]?(lost?1:0.25):al;sim.sd2[d]+=g*(r2[1][d]-sim.sd2[d]);}}
- collStep(sim,P.dt*P.sub);
+ // the chamber and the liquid advance a steady 0.024·pace per frame: Flow's drift of steps/time-step no longer speeds them up
+ const dtC=0.024*P.pace;
+ collStep(sim,dtC);
  if(wD+wS>0)collDraw(sim,(X,Y,Z,o)=>{const x1=X*cy+Z*sy,z1=-X*sy+Z*cy,y1=Y*cpt-z1*spt;o[0]=W/2+x1*sc;o[1]=H/2-y1*sc;},wD,wS,splatB||splat);   // bubbles: own layer if given (a snapshot, no trails)
- fluidLaunch(sim,P.dt*P.sub);
+ fluidLaunch(sim,dtC);
  sim.frame++;
 }
 // Exposure: a camera setting, not the data. Gain puts the 97th-percentile lit channel at 1.1 (≈67%); denser spots clip to white.
@@ -701,7 +704,7 @@ function respawn(sim,frac,src){const P=sim.P,s=sim.s,N=sim.N,r=sim.r;const n=Mat
   for(let k=0;k<S;k++)if(k!==11&&k!==12)s[o+k]=s[l+k];s[o]+=sp*gauss(r);s[o+2]+=0.02*sp*gauss(r);s[o+4]+=0.02*sp*gauss(r);
   if(r()<0.25){s[o]=P.theta0*Math.PI/180+Math.max(P.spread,0.05)*Math.PI/180*gauss(r);s[o+1]=0;}}}
 function makeFlow(seed,P){const r=rng(seed*104729+7),ch={};
- for(const q of PARAMS){const id=q[0];if(id==='yaw'||id==='fres'||id==='silkn')continue;const per=Math.exp(Math.log(1500)+r()*(Math.log(14400)-Math.log(1500)));
+ for(const q of PARAMS){const id=q[0];if(id==='yaw'||id==='fres'||id==='silkn'||id==='pace')continue;   /* pace stays where it is set */ const per=Math.exp(Math.log(1500)+r()*(Math.log(14400)-Math.log(1500)));
   const band=FLOWBAND[id];ch[id]={f:1/per,ph:[r()*6.2832,r()*6.2832,r()*6.2832],
    lo:band?band[0]:q[3],hi:band?band[1]:q[4],centre:band?(band[0]+band[1])/2:P[id],span:band?(band[1]-band[0])/2:0.35*(q[4]-q[3]),int:q[5]>=1,band:!!band};ch[id].target=ch[id].centre;}
  // reach widens every drift (1 = near the home values, up to the whole range); leaps move a third of the home values somewhere new now and then
