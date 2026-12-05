@@ -98,7 +98,8 @@ const PARAMS = [
  ['Bt','Magnetic field B (T)','Collider',0,8,0.1,2],
  ['rho','Liquid density (g/cm³)','Collider',0.05,2,0.05,1.5],
  ['csp','Slow motion: light speed (m/s)','Collider',1,30,0.5,6],
- ['blife','Bubble life (s)','Collider',0.3,10,0.1,1.2],
+ ['blife','Bubble life (s)','Collider',0.3,10,0.1,6],
+ ['strand','Strand length (s of flow)','Collider',0.05,1.5,0.05,0.7],
  ['push','Tracks stir the liquid','Collider',0,5,0.1,1],
 ];
 // The fluid is not drawn in this app (backdrop, silk and the Fluid view removed 2026-12-04 at Alex's request);
@@ -121,7 +122,7 @@ const PALETTES = {
  Bone:[[30,26,22],[90,80,70],[160,150,135],[215,205,190],[250,246,238]],
  Venom:[[5,20,5],[40,110,20],[160,220,40],[240,120,200],[255,240,255]],
 };
-function defaults(){const P={};for(const r of PARAMS)P[r[0]]=r[6];P.view='Detector';P.color='Energy';P.palette='Ember';P.seed=1;P.pend='Striker';return P;}
+function defaults(){const P={};for(const r of PARAMS)P[r[0]]=r[6];P.view='Detector';P.color='Energy';P.palette='Ice';P.seed=1;P.pend='Striker';return P;}
 function cardano(n){const r=Math.sqrt(n*n+8);return Math.cbrt(n+r)+Math.cbrt(n-r);}
 function pwl(x,w,mb){const s=x<0?-1:1,a=Math.abs(x);let j=Math.floor(a/w);if(j>400)j=400;
  const n1=Math.ceil(j/2),n2=j-n1;return s*(n1*w+n2*w*mb+(a-j*w)*((j%2===0)?1:mb));}
@@ -259,11 +260,27 @@ function collStep(sim,dtF){const P=sim.P;let C=sim.col;if(!C)C=sim.col=makeColli
   if(fl){const u1=fluidSample(fl,fl.ux,C.bx[b],C.by[b]),v1=fluidSample(fl,fl.uy,C.bx[b],C.by[b]);const mx=C.bx[b]+0.5*dtF*u1,my=C.by[b]+0.5*dtF*v1;
    const u2=fluidSample(fl,fl.ux,mx,my),v2=fluidSample(fl,fl.uy,mx,my);if(isFinite(u2+v2)){C.bx[b]+=dtF*u2;C.by[b]+=dtF*v2;}}
   if(Math.abs(C.bx[b])>h||Math.abs(C.by[b])>h)C.ba[b]=1e9;}}
-// draw the bubbles in the Detector (end-on) or Shower (side) framing, blended by view weight, with the swarm's projection
-function collDraw(sim,proj,wD,wS,splat){const C=sim.col;if(!C||wD+wS<=0)return;const P=sim.P,s0=2*P.Rd/6,w=wD+wS,fd=wD/w,fs=wS/w;
- const k=0.6*w*sim.N*P.sub/3000;let lut=[];for(let i=0;i<=32;i++)lut.push(palColor(P.palette,0.2+0.8*i/32));
- for(let b=0;b<C.bn;b++){const a=C.ba[b];if(a>P.blife)continue;const X=(fd*C.bx[b]+fs*C.bz[b])/s0,Y=C.by[b]/s0,Z=(fd*C.bz[b]+fs*C.bx[b])/s0;
-  const e=k*(1-a/P.blife),c=lut[Math.round(C.bt[b]*32)];proj(X,Y,Z,c[0]*e,c[1]*e,c[2]*e,splat);}}
+// draw the bubbles as strands (after ChatGPT's SILK): each bubble is a fine stroke from where the liquid had it `strand` seconds
+// ago to where it is now, so fresh tracks read as brushed strands and drifting bubbles comb into silk along the currents.
+// Brightness follows the liquid's speed there (SILK's rule) and fades with the bubble's age; colour follows the momentum of the
+// particle that made it. Detector = end-on, Shower = side-on, blended by view weight, with the swarm's own projection.
+const NSEG=4;
+function collDraw(sim,toS,wD,wS,splat){const C=sim.col;if(!C||wD+wS<=0)return;const P=sim.P,fl=sim.fl,s0=2*P.Rd/6,h=P.Rd,w=wD+wS,fd=wD/w,fs=wS/w,T=P.strand;
+ const k=0.35*w*sim.N*P.sub/3000,uref=fl?Math.max(0.05,0.35*fl.umax):1;let lut=[];for(let i=0;i<=32;i++)lut.push(palColor(P.palette,0.15+0.85*i/32));
+ const a0=[0,0],a1=[0,0];
+ for(let b=0;b<C.bn;b++){const a=C.ba[b];if(a>P.blife)continue;const x=C.bx[b],y=C.by[b],z=C.bz[b];let u=0,v=0;
+  if(fl){u=fluidSample(fl,fl.ux,x,y);v=fluidSample(fl,fl.uy,x,y);if(!isFinite(u+v)){u=0;v=0;}}
+  const sp=Math.hypot(u,v)/uref,lit=0.25+0.75*Math.min(1,sp*sp),lf=a/P.blife,c=lut[Math.round(C.bt[b]*32)];
+  // fade near the chamber wall so strands don't end in a hard rectangle
+  const wall=Math.min(1,(h-Math.max(Math.abs(x),Math.abs(y)))/(0.12*h));if(wall<=0)continue;
+  const e=k*lit*wall*Math.pow(Math.min(1,lf/0.45),1.6)*(1-lf);   // a strand brightens as the liquid bends it: raw radial bursts stay dim
+  if(e<0.04*k)continue;   // too faint to see: skip the tracing
+  // the strand: traced back along the flow in NSEG steps (a short streamline), so it curves with the current
+  let px=x,py=y;toS((fd*px+fs*z)/s0,py/s0,(fd*z+fs*px)/s0,a1);
+  for(let sg=0;sg<NSEG;sg++){let uu=u,vv=v;if(sg>0&&fl){uu=fluidSample(fl,fl.ux,px,py);vv=fluidSample(fl,fl.uy,px,py);if(!isFinite(uu+vv))break;}
+   px-=uu*T/NSEG;py-=vv*T/NSEG;toS((fd*px+fs*z)/s0,py/s0,(fd*z+fs*px)/s0,a0);
+   const dx=a1[0]-a0[0],dy=a1[1]-a0[1],m=Math.max(1,Math.min(24,Math.ceil(Math.hypot(dx,dy)))),ee=e*(1-sg/NSEG)/Math.sqrt(m);   // tapering tail
+   for(let j=0;j<m;j++)splat(a1[0]-dx*j/m,a1[1]-dy*j/m,c[0]*ee,c[1]*ee,c[2]*ee,1);a1[0]=a0[0];a1[1]=a0[1];}}}
 // ---------- FLUID: 2D Navier–Stokes in vorticity form, pseudo-spectral on a periodic box ----------
 // ∂ω/∂t + u·∇ω = ν∇²ω − αω + F,  ∇²ψ = −ω,  u = ∂ψ/∂y, v = −∂ψ/∂x.  2/3 dealiasing, integrating-factor RK2.
 // F: the point vortices (driven by the pendulums' swing) stir the fluid as Gaussian blobs; striker impacts boost it.
@@ -309,7 +326,7 @@ function fluidSample(fl,arr,x,y){const n=fl.n,L=fl.L;let gx=(x+L/2)/fl.dx,gy=(y+
 // The fluid runs two frames behind the machine: frame f samples the field produced from the state at frame f−2.
 // The same order holds whether the step runs here (tests) or in a Web Worker (app), so output is identical.
 // stir gains for the pendulum-free modes, set so the swarm's stirring rms matches the chain's (measured, see tools/loom-fluid/pend.js)
-const COLPUSH=0.25;
+const COLPUSH=1;
 const STIR_S=2.24,STIR_N=15.7;   // = rms(chain Lz) / rms(striker ω) = 2.200/0.984 ; / rms(cart v) = 2.200/0.140
 function fluidJob(sim,dtF){const P=sim.P,n=1<<Math.round(P.fres),L=2*P.Rd,dx=L/n,nn=n*n,f=new Float64Array(nn);
  const nv=Math.round(P.nv),sig=Math.max(P.core,3*dx),s2=2*sig*sig,R=Math.ceil(3*sig/dx);
@@ -579,7 +596,7 @@ function frame(sim,W,H,splat,splatB){
  sim.onScreen=tot?onS/tot:1; sim.occ=occN/1024;
  if(mix>0){const r2=robust(sim,P.view2);if(r2)for(let d=0;d<3;d++){sim.mean2[d]+=aC*(r2[0][d]-sim.mean2[d]);const g=r2[1][d]>sim.sd2[d]?(lost?1:0.25):al;sim.sd2[d]+=g*(r2[1][d]-sim.sd2[d]);}}
  collStep(sim,P.dt*P.sub);
- if(wD+wS>0)collDraw(sim,(X,Y,Z,r,g,b,sp)=>{const x1=X*cy+Z*sy,z1=-X*sy+Z*cy,y1=Y*cpt-z1*spt;sp(W/2+x1*sc,H/2-y1*sc,r,g,b);},wD,wS,splatB||splat);   // bubbles: own layer if given (a snapshot, no trails)
+ if(wD+wS>0)collDraw(sim,(X,Y,Z,o)=>{const x1=X*cy+Z*sy,z1=-X*sy+Z*cy,y1=Y*cpt-z1*spt;o[0]=W/2+x1*sc;o[1]=H/2-y1*sc;},wD,wS,splatB||splat);   // bubbles: own layer if given (a snapshot, no trails)
  fluidLaunch(sim,P.dt*P.sub);
  sim.frame++;
 }
@@ -668,7 +685,7 @@ function silkStep(sim,W,H,buf,silkCol){const P=sim.P,fl=sim.fl;if(!fl||!(P.silk>
 // ---------- FLOW: every control drifts forever on its own slow, never-repeating path ----------
 // Each control: three sines at incommensurate ratios (1, φ, 1+√2) with its own period (25 s to 4 min).
 // Values fold back off the range ends instead of clamping, so nothing ever parks at a limit.
-const FLOWBAND={crate:[0.8,4],escale:[0.3,4],Bt:[0.8,5],rho:[0.3,2],blife:[0.7,2.5],push:[0.5,2.5],silk:[0.8,2.4],thread:[0.06,0.35],persist:[0.6,0.95],glow:[0.6,2.2],visc:[0.0004,0.012],drag:[0.04,0.35],fade:[0.006,0.04],bright:[0.7,1.5],zoom:[0.75,1.5],pitch:[-40,40],spin:[-0.5,0.5],sub:[3,10],dt:[0.002,0.006],swarm:[1200,3000]};
+const FLOWBAND={crate:[0.8,4],escale:[0.3,4],Bt:[0.8,5],rho:[0.3,2],blife:[4,9],strand:[0.4,1.1],push:[0.5,2.5],silk:[0.8,2.4],thread:[0.06,0.35],persist:[0.6,0.95],glow:[0.6,2.2],visc:[0.0004,0.012],drag:[0.04,0.35],fade:[0.006,0.04],bright:[0.7,1.5],zoom:[0.75,1.5],pitch:[-40,40],spin:[-0.5,0.5],sub:[3,10],dt:[0.002,0.006],swarm:[1200,3000]};
 // Flow's view draw: the Fluid view counts twice
 const FLOWVIEWS=VIEWS.filter(v=>v!=='Chain');
 function fold(v,lo,hi){const w=hi-lo;if(w<=0)return lo;let t=(v-lo)/w;t=t-2*Math.floor(t/2);return lo+w*(t>1?2-t:t);}
@@ -710,7 +727,9 @@ function flowStep(fl,P,sim){const sp=fl.speed;fl.t+=sp;
  if(fl.fresSet!==undefined&&P.fres!==fl.fresSet)fl.fresBase=P.fres;if(fl.fresBase===undefined)fl.fresBase=P.fres;
  {const wF=(P.view==='Fluid'?1-(P.view2?P.viewMix:0):0)+(P.view2==='Fluid'?P.viewMix:0);P.fres=wF>=0.5?Math.max(7,fl.fresBase):fl.fresBase;fl.fresSet=P.fres;
   // the Fluid view is seen face-on (from above the fluid's plane): tilt and auto-turn fade out, and the turn eases to the nearest face-on angle
-  if(wF>0){P.pitch*=1-0.95*wF;P.spin*=1-wF;if(sim){const tot=P.yaw+sim.yawAcc,tg=Math.round(tot/180)*180;sim.yawAcc+=(tg-tot)*Math.min(1,0.02*wF*sp);}}}
+  // the chamber views (Detector, Shower) are seen face-on too
+  const wFC=Math.min(1,wF+(P.view==='Detector'||P.view==='Shower'?1-(P.view2?P.viewMix:0):0)+(P.view2==='Detector'||P.view2==='Shower'?P.viewMix:0));
+  if(wFC>0){P.pitch*=1-0.95*wFC;P.spin*=1-wFC;if(sim){const tot=P.yaw+sim.yawAcc,tg=Math.round(tot/180)*180;sim.yawAcc+=(tg-tot)*Math.min(1,0.02*wFC*sp);}}}
  // colour cross-fades: mode and palette glide together
  fl.ct+=sp;const pk=Object.keys(PALETTES);
  if(!P.color2&&fl.ct>fl.cHold){P.color2=COLORS[Math.floor(fl.r()*COLORS.length)];let pp;do{pp=pk[Math.floor(fl.r()*pk.length)];}while(pp===P.palette&&P.color2===P.color);P.palette2=pp;P.colorMix=0;fl.ct=0;fl.cTrans=240+fl.r()*360;}
@@ -760,7 +779,7 @@ function tickBody(){
   const vh=panelOpen?Math.round(H*0.38):H;
   const a=0.0004*P.bright*(Math.min(W,vh)**2)/(360*360)*9000/(sim.N*P.sub);
   if(silkAcc)silkAcc.fill(0);const bsx=SW/W,bsy=SH/H;
-  const bsplat=silkAcc?(x,y,r,g,b)=>{const ix=(x*bsx)|0,iy=(y*bsy)|0;if(ix<1||iy<1||ix>=SW-1||iy>=SH-1)return;let k=(iy*SW+ix)*3;silkAcc[k]+=r;silkAcc[k+1]+=g;silkAcc[k+2]+=b;
+  const bsplat=silkAcc?(x,y,r,g,b,thin)=>{const ix=(x*bsx)|0,iy=(y*bsy)|0;if(ix<1||iy<1||ix>=SW-1||iy>=SH-1)return;let k=(iy*SW+ix)*3;silkAcc[k]+=r;silkAcc[k+1]+=g;silkAcc[k+2]+=b;if(thin)return;
    const h=0.45;for(const d of [3,-3,SW*3,-SW*3]){silkAcc[k+d]+=r*h;silkAcc[k+d+1]+=g*h;silkAcc[k+d+2]+=b*h;}}:null;   // a bubble: a small bright plus
   frame(sim,W,vh,(x,y,r,g,b)=>{x|=0;y|=0;if(x<0||y<0||x>=W||y>=H)return;const k=(y*W+x)*3;acc[k]+=r*a;acc[k+1]+=g*a;acc[k+2]+=b*a;},bsplat);
   const d=img.data,G=512*gain;for(let i=0,j=0;i<acc.length;i+=3,j+=4){

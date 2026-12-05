@@ -22,3 +22,15 @@ Errors no check caught, now with checks: (1) machine-trail persistence turned dr
 got their own per-frame layer (live-page screenshot check). (2) exposure re-lifted the dimmed copies, so the fade is now applied after
 exposure.
 Headless browser: 32–42 fps, no errors. Detector view is dark by design (mean brightness ~0.01, tracks lit), never fully black.
+
+## Look revision (2026-12-05, after "Don't like the look so far"; permission to study ChatGPT's builds)
+Studied ChatGPT's loom-silk-cloud/open/smooth, Pulse Current, OMEF Silk. Shared language: thousands of fine strokes laid along
+a flow, form from density, organic and asymmetric, restrained colour. Taste notes also on file: no star shapes, no symmetry.
+Changes (drawing only; physics untouched, colcheck still 8/8):
+- Each bubble is drawn as a strand: a short streamline traced back along the liquid's flow (4 steps of `strand`/4 seconds),
+  tapering, brightness ∝ local flow speed² (SILK's rule).
+- A strand brightens as it ages, (age/0.45·life)^1.6·(1−age/life), so the raw radial burst of a fresh shower stays dim and the
+  liquid-bent memory of tracks dominates (removes the star look). Strands fade within 12% of the wall (no hard rectangle).
+- Chamber views ease face-on under Flow, as the Fluid view did. Defaults: bubble life 6 s, strand 0.7 s, palette Ice,
+  tracks push the liquid ×1 (was 0.25).
+Headless: 26 fps (21.5 before skipping strands too faint to see), no errors, min brightness 0.018.
