@@ -92,6 +92,7 @@ const PARAMS = [
  ['pitch','Tilt','Render',-90,90,5,15],
  ['spin','Auto-turn','Render',-2,2,0.05,0],
  ['pace','Pace (chamber + liquid)','Collider',0.05,1.5,0.05,0.3],
+ ['curr','Currents brightness','Collider',0,1,0.05,0.4],
  ['crate','Collisions per second','Collider',0,8,0.1,2.5],
  ['cm','Machine light speed c','Collider',1,20,0.5,4],
  ['escale','Energy scale (GeV per unit)','Collider',0.05,10,0.05,1],
@@ -704,7 +705,7 @@ function respawn(sim,frac,src){const P=sim.P,s=sim.s,N=sim.N,r=sim.r;const n=Mat
   for(let k=0;k<S;k++)if(k!==11&&k!==12)s[o+k]=s[l+k];s[o]+=sp*gauss(r);s[o+2]+=0.02*sp*gauss(r);s[o+4]+=0.02*sp*gauss(r);
   if(r()<0.25){s[o]=P.theta0*Math.PI/180+Math.max(P.spread,0.05)*Math.PI/180*gauss(r);s[o+1]=0;}}}
 function makeFlow(seed,P){const r=rng(seed*104729+7),ch={};
- for(const q of PARAMS){const id=q[0];if(id==='yaw'||id==='fres'||id==='silkn'||id==='pace')continue;   /* pace stays where it is set */ const per=Math.exp(Math.log(1500)+r()*(Math.log(14400)-Math.log(1500)));
+ for(const q of PARAMS){const id=q[0];if(id==='yaw'||id==='fres'||id==='silkn'||id==='pace'||id==='curr')continue;   /* pace stays where it is set */ const per=Math.exp(Math.log(1500)+r()*(Math.log(14400)-Math.log(1500)));
   const band=FLOWBAND[id];ch[id]={f:1/per,ph:[r()*6.2832,r()*6.2832,r()*6.2832],
    lo:band?band[0]:q[3],hi:band?band[1]:q[4],centre:band?(band[0]+band[1])/2:P[id],span:band?(band[1]-band[0])/2:0.35*(q[4]-q[3]),int:q[5]>=1,band:!!band};ch[id].target=ch[id].centre;}
  // reach widens every drift (1 = near the home values, up to the whole range); leaps move a third of the home values somewhere new now and then
@@ -747,7 +748,7 @@ let pendSel='Striker',panelOpen=false,P=defaults(),sim,W,H,acc,img,running=true,
 const LUT=new Uint8ClampedArray(4096);for(let i=0;i<4096;i++)LUT[i]=255*(1-Math.exp(-i/512));
 const INIT=new Set(['swarm','theta0','spread','seed']);
 let SW=2,SH=2,SLUT=new Uint8Array(2048);for(let i=0;i<2048;i++)SLUT[i]=Math.round(255*Math.pow(1-Math.exp(-i/256),0.62));
-let show='Machine',silkCol='White',silkAcc=null,silkGain=1,silkC=document.createElement('canvas'),sctx=silkC.getContext('2d'),silkImg;
+let chamberShow='Both',show='Machine',silkCol='White',silkAcc=null,silkGain=1,silkC=document.createElement('canvas'),sctx=silkC.getContext('2d'),silkImg;
 let ink=document.createElement('canvas'),ictx=ink.getContext('2d'),bdc=document.createElement('canvas'),bctx=bdc.getContext('2d'),bdImg,bdBuf,BW,BH;
 function size(){let d=Math.min(window.devicePixelRatio||1,1.5);const cw=cv.clientWidth,ch=cv.clientHeight;if(cw*ch*d*d>1.3e6)d=Math.sqrt(1.3e6/(cw*ch));W=Math.round(cw*d);H=Math.round(ch*d);cv.width=W;cv.height=H;acc=new Float32Array(W*H*3);img=ctx.createImageData(W,H);ink.width=W;ink.height=H;
  {const c=Math.min(1,Math.sqrt(420000/(W*H)));SW=Math.max(2,Math.round(W*c));SH=Math.max(2,Math.round(H*c));}silkAcc=new Float32Array(SW*SH*3);silkC.width=SW;silkC.height=SH;silkImg=sctx.createImageData(SW,SH);
@@ -791,10 +792,10 @@ function tickBody(){
   if(show==='Machine'||show==='Silk')bdBuf.fill(0);else backdrop(sim,W,H,BW,BH,bdBuf);{const e=bdImg.data;for(let i=0,j=0;i<bdBuf.length;i+=3,j+=4){e[j]=255*bdBuf[i];e[j+1]=255*bdBuf[i+1];e[j+2]=255*bdBuf[i+2];e[j+3]=255;}}
   bctx.putImageData(bdImg,0,0);ctx.globalCompositeOperation='source-over';ctx.imageSmoothingEnabled=true;ctx.drawImage(bdc,0,0,W,H);
   // in the chamber views the machine layer fades after exposure (exposure would otherwise lift the faint copies back up)
-  if(show==='Both'||show==='Machine'){ctx.globalCompositeOperation='screen';ctx.globalAlpha=1-0.92*Math.min(1,sim.wCh||0);ctx.drawImage(ink,0,0);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';}
+  if(show==='Both'||show==='Machine'){ctx.globalCompositeOperation='screen';{const wc=Math.min(1,sim.wCh||0),ca=chamberShow==='Currents'?1:chamberShow==='Tracks'?0:P.curr;ctx.globalAlpha=1-wc+wc*ca;}ctx.drawImage(ink,0,0);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';}
   // silk: own buffer, own persistence and exposure (97th percentile of lit pixels → 0.8), screen-blended on top
   // bubbles: this frame's snapshot (no trails), own exposure (97th percentile of lit pixels → 0.9), screen-blended on top
-  if(silkAcc&&sim.col&&sim.col.bn){
+  if(silkAcc&&sim.col&&sim.col.bn&&!(chamberShow==='Currents'&&(sim.wCh||0)>0.5)){
    if(fc%10===1){const v=[];for(let i=0;i<silkAcc.length;i+=7)if(silkAcc[i]>1e-9)v.push(silkAcc[i]);v.sort((x,y)=>x-y);const tg=v.length>20?1.5/v[Math.floor(0.97*(v.length-1))]:silkGain;silkGain+=(isFinite(tg)?tg-silkGain:0)*(fc<30?1:0.3);}
    const d2=silkImg.data,g=256*silkGain;let lit=0;
    for(let i=0,j=0;i<silkAcc.length;i+=3,j+=4){let v=g*silkAcc[i];d2[j]=SLUT[v>2047?2047:v|0];v=g*silkAcc[i+1];d2[j+1]=SLUT[v>2047?2047:v|0];v=g*silkAcc[i+2];d2[j+2]=SLUT[v>2047?2047:v|0];d2[j+3]=255;}
@@ -849,6 +850,7 @@ function build(){
  syncs.push(chipRow('View',VIEWS,()=>P.view2&&P.viewMix>0.5?P.view2:P.view,n=>goView(n)));
  syncs.push(chipRow('Colour by',COLORS,()=>P.color2&&P.colorMix>0.5?P.color2:P.color,n=>goLook(n,P.palette2||P.palette)));
  syncs.push(chipRow('Palette',Object.keys(PALETTES),()=>P.color2&&P.colorMix>0.5?P.palette2:P.palette,n=>goLook(P.color2||P.color,n)));
+ syncs.push(chipRow('Chamber shows',['Both','Currents','Tracks'],()=>chamberShow,n=>{chamberShow=n;}));
  syncs.push(chipRow('Pendulums',PENDS,()=>P.pend,n=>{pendSel=n;P.pend=n;if(n!=='Chain'&&P.view==='Chain')P.view='Slingshot';pendVis();}));
  const G=document.getElementById('groups');const groups={};
  for(const r of PARAMS){const [id,name,g,mn,mx,st]=r;
@@ -875,7 +877,7 @@ document.getElementById('hide').onclick=()=>{wrap.classList.remove('open');gear.
 build();size();startWorker();
 {const m=/^#seed-(\d+)$/.exec(location.hash);P.seed=m?+m[1]:1+Math.floor(Math.random()*9973);}
 reset();newFlow(P.seed);sync();
-window.__loom={setSilkCol(n){silkCol=n;},get silkAcc(){return silkAcc},fluidFallback,setShow(n){show=n;sizeBd();},get sim(){return sim},get P(){return P},get mode(){return mode},get flow(){return fl}};
+window.__loom={setChamber(n){chamberShow=n;},setSilkCol(n){silkCol=n;},get silkAcc(){return silkAcc},fluidFallback,setShow(n){show=n;sizeBd();},get sim(){return sim},get P(){return P},get mode(){return mode},get flow(){return fl}};
 let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{const w=W,h=H;size();if(W!==w||H!==h)gain=1;},200);});
 requestAnimationFrame(tick);
 })();
