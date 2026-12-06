@@ -46,3 +46,26 @@ What changed:
 - Buttons are plain italic words. The old look stays available as Ground → Night.
 - Errors found while restyling: soft π⁰ photons drew a dashed ochre ring → not drawn below 1 GeV; soft calorimeter deposits drew a ring of ticks → not drawn below 0.4 GeV (still counted).
 Checks: 0 errors, 60 fps (dev machine only), Z histogram peak 91.5 GeV after 30 s fast.
+
+## Revision 2 — bubble chamber and 3D helices (Alex's reference images: a BEBC-style neutrino/pion photograph; a 3D LHC helix display)
+New views:
+- **Bubble chamber.** A fixed-target collision (π⁻, proton or neutrino beam) in a neon–hydrogen liquid inside a magnet (B ⟂ photo).
+  - Liquid mixing by mass fraction (Bragg): 1/X₀ = Σwᵢ/X₀ᵢ, Z/A and ln I weighted.
+  - Charged multiplicity ⟨n_ch⟩ = 0.88 + 0.44 ln s + 0.118 ln² s, ×(1 + 0.6 w_Ne) for neon nuclei. Hadrons flat in centre-of-mass rapidity, ⟨pT⟩ ≈ 0.35 GeV, boosted by y_cm.
+  - Each step uses: Lorentz turn κ = 3qB/p⊥ (cm, MeV); Bethe–Bloch; Highland scattering; δ-rays (PDG dN/dx and kinematics); bremsstrahlung dN/dk dx = (4/3)(1 − y + ¾y²)/(kX₀) above 3 MeV; conversion after (9/7)X₀ with Bethe–Heitler sharing.
+  - Decays: K⁰s → π⁺π⁻ (cτ 2.68 cm) and Λ → pπ⁻ (cτ 7.89 cm) as V⁰s; π/K → μν kinks; at rest π⁺ → μ⁺ → e⁺ (Michel); π⁻ captured.
+  - Track brightness and width follow dE/dx relative to minimum ionizing (bubble density). Films: Violet, Ice, Ember, Ink.
+- **Helices (3D).** The collider event under a fixed oblique perspective camera; low-pT tracks coil along the beam, red (−) and green (+); pT > 3 GeV tracks in blue.
+Checks:
+| check | number | result |
+|---|---|---|
+| liquid H₂ X₀ | 890.4 cm (PDG 890.4) | pass |
+| liquid Ne X₀ | 23.97 cm (PDG 24.0) | pass |
+| min dE/dx in H₂ | 4.059 MeV cm²/g (PDG 4.034) | pass |
+| charged multiplicity, 200 GeV π⁻, 30 % Ne | 11.7 per event (formula 11.7) | pass |
+| chamber helix radius | same κ = 3qB/p⊥ as LOOM's verified stepper; not separately fitted here | n/a — to add |
+| collider checks (phys.js) | 10/10 | pass |
+| browser: errors, fps (dev machine only) | 0; chamber 57, 3D 60 | pass / n/a on phone |
+| dark films too dim; dark text on dark film | fixed: alpha ≥ 0.62, width 0.9–2.5 px; text colour follows ground luminance | fixed |
+| jet photons hazing 3D coils | fixed: photons under 5 GeV not drawn in 3D | fixed |
+Default per event: ~470 e⁺e⁻ pairs, ~310 δ-rays, ~0.8 V⁰.
