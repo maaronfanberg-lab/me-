@@ -292,7 +292,7 @@ const P={};for(const p of PARAMS)P[p[3]===undefined?0:p[0]]=p[5];P.proc='Everyth
 const HISTS={'Lepton pairs (Z)':{key:'mll',lo:60,hi:120,bins:60,mark:M.Z,unit:'m(ℓℓ)'},'Two photons (Higgs)':{key:'mgg',lo:100,hi:160,bins:30,mark:M.H,unit:'m(γγ)'},'Four leptons (Higgs)':{key:'m4l',lo:70,hi:180,bins:22,mark:M.H,unit:'m(4ℓ)'}};
 const bgc=document.getElementById('bgc'),bgx=bgc.getContext('2d'),cv=document.getElementById('c'),cx=cv.getContext('2d'),hc=document.getElementById('hist'),hx=hc.getContext('2d'),info=document.getElementById('info'),err=document.getElementById('err');
 window.addEventListener('error',e=>{err.style.display='block';err.textContent='Error: '+e.message;});
-let W=0,H=0,DPR=1,sc=1,live=[],evCount=0,nextAt=0,tNow=0,last=0,stats={Z:0,H:0},hists={};for(const k in HISTS)hists[k]=new Array(HISTS[k].bins).fill(0);
+let sweepY=0,W=0,H=0,DPR=1,sc=1,live=[],evCount=0,nextAt=0,tNow=0,last=0,stats={Z:0,H:0},hists={};for(const k in HISTS)hists[k]=new Array(HISTS[k].bins).fill(0);
 // Kandinsky-leaning colour: tracks by pT — violet loopers, cobalt, teal, ochre, vermilion
 function ptColor(pt){const st=[[0.2,[140,90,220]],[0.6,[60,110,230]],[2,[40,190,190]],[8,[240,190,60]],[30,[235,70,50]]];
  if(pt<=st[0][0])return st[0][1];for(let i=1;i<st.length;i++)if(pt<=st[i][0]){const a=st[i-1],b=st[i],f=Math.log(pt/a[0])/Math.log(b[0]/a[0]);return a[1].map((c,k)=>c+(b[1][k]-c)*f);}return st[st.length-1][1];}
@@ -362,6 +362,10 @@ function drawHist(){const k=P.hist,h=HISTS[k],d=hists[k],w=hc.width,ht=hc.height
 function frame(ts){const dt=Math.min(0.1,(ts-(last||ts))/1000);last=ts;tNow+=dt;
  if(P.view==='Bubble chamber'){chFrame(dt);requestAnimationFrame(frame);return;}
  if(tNow>=nextAt){launch();nextAt=tNow+60/P.rate;}
+ /* rolling sweep: repeated destination-out leaves 8-bit residue (≈0.5/step alpha, drifting to grey) that never clears; each frame one band of rows
+    has any pixel at or below that residue set to zero, so the whole screen is swept every 30 frames (skipped in long exposure, which keeps everything) */
+ if(!P.expose){const bh=Math.ceil(H/30),y0=(sweepY=(sweepY+bh)%H);const im=cx.getImageData(0,y0,W,Math.min(bh,H-y0)),d=im.data,lim=Math.ceil(0.6/Math.max(0.004,Math.min(0.5,dt*3/P.fade)))+2;let hit=0;
+  for(let i=3;i<d.length;i+=4)if(d[i]&&d[i]<=lim){d[i]=0;d[i-1]=0;d[i-2]=0;d[i-3]=0;hit=1;}if(hit)cx.putImageData(im,0,y0);}
  cx.globalCompositeOperation='destination-out';cx.fillStyle=`rgba(0,0,0,${P.expose?0.002:Math.min(0.5,dt*3/P.fade)})`;cx.fillRect(0,0,W,H);
  cx.globalCompositeOperation=TH.comp;cx.lineCap='round';
  /* frame budget: past 10 ms of drawing, the rest waits for the next frame (tracks finish a moment later; the animation never stutters) */
@@ -408,20 +412,35 @@ function chColor(ion){const F=FILM[P.film],u=Math.max(0,Math.min(1,Math.log(Math
  const col=[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f];return[`rgba(${col[0]|0},${col[1]|0},${col[2]|0},${F.ink?0.3+0.55*u:Math.min(1,0.62+0.5*u)})`,(F.ink?0.7+1.5*u:0.9+1.6*u)*DPR];}
 const BEAMN={Pion:'a π⁻',Proton:'a proton',Neutrino:'a neutrino'};
 function launchCh(){const s=W/150;const ev=chamberEvent(Object.assign({},P,{chH:H/s}),evCount);evCount++;
- for(const tk of ev.tracks)tk.drawn=0;chLive.push({t0:tNow,ev,done:false});if(chLive.length>3)chLive.shift();
+ for(const tk of ev.tracks)tk.drawn=0;chLive.push({t0:tNow,ev,done:false,a:1});if(!P.expose&&chLive.length>4)chLive.shift();
  const st=ev.stats,liq=P.neon<0.02?'liquid hydrogen':P.neon>0.98?'liquid neon':Math.round(P.neon*100)+'% neon–hydrogen';
  info.className='';info.style.display=P.words==='None'?'none':'';
  info.textContent=P.words==='Numbers'?`${BEAMN[P.beam]} at ${P.ebeam} GeV into ${liq} · ${st.ch} charged · ${st.pairs} e⁺e⁻ pairs · ${st.v0} V⁰ · ${st.kinks} kinks · ${st.delta} δ-rays`:`${BEAMN[P.beam]} at ${P.ebeam} GeV, into ${liq}`;}
+/* each collision draws on its own layer; the layer fades as a whole (globalAlpha) until it is gone, so a blue track stays blue down to nothing.
+   (Fading by repeated destination-out left 8-bit residue that drifted to grey and never cleared.) Long exposure lays finished layers into chAcc at full strength. */
+let chAcc=null;
+function newLayer(){const c=document.createElement('canvas');c.width=W;c.height=H;return c;}
 function chFrame(dt){const F=FILM[P.film],s=W/150;
  if(tNow>=nextAt){launchCh();nextAt=tNow+60/P.rate;}
- cx.globalCompositeOperation='destination-out';cx.fillStyle=`rgba(0,0,0,${P.expose?0.002:Math.min(0.5,dt*3/P.fade)})`;cx.fillRect(0,0,W,H);
- cx.globalCompositeOperation=F.comp;cx.lineCap='round';cx.lineJoin='round';const fb0=performance.now();   /* same 10 ms frame budget */
- for(const e of chLive){if(e.done)continue;const T=(tNow-e.t0)/P.slow*(H/s)*0.9;let all=true;
+ const fb0=performance.now();   /* 10 ms drawing budget per frame */
+ for(const e of chLive){if(!e.cv||e.cv.width!==W||e.cv.height!==H){e.cv=newLayer();}if(e.done)continue;const g=e.cv.getContext('2d');
+  g.globalCompositeOperation=F.comp;g.lineCap='round';g.lineJoin='round';const T=(tNow-e.t0)/P.slow*(H/s)*0.9;let all=true;
   for(const tk of e.ev.tracks){const n=tk.ts.length;if(tk.drawn>=n-1)continue;all=false;if(performance.now()-fb0>10)break;let i=tk.drawn;if(tk.ts[i+1]>T)continue;
-   cx.beginPath();cx.moveTo(W/2+tk.pts[2*i]*s,H-tk.pts[2*i+1]*s);let ion=0,k=0;
-   while(i<n-1&&tk.ts[i+1]<=T){i++;cx.lineTo(W/2+tk.pts[2*i]*s,H-tk.pts[2*i+1]*s);ion+=tk.ion[i-1]||1;k++;}
-   const [col,lw]=chColor(ion/Math.max(1,k));cx.strokeStyle=col;cx.lineWidth=lw;cx.stroke();tk.drawn=i;}
-  if(all)e.done=true;}}
+   g.beginPath();g.moveTo(W/2+tk.pts[2*i]*s,H-tk.pts[2*i+1]*s);let ion=0,k=0;
+   while(i<n-1&&tk.ts[i+1]<=T){i++;g.lineTo(W/2+tk.pts[2*i]*s,H-tk.pts[2*i+1]*s);ion+=tk.ion[i-1]||1;k++;}
+   const [col,lw]=chColor(ion/Math.max(1,k));g.strokeStyle=col;g.lineWidth=lw;g.stroke();tk.drawn=i;}
+  if(all){e.done=true;e.tDone=tNow;}}
+ // fade: a layer holds while it is the newest, then fades out over the afterglow time once a newer collision has begun
+ const newest=chLive[chLive.length-1];
+ for(const e of chLive){if(e===newest||!e.done){e.a=1;continue;}if(e.tOld===undefined)e.tOld=tNow;e.a=P.expose?1:Math.max(0,1-(tNow-e.tOld)/P.fade);}
+ if(P.expose){if(!chAcc||chAcc.width!==W||chAcc.height!==H)chAcc=newLayer();
+  while(chLive.length>2&&chLive[0].done){const o=chLive.shift(),g=chAcc.getContext('2d');g.globalCompositeOperation=F.comp;g.globalAlpha=1;g.drawImage(o.cv,0,0);}}
+ else chLive=chLive.filter(e=>e.a>0.003||e===newest);
+ // compose
+ cx.globalCompositeOperation='source-over';cx.globalAlpha=1;cx.clearRect(0,0,W,H);cx.globalCompositeOperation=F.comp;
+ if(P.expose&&chAcc)cx.drawImage(chAcc,0,0);
+ for(const e of chLive){if(!e.cv||e.a<=0)continue;cx.globalAlpha=e.a;cx.drawImage(e.cv,0,0);}
+ cx.globalAlpha=1;}
 // ---------- settings (every control is tap-only) ----------
 const ui=document.getElementById('ui'),syncs=[];
 /* every setting belongs to the views it affects; the others are hidden (CH = bubble chamber, CO = the collider views) */
@@ -430,7 +449,7 @@ function scope(el,views){scoped.push([el,views]);}
 function chips(label,opts,get,set,views){const b=document.createElement('div');b.className='bar';b.innerHTML='<div class="lab">'+label+'</div>';const bs=[];
  for(const o of opts){const x=document.createElement('button');x.textContent=o;x.onclick=()=>{set(o);sync();};b.appendChild(x);bs.push([o,x]);}
  ui.appendChild(b);scope(b,views||ALL);syncs.push(()=>bs.forEach(([o,x])=>x.classList.toggle('on',get()===o)));}
-const resetView=()=>{cx.clearRect(0,0,W,H);for(const e of live)e.done=true;for(const e of chLive)e.done=true;nextAt=tNow;drawDetector();drawHist();};
+const resetView=()=>{cx.clearRect(0,0,W,H);for(const e of live)e.done=true;chLive=[];chAcc=null;nextAt=tNow;drawDetector();drawHist();};
 chips('View',['Bubble chamber','Helices (3D)','Across the beam','Along the beam'],()=>P.view,v=>{P.view=v;if(v==='Helices (3D)'&&P.theme!=='Night'){P.theme='Night';TH=THEMES.Night;}resetView();});
 chips('Beam',['Pion','Proton','Neutrino'],()=>P.beam,v=>{P.beam=v;nextAt=tNow;},CH);
 chips('Film',Object.keys(FILM),()=>P.film,v=>{P.film=v;resetView();},CH);
@@ -439,7 +458,7 @@ chips('Ground',['Paper','Night'],()=>P.theme,v=>{P.theme=v;TH=THEMES[v];resetVie
 chips('Histogram',Object.keys(HISTS),()=>P.hist,v=>{P.hist=v;drawHist();},CO);
 chips('Histogram shown',['Yes','No'],()=>P.histOn?'Yes':'No',v=>{P.histOn=v==='Yes';drawDetector();},CO);
 chips('Words',['Caption','Numbers','None'],()=>P.words,v=>{P.words=v;P.numbers=v==='Numbers';info.style.display=v==='None'?'none':'';showInfo(live[live.length-1]);});
-chips('Exposure',['Afterglow','Long exposure'],()=>P.expose?'Long exposure':'Afterglow',v=>{P.expose=v==='Long exposure';});
+chips('Exposure',['Afterglow','Long exposure'],()=>P.expose?'Long exposure':'Afterglow',v=>{P.expose=v==='Long exposure';if(!P.expose)chAcc=null;});
 const ROWSET={};
 const PSCOPE={rate:ALL,slow:ALL,fade:ALL,seed:ALL,B:CO,pu:CO,sqrts:CO,ebeam:CH,Bch:CH,neon:CH,deltas:CH,passing:CH};
 for(const [id,name,mn,mx,st] of PARAMS){const row=document.createElement('div');row.className='row';const span=mx-mn,s1=Math.max(st,Math.round(span/24/st)*st),s10=Math.max(st,Math.round(span/6/st)*st);

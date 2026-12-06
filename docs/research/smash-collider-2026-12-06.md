@@ -86,3 +86,10 @@ Taste:
 - Adjusting: tapping « – + » on a setting tucks the panel away and shows a slim one-control bar (« – value + » ⋯), so the picture stays visible.
 - Idle hiding: the slim bar after 5 s, the full panel after 15 s.
 New check (tools/smash/ui4.py): panel colours resolved per ground; slim bar appears and adjusts (neon 0.35 → 0.40); both idle timers close; 0 errors.
+
+## Revision 5 — "I don't like the grey streaks; have the blue streaks fade away into nothing" (error)
+Cause, measured (tools/smash/fadetest.py): fading by repeated destination-out (alpha 0.025 per frame) leaves 8-bit residue. After 20 s a blue (120,200,255) stroke is stuck at alpha 21/255 with colour (255,255,255): grey haze that never clears.
+Fix:
+- Bubble chamber: each collision draws on its own layer, faded as a whole with globalAlpha and dropped at 0. Long exposure lays finished layers into a stored canvas at full strength.
+- Collider views: a rolling sweep zeroes any pixel at or below the residue level, one band of rows per frame, so the whole screen is swept every 30 frames (off in long exposure).
+New check (tools/smash/grey2.py): residue pixels left after every collision has faded, Helices (3D) view: before 200,873 → after 0; fps 60.5 both (dev machine only).
