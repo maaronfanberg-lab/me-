@@ -72,6 +72,7 @@ const PARAMS = [
  ['kp','Swing → circulation','Vortices',0,3,0.05,1],
  ['muv','Swirl → machine','Vortices',-3,3,0.05,0.6],
  ['fres','Fluid detail (2^n)','Fluid',6,7,1,6],
+ ['kf','Swirls across (0 = natural)','Fluid',0,24,1,0],
  ['visc','Viscosity ν','Fluid',0.0002,0.08,0.0002,0.002],
  ['drag','Bottom drag α','Fluid',0.02,1.5,0.01,0.15],
  ['inj','Stirring strength','Fluid',0,5,0.1,1.5],
@@ -86,7 +87,7 @@ const PARAMS = [
  ['sub','Steps per frame','Render',1,20,1,6],
  ['dt','Time step','Render',0.001,0.008,0.0005,0.004],
  ['fade','Trail fade','Render',0,0.2,0.002,0.004],
- ['bright','Ink','Render',0.1,5,0.1,1],
+ ['bright','Ink','Render',0.3,4,0.1,1],
  ['zoom','Zoom','Render',0.3,4,0.1,1],
  ['yaw','Turn','Render',-180,180,5,20],
  ['pitch','Tilt','Render',-90,90,5,15],
@@ -211,10 +212,10 @@ function fluidSample(fl,arr,x,y){const n=fl.n,L=fl.L;let gx=(x+L/2)/fl.dx,gy=(y+
 // The same order holds whether the step runs here (tests) or in a Web Worker (app), so output is identical.
 // stir gains for the pendulum-free modes, set so the swarm's stirring rms matches the chain's (measured, see tools/loom-fluid/pend.js)
 const STIR_S=2.24,STIR_N=15.7;   // = rms(chain Lz) / rms(striker ω) = 2.200/0.984 ; / rms(cart v) = 2.200/0.140
-function fluidJob(sim,dtF){const P=sim.P,n=1<<Math.round(P.fres),L=2*P.Rd,dx=L/n,nn=n*n,f=new Float64Array(nn);
+function fluidJob(sim,dtF){const P=sim.P,kf=Math.round(P.kf||0),n=1<<Math.max(Math.round(P.fres),kf>9?7:6),L=2*P.Rd,dx=L/n,nn=n*n,f=new Float64Array(nn);
  const nv=Math.round(P.nv),sig=Math.max(P.core,3*dx),s2=2*sig*sig,R=Math.ceil(3*sig/dx);
  let imp=0;for(let i=0;i<sim.N;i++)imp+=sim.a[i*AX+3];imp/=Math.max(1,sim.N);
- const boost=0.08*P.inj*(1+0.02*Math.min(imp,200))/(Math.PI*s2);
+ const boost=0.08*P.inj*(1+0.02*Math.min(imp,200))/(Math.PI*s2)*(kf>0?Math.min(1,(2/kf)**2):1);   /* with Swirls across set, the big vortex stirrers fade (∝ k_f⁻²) so the ring sets the scale */
  for(let j=0;j<nv;j++){const G=P.gam*GPAT[j]*(1+P.kp*Math.sin(sim.thMean+6.2832*j/nv))*boost;
   const cx=(sim.vz[2*j]+L/2)/dx,cy=(sim.vz[2*j+1]+L/2)/dx,ci=Math.round(cx),cj=Math.round(cy);
   for(let dj=-R;dj<=R;dj++)for(let di=-R;di<=R;di++){const ii=((ci+di)%n+n)%n,jj=((cj+dj)%n+n)%n,ddx=(ci+di-cx)*dx,ddy=(cj+dj-cy)*dx;
@@ -233,7 +234,25 @@ function fluidJob(sim,dtF){const P=sim.P,n=1<<Math.round(P.fres),L=2*P.Rd,dx=L/n
   for(let i=0;i<sim.N;i++){const o=i*S,rx=qs[o+19]-qs[o+2],rz=qs[o+21],vx=qs[o+28]-qs[o+3],vz=qs[o+30];
    const Lz=P.pend==='Striker'?STIR_S*qs[o+1]:P.pend==='None'?STIR_N*qs[o+3]:(rz*vx-rx*vz)/(rx*rx+rz*rz+0.25);let gx=(qs[o+11]+L/2)/dx,gy=(qs[o+12]+L/2)/dx;gx-=n*Math.floor(gx/n);gy-=n*Math.floor(gy/n);
    f[((gy|0)%n)*n+((gx|0)%n)]+=c*Lz;}}
- return{n,L,f,dtF,visc:P.visc,drag:P.drag,flaw:P.flaw};}
+ /* Swirls across: stir in a ring of wavenumbers |k|·L/2π ≈ kf (random phase, white in time) and add the large-scale
+    friction that halts the inverse cascade near the stirring scale, k_α ~ (α³/ε)^½ ⇒ α = c·(ε k_f²)^⅓ (Boffetta & Ecke 2012).
+    Without that friction 2-D turbulence merges every stir into a few big vortices, which is what every other control produced. */
+ /* ε ∝ k_f^-1.5: small swirls turn a little faster than big ones but not so fast the trails blur (k_f^-2 was too still at 24, ∝k_f was fuzz) */
+ /* ε ∝ k_f^-1.5: small swirls turn a little faster than big ones but the trails don't blur (∝ k_f was fuzz, ∝ k_f^-2 too still at 24) */
+ let ring=null,drag=P.drag;if(kf>0){const kp=kf*2*Math.PI/L,eps=RING_EPS*P.inj*Math.pow(3/kf,1.5);ring={kf,eps,seed:sim.frame};drag+=RING_C*Math.cbrt(eps*kp*kp);}
+ /* viscosity is read relative to the swirl size (ν·(3/k_f)²): same damping per swirl at every size; plain ν at k_f=16 erased the swirls */
+ return{n,L,f,dtF,visc:kf>3?P.visc*9/(kf*kf):P.visc,drag,flaw:P.flaw,ring};}
+const RING_EPS=0.02,RING_C=1.2;
+// ring stirring (see fluidJob): adds to ω̂ an increment of variance a²·dt per mode, a² = 2ε n⁴ / Σ_ring k⁻², Hermitian so ω stays real
+function fluidRing(fl,rg,dt){const n=fl.n,k0=2*Math.PI/fl.L,key=rg.kf+'|'+n+'|'+fl.L;
+ if(fl.ringKey!==key){const idx=[],par=[];let sInv=0;
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++){const id=j*n+i;if(!fl.mask[id]||fl.k2[id]<=0)continue;const kk=Math.sqrt(fl.k2[id])/k0;if(Math.abs(kk-rg.kf)>1)continue;
+   sInv+=1/fl.k2[id];const a=i<n/2?i:i-n,b=j<n/2?j:j-n;if(a>0||(a===0&&b>0)){idx.push(id);par.push(((n-j)%n)*n+((n-i)%n));}}
+  fl.ringI=idx;fl.ringP=par;fl.ringS=sInv;fl.ringKey=key;}
+ if(!fl.ringI.length)return;let x=(rg.seed*2654435761+12345)>>>0;const rnd=()=>{x=(x+0x6D2B79F5)>>>0;let t=x;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};
+ const amp=Math.sqrt(2*rg.eps*n*n*n*n/fl.ringS*dt/2);
+ for(let q=0;q<fl.ringI.length;q++){const u1=rnd()||1e-12,u2=rnd(),m=amp*Math.sqrt(-2*Math.log(u1)),dr=m*Math.cos(6.2832*u2),di=m*Math.sin(6.2832*u2),id=fl.ringI[q],ip=fl.ringP[q];
+  fl.wr[id]+=dr;fl.wi[id]+=di;fl.wr[ip]+=dr;fl.wi[ip]-=di;}}
 // box size change with the field kept: same Fourier coefficients on rescaled wavenumbers (the pattern stretches with the vessel)
 function fluidResize(fl,L){const n=fl.n,k0=2*Math.PI/L,km=(n/3)*k0;
  for(let j=0;j<n;j++)for(let i=0;i<n;i++){const id=j*n+i,a=(i<n/2?i:i-n)*k0,b=(j<n/2?j:j-n)*k0;fl.kx[id]=a;fl.ky[id]=b;fl.k2[id]=a*a+b*b;fl.mask[id]=(Math.abs(a)<km&&Math.abs(b)<km)?1:0;}
@@ -252,6 +271,7 @@ function fluidRun(core,job){let fl=core.fl;const n=job.n,L=job.L,nn=n*n;
  const ns=Math.max(1,Math.min(24,Math.ceil(fl.umax*job.dtF/(1.0*fl.dx))));fl.lastNs=ns;
  const aEff=job.drag+2*Math.max(0,fl.wrms/12-1)+3*Math.max(0,fl.umax/8-1);fl.aEff=aEff;
  for(let k=0;k<ns;k++)fluidStep(fl,job.dtF/ns,job.visc,aEff);
+ if(job.ring)fluidRing(fl,job.ring,job.dtF);
  for(let i=0;i<nn;i++){fl.ar[i]=fl.wr[i];fl.ai[i]=fl.wi[i];}fft2(fl.F,fl.ar,fl.ai,true);
  const w=new Float64Array(nn);let s=0;for(let i=0;i<nn;i++){w[i]=fl.ar[i];s+=w[i]*w[i];}
  // display copy for the backdrop: Gaussian-filtered at 1.5 cells, so grid-scale ringing from point stirs (Gibbs) isn't drawn
@@ -479,7 +499,7 @@ function frame(sim,W,H,splat){
 function exposure(acc){const smp=[];const st=Math.max(1,Math.floor(acc.length/6000));for(let i=0;i<acc.length;i+=st)if(acc[i]>1e-6)smp.push(acc[i]);
  if(smp.length<20)return 1;smp.sort((a,b)=>a-b);const v=smp[Math.floor(smp.length*0.97)];return Math.min(50,Math.max(0.05,1.1/v));}
 // Auto-evolve: every cycle, ~40% of the physics settings pick a new random target; all glide there with smoothstep.
-const FIXED=new Set(['swarm','theta0','spread']);
+const FIXED=new Set(['swarm','theta0','spread','kf','fres']);   /* Evolve leaves the swirl size and detail where they are set */
 // Relaunch: the whole swarm restarts as a tight blob around one particle's current state,
 // so the current dynamics are seen stretching a small patch of starting conditions into lines.
 function relaunch(sim){const P=sim.P,s=sim.s,N=sim.N,r=sim.r,src=Math.floor(r()*N)*S,base=Array.from(s.slice(src,src+S));
@@ -579,14 +599,14 @@ function respawn(sim,frac,src){const P=sim.P,s=sim.s,N=sim.N,r=sim.r;const n=Mat
   for(let k=0;k<S;k++)if(k!==11&&k!==12)s[o+k]=s[l+k];s[o]+=sp*gauss(r);s[o+2]+=0.02*sp*gauss(r);s[o+4]+=0.02*sp*gauss(r);
   if(r()<0.25){s[o]=P.theta0*Math.PI/180+Math.max(P.spread,0.05)*Math.PI/180*gauss(r);s[o+1]=0;}}}
 function makeFlow(seed,P){const r=rng(seed*104729+7),ch={};
- for(const q of PARAMS){const id=q[0];if(id==='yaw'||id==='fres'||id==='silkn'||id==='pace')continue;   /* pace stays where it is set */ const per=Math.exp(Math.log(1500)+r()*(Math.log(14400)-Math.log(1500)));
+ for(const q of PARAMS){const id=q[0];if(id==='yaw'||id==='fres'||id==='silkn'||id==='pace'||id==='kf'||id==='Rd'||id==='zoom'||id==='bright')continue;   /* stay where they are set: pace, Swirls across, Ink; and Zoom / Vessel radius, whose drift rescaled the whole picture and streaked every trail out from the centre (a star) */ const per=Math.exp(Math.log(1500)+r()*(Math.log(14400)-Math.log(1500)));
   const band=FLOWBAND[id];ch[id]={f:1/per,ph:[r()*6.2832,r()*6.2832,r()*6.2832],
    lo:band?band[0]:q[3],hi:band?band[1]:q[4],centre:band?(band[0]+band[1])/2:P[id],span:band?(band[1]-band[0])/2:0.35*(q[4]-q[3]),int:q[5]>=1,band:!!band};ch[id].target=ch[id].centre;}
  // reach widens every drift (1 = near the home values, up to the whole range); leaps move a third of the home values somewhere new now and then
  return{r,ch,t:0,speed:1,reach:1,leaps:false,nextLeap:2700,vt:0,vHold:600+r()*1200,vTrans:0,ct:0,cHold:300+r()*900,cTrans:0};}
 function smooth(u){u=Math.max(0,Math.min(1,u));return u*u*(3-2*u);}
 function flowStep(fl,P,sim){const sp=fl.speed;fl.t+=sp;
- if(fl.leaps&&fl.t>=fl.nextLeap){for(const id in fl.ch){const c=fl.ch[id];if(!c.band&&fl.r()<0.35)c.target=c.lo+fl.r()*(c.hi-c.lo);}fl.nextLeap=fl.t+2700+fl.r()*6300;fl.leapCount=(fl.leapCount||0)+1;}
+ if(fl.leaps&&fl.t>=fl.nextLeap){for(const id in fl.ch){const c=fl.ch[id];if(!c.band&&!c.user&&fl.r()<0.35)c.target=c.lo+fl.r()*(c.hi-c.lo);}fl.nextLeap=fl.t+2700+fl.r()*6300;fl.leapCount=(fl.leapCount||0)+1;}
  for(const id in fl.ch){const c=fl.ch[id],a=6.2832*c.f*fl.t;if(c.target!==c.centre)c.centre+=(c.target-c.centre)*Math.min(1,0.003*sp);
   const Sv=(0.6*Math.sin(a+c.ph[0])+0.3*Math.sin(a*1.6180339+c.ph[1])+0.2*Math.sin(a*2.4142136+c.ph[2]))/1.1;
   let v=fold(c.centre+(c.band?c.span:Math.min((c.hi-c.lo)/2,c.span*fl.reach))*Sv,c.lo,c.hi);if(c.int)v=Math.round(v);P[id]=v;}
@@ -614,7 +634,7 @@ function flowStep(fl,P,sim){const sp=fl.speed;fl.t+=sp;
  if(!P.color2&&fl.ct>fl.cHold){P.color2=COLORS[Math.floor(fl.r()*COLORS.length)];let pp;do{pp=pk[Math.floor(fl.r()*pk.length)];}while(pp===P.palette&&P.color2===P.color);P.palette2=pp;P.colorMix=0;fl.ct=0;fl.cTrans=240+fl.r()*360;}
  if(P.color2){P.colorMix=smooth(fl.ct/fl.cTrans);if(fl.ct>=fl.cTrans){P.color=P.color2;P.palette=P.palette2;P.color2=null;P.colorMix=0;fl.ct=0;fl.cHold=300+fl.r()*1200;}}
 }
-if(typeof module!=='undefined')module.exports={silkStep,fluidRegrid,backdrop,viewMap,TRIFAIL,makeFluid,fluidStep,fluidRun,fluidJob,makeFlow,flowStep,respawn,setActive,fold,relaunch,exposure,makeEvolver,evolveStep,initNorm,PARAMS,VIEWS,COLORS,PALETTES,defaults,makeSim,frame,cardano,pwl,S,AX};
+if(typeof module!=='undefined')module.exports={silkStep,fluidRegrid,backdrop,viewMap,TRIFAIL,makeFluid,fluidStep,fluidRun,fluidJob,fluidRing,makeFlow,flowStep,respawn,setActive,fold,relaunch,exposure,makeEvolver,evolveStep,initNorm,PARAMS,VIEWS,COLORS,PALETTES,defaults,makeSim,frame,cardano,pwl,S,AX};
 /*ENGINE_END*/
 
 (function(){
@@ -632,7 +652,7 @@ function sizeBd(){const f=show==='Fluid'?3:6;BW=Math.ceil(W/f);BH=Math.ceil(H/f)
 // The fluid steps in a Web Worker, two frames behind the machine (the engine's own order), so it runs alongside the particles.
 let worker=null,gen=0,mode='sync';
 function startWorker(){try{
- const src=[makeFFT,fftRows,transpose,fft2,makeFluid,fluidResize,fluidRegrid,fluidRHS,fluidLaw,fluidStep,fluidRun].map(f=>f.toString()).join('\n')+
+ const src=[makeFFT,fftRows,transpose,fft2,makeFluid,fluidResize,fluidRegrid,fluidRHS,fluidLaw,fluidStep,fluidRing,fluidRun].map(f=>f.toString()).join('\n')+'\nconst RING_EPS='+RING_EPS+',RING_C='+RING_C+';'+
   '\nlet core={},g=-1;onmessage=function(e){const d=e.data;if(d.gen!==g){core={};g=d.gen;}const r=fluidRun(core,d.job);r.gen=d.gen;postMessage(r,[r.ux.buffer,r.uy.buffer,r.w.buffer,r.wd.buffer]);};';
  worker=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
  worker.onmessage=e=>{const r=e.data;if(r.gen!==gen)return;(sim.fq=sim.fq||[]).push(r);sim.inflight=Math.max(0,(sim.inflight||0)-1);};
@@ -656,9 +676,9 @@ function tickBody(){
   if(fc%15===0){gain+=0.12*(exposure(acc)-gain);if(!isFinite(gain)||gain<=0){gain=1;acc.fill(0);}}fc++;
   if(P.fade>0){const f=1-P.fade;for(let i=0;i<acc.length;i++)acc[i]*=f;}
   const vh=panelOpen?Math.round(H*0.38):H;
-  const a=0.0004*P.bright*(Math.min(W,vh)**2)/(360*360)*9000/(sim.N*P.sub);
+  const a=0.0004*(Math.min(W,vh)**2)/(360*360)*9000/(sim.N*P.sub);
   frame(sim,W,vh,(x,y,r,g,b)=>{x|=0;y|=0;if(x<0||y<0||x>=W||y>=H)return;const k=(y*W+x)*3;acc[k]+=r*a;acc[k+1]+=g*a;acc[k+2]+=b*a;});
-  const d=img.data,G=512*gain;for(let i=0,j=0;i<acc.length;i+=3,j+=4){
+  const d=img.data,G=512*gain*P.bright;   /* Ink after exposure: the auto-exposure used to cancel it */for(let i=0,j=0;i<acc.length;i+=3,j+=4){
    let v=acc[i]*G;d[j]=LUT[v>4095?4095:v|0];v=acc[i+1]*G;d[j+1]=LUT[v>4095?4095:v|0];v=acc[i+2]*G;d[j+2]=LUT[v>4095?4095:v|0];d[j+3]=255;}
   ctx.putImageData(img,0,0);
  }
@@ -678,7 +698,11 @@ function goView(n){if(flowing){if(n===P.view&&!P.view2)return;P.view2=n;P.viewMi
 function goLook(c,p){if(flowing){P.color2=c;P.palette2=p;P.colorMix=0;fl.ct=0;fl.cTrans=180;}else{P.color=c;P.palette=p;clearInk();}}
 function setParam(id,v){const r=PARAMS.find(q=>q[0]===id);v=Math.min(r[4],Math.max(r[3],Math.round(v/r[5])*r[5]));
  v=+v.toFixed(6);if(v===P[id])return;
- if(flowing&&fl.ch[id]){fl.ch[id].centre+=v-P[id];P[id]=v;rows[id].textContent=fmt(id,v);return;}
+ /* with Flow on, a tap carries the whole drift with it: the banded controls' band moves too (it used to fold the value straight back,
+    e.g. Bottom drag could never leave 0.04–0.35), and a control set by hand is left out of Leaps */
+ if(flowing&&fl.ch[id]){const c=fl.ch[id],dv=v-P[id];c.centre+=dv;c.target=c.centre;c.user=true;
+  if(c.band){const w=c.hi-c.lo;let lo=c.lo+dv,hi=c.hi+dv;if(lo<r[3]){lo=r[3];hi=Math.min(r[4],lo+w);}if(hi>r[4]){hi=r[4];lo=Math.max(r[3],hi-w);}c.lo=lo;c.hi=hi;c.centre=Math.min(hi,Math.max(lo,c.centre));c.target=c.centre;}
+  P[id]=v;rows[id].textContent=fmt(id,v);return;}
  P[id]=v;rows[id].textContent=fmt(id,v);
  if(r[2]==='Render'&&!INIT.has(id))return;
  if(flowing&&id==='swarm'){setActive(sim,v);return;}
@@ -711,20 +735,26 @@ function build(){
  syncs.push(chipRow('Palette',Object.keys(PALETTES),()=>P.color2&&P.colorMix>0.5?P.palette2:P.palette,n=>goLook(P.color2||P.color,n)));
  syncs.push(chipRow('Pendulums',PENDS,()=>P.pend,n=>{pendSel=n;P.pend=n;pendVis();}));
  const G=document.getElementById('groups');const groups={};
- for(const r of PARAMS){const [id,name,g,mn,mx,st]=r;
-  if(!groups[g]){const d=document.createElement('details');if(g==='Slingshot')d.open=true;d.innerHTML='<summary>'+g+'</summary>';G.appendChild(d);groups[g]=d;}
+ /* the controls that move the liquid most (measured, tools/loom-fluid/weak.js) come first, in one open group */
+ const LIQ=['kf','inj','pace','drag','visc','Rd','flaw','selfst','swarm','fade','bright'];
+ const ORDER=LIQ.map(id=>PARAMS.find(q=>q[0]===id)).concat(PARAMS.filter(q=>!LIQ.includes(q[0])));
+ for(const r of ORDER){const [id,name,g0,mn,mx,st]=r,g=LIQ.includes(id)?'Liquid':g0;
+  /* a tap moves 1/24 of the range, a double-arrow 1/6 (was one fine step: 400 taps to cross Viscosity) */
+  const span=mx-mn,s1=Math.max(st,Math.round(span/24/st)*st),s10=Math.max(st,Math.round(span/6/st)*st);
+  if(!groups[g]){const d=document.createElement('details');if(g==='Liquid')d.open=true;d.innerHTML='<summary>'+g+'</summary>';G.appendChild(d);groups[g]=d;}
   const row=document.createElement('div');row.className='row';
   const nm=document.createElement('div');nm.className='nm';nm.textContent=name;
   const val=document.createElement('div');val.className='val';rows[id]=val;
   row.appendChild(nm);
-  for(const [lbl,mul] of [['«',-10],['–',-1]]){const b=document.createElement('button');b.textContent=lbl;b.onclick=()=>setParam(id,P[id]+mul*st);row.appendChild(b);}
+  for(const [lbl,mul] of [['«',-1],['–',-1]]){const b=document.createElement('button');b.textContent=lbl;const dv=lbl==='«'?s10:s1;b.onclick=()=>setParam(id,P[id]+mul*dv);row.appendChild(b);}
   row.appendChild(val);
-  for(const [lbl,mul] of [['+',1],['»',10]]){const b=document.createElement('button');b.textContent=lbl;b.onclick=()=>setParam(id,P[id]+mul*st);row.appendChild(b);}
+  for(const [lbl,mul] of [['+',1],['»',1]]){const b=document.createElement('button');b.textContent=lbl;const dv=lbl==='»'?s10:s1;b.onclick=()=>setParam(id,P[id]+mul*dv);row.appendChild(b);}
   row.dataset.id=id;groups[g].appendChild(row);}
  G.dataset.ready=1;pendVis();
 }
 // controls that do nothing in the chosen mode are hidden (every shown control must change the picture)
 function pendVis(){const off=new Set();if(P.pend!=='Chain'){for(const r of PARAMS)if(r[2]==='Triple pendulum')off.add(r[0]);off.add('tipst');}
+ if(P.view==='Currents'){off.add('zoom');off.add('yaw');off.add('pitch');off.add('spin');}   /* face-on liquid: these do nothing */
  if(P.pend==='None'){off.add('m1');off.add('ncard');off.add('theta0');off.add('kp');}
  document.querySelectorAll('#groups .row').forEach(r=>{r.style.display=off.has(r.dataset.id)?'none':'';});
  document.querySelectorAll('#groups details').forEach(d=>{d.style.display=[...d.querySelectorAll('.row')].some(r=>r.style.display!=='none')?'':'none';});
