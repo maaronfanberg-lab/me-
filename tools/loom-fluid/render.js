@@ -6,7 +6,7 @@ module.exports=function render(E,P,opt){opt=opt||{};const W=opt.W||270,H=opt.H||
  for(let f=0;f<F;f++){if(flow)E.flowStep(flow,P,sim);if(f%15===0)gain+=0.12*(E.exposure(acc)-gain);
   if(P.fade>0){const k=1-P.fade;for(let i=0;i<acc.length;i++)acc[i]*=k;}
   if(E.carryStep)E.carryStep(sim,W,H);
-  const a=0.0004*P.bright*(Math.min(W,H)**2)/(360*360)*9000/(sim.N*P.sub);
+  const a=0.0004*P.bright*(Math.min(W,H)**2)/(360*360)*9000/(sim.N*(sim.subUsed||P.sub||1));
   const sp=(x,y,r,g,b)=>{x|=0;y|=0;if(x<0||y<0||x>=W||y>=H)return;const k=(y*W+x)*3;acc[k]+=r*a;acc[k+1]+=g*a;acc[k+2]+=b*a;};E.frame(sim,W,H,E.carrySplat?E.carrySplat(sim,sp):sp);
   if(E.silkStep&&P.silk>0){const pk=Math.max(0,Math.min(0.98,P.persist));for(let i=0;i<silkAcc.length;i++)silkAcc[i]*=pk;E.silkStep(sim,W,H,silkAcc,opt.silkCol||'White');
    if(f%10===1){const v=[];for(let i=0;i<silkAcc.length;i+=29)if(silkAcc[i]>1e-6)v.push(silkAcc[i]);v.sort((x,y)=>x-y);const tg=v.length?0.55/v[Math.floor(0.97*(v.length-1))]:1;sg+=(isFinite(tg)?tg-sg:0)*(f<30?1:0.2);}}

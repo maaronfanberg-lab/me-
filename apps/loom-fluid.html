@@ -50,6 +50,16 @@ details[open] summary::after{content:'–'}
 // Every frame is a pure function of (params, seed, frame count).
 const PARAMS = [
  // id, name, group, min, max, step, default
+ ['Bf','Magnetic field B (tesla)','Chamber',0,4,0.05,1.5],
+ ['bsw','Field follows the swirl','Chamber',0,3,0.05,0.6],
+ ['rho','Chamber density ρ (g/cm³)','Chamber',0.01,0.5,0.01,0.15],
+ ['npart','Particles at once','Chamber',1,40,1,10],
+ ['pslope','Momentum spectrum slope','Chamber',1.1,3.5,0.1,2],
+ ['delta','Knock-on electrons ×','Chamber',0,5,0.1,1],
+ ['tspd','Track speed','Chamber',0.05,1.5,0.05,0.35],
+ ['drops','Droplet density','Chamber',0.05,1.5,0.05,0.3],
+ ['dlife','Droplet life (s)','Chamber',0.5,30,0.5,3],
+ ['dheat','Tracks heat the cloud','Chamber',0,3,0.05,1],
  ['kf','Largest swirls across','Turbulence',1,12,1,2],
  ['layers','Layers of turbulence','Turbulence',1,5,1,3],
  ['lsp','Each layer finer by ×','Turbulence',1.5,4,0.1,2.4],
@@ -60,15 +70,13 @@ const PARAMS = [
  ['heat','Heating from below N²','Heat',0,1.2,0.02,0.2],
  ['kappa','Heat diffusion κ','Heat',0,0.01,0.0001,0.0002],
  ['tauC','Cooling time τ','Heat',0.5,40,0.5,3],
- ['pace','Pace','Look',0.1,3,0.05,1],
- ['swarm','Copies','Look',500,8000,250,3000],
- ['sub','Points per frame','Look',1,12,1,6],
- ['fade','Trail fade','Look',0,0.2,0.002,0.006],
+ ['pace','Pace of the cloud','Look',0.1,3,0.05,1],
+ ['fade','Trail fade','Look',0,1,0.01,0.7],
  ['bright','Ink','Look',0.3,4,0.1,1],
  ['fres','Grid detail (2^n)','Look',6,7,1,6],
 ];
 const VIEWS=['Currents'];
-const COLORS=['Temperature','Swirl','Speed','Heat → motion'];
+const COLORS=['Charge','Momentum','Ionization','Cloud temperature','Age'];
 const PALETTES = {
  Ember:[[20,4,2],[120,20,6],[230,90,20],[255,190,80],[255,245,220]],
  Ice:[[2,8,24],[10,60,120],[40,150,210],[160,220,245],[240,252,255]],
@@ -78,7 +86,7 @@ const PALETTES = {
  Venom:[[5,20,5],[40,110,20],[160,220,40],[240,120,200],[255,240,255]],
 };
 const LBOX=6;   // the liquid's box (periodic), in the same units as before (2·Rd, Rd = 3)
-function defaults(){const P={};for(const r of PARAMS)P[r[0]]=r[6];P.view='Currents';P.color='Temperature';P.palette='Ice';P.seed=1;return P;}
+function defaults(){const P={};for(const r of PARAMS)P[r[0]]=r[6];P.view='Currents';P.color='Charge';P.palette='Ice';P.seed=1;return P;}
 function rng(seed){let a=(seed*2654435761)>>>0||1;return()=>{a^=a<<13;a>>>=0;a^=a>>>17;a^=a<<5;a>>>=0;return a/4294967296;};}
 function gauss(r){const u=Math.max(1e-12,r()),v=r();return Math.sqrt(-2*Math.log(u))*Math.cos(6.283185307*v);}
 // ---------- FFT ----------
@@ -168,6 +176,7 @@ function fluidRun(core,job){let fl=core.fl;const n=job.n,L=job.L,nn=n*n;
  const c={alpha:job.drag+extra,N2:job.N2,cool:1/job.tau+extra,nu:job.visc,kappa:job.kappa};
  for(let k=0;k<ns;k++)fluidStep(fl,job.dtF/ns,c);
  let epsIn=0;for(const r of job.rings)epsIn+=fluidRing(fl,r.kf,r.eps,job.seed,job.dtF);
+ if(job.dep&&job.dep.length===nn){const xr=fl.xr,xi=fl.xi;xr.set(job.dep);xi.fill(0);fft2(fl.F,xr,xi,false);for(let i=0;i<nn;i++)if(fl.mask[i]){fl.tr[i]+=xr[i];fl.ti[i]+=xi[i];}}
  // the fields at the new state
  const ar=fl.ar,ai=fl.ai,br=fl.br,bi=fl.bi,iv=fl.inv,kx=fl.kx,ky=fl.ky;
  for(let i=0;i<nn;i++){const q=iv[i],pr=fl.wr[i]*q,pi=fl.wi[i]*q;ar[i]=kx[i]*pr-ky[i]*pi;ai[i]=ky[i]*pr+kx[i]*pi;br[i]=fl.wr[i]-fl.ti[i];bi[i]=fl.wi[i]+fl.tr[i];}
@@ -192,60 +201,134 @@ function gridFor(P){const L=Math.round(P.layers),kl=P.kf*Math.pow(P.lsp,L-1);ret
 function fluidJob(sim,dtF){const P=sim.P,n=gridFor(P),L=LBOX;
  const ks=layerList(P,n),rings=ks.map(k=>({kf:+k.toFixed(3),eps:RING_EPS*P.inj*Math.pow(3/k,1.5)}));
  const k0=ks.length?ks[0]*2*Math.PI/L:0,drag=P.drag+(rings.length?RING_C*Math.cbrt(rings[0].eps*k0*k0):0);
- return{n,L,dtF,visc:P.visc,kappa:P.kappa,drag,N2:P.heat,tau:P.tauC,flaw:P.flaw,rings,seed:sim.frame,heatSeed:P.seed||1};}
+ /* the tracks' lost energy heats the gas: Δb = 0.15·(Tracks heat)·MeV per cell, added as a field (one forward FFT in the worker) */
+ const dep=sim.dep&&sim.depN===n&&P.dheat>0?Float64Array.from(sim.dep,v=>v*0.15*P.dheat):null;
+ return{n,L,dtF,visc:P.visc,kappa:P.kappa,drag,N2:P.heat,tau:P.tauC,flaw:P.flaw,rings,seed:sim.frame,heatSeed:P.seed||1,dep};}
 // the liquid runs two frames behind the copies: frame f samples the field produced from frame f−2 (worker or here, same order)
 function fluidBegin(sim){sim.fq=sim.fq||[];if((sim.launched||0)-(sim.used||0)>=2&&sim.fq.length){sim.fl=sim.fq.shift();sim.used=(sim.used||0)+1;if(sim.fl.reset)sim.flResets=(sim.flResets||0)+1;}}
 function fluidLaunch(sim,dtF){const job=fluidJob(sim,dtF);sim.launched=(sim.launched||0)+1;sim.fq=sim.fq||[];
  if(sim.fluidWorker){sim.inflight=(sim.inflight||0)+1;sim.fluidWorker(job);}
  else{sim.flCore=sim.flCore||{};sim.fq.push(fluidRun(sim.flCore,job));}}
-// ---------- the copies: specks of liquid ----------
-const NM=8000;
-function makeSim(P){const r=rng(P.seed),q=new Float64Array(NM*2),c=new Float32Array(NM*4);
- for(let i=0;i<NM;i++){q[2*i]=(r()-0.5)*LBOX;q[2*i+1]=(r()-0.5)*LBOX;}   // scattered evenly over the whole liquid
- // the liquid starts with a faint seeded temperature ripple so convection has something to grow from
- return{P,N:Math.min(NM,P.swarm|0),q,c,r,frame:0,mean:[0,0,0],sd:[1,1,1],vA:'Currents',fl:null};}
-function setActive(sim,n){sim.N=Math.max(50,Math.min(NM,n|0));}
-function initNorm(){}
+// ---------- the cloud chamber: charged particles through the swirling cloud ----------
+// Units: 1 box unit = 10 cm (box 60 cm), momentum/energy in MeV, B in tesla, density ρ in g/cm³ (hydrogen-like medium, Z/A 0.992, I 19.2 eV,
+// X₀ 63.04 g/cm²). Every track step uses the equations a CERN bubble/cloud chamber obeys:
+//  • Lorentz force: the direction turns by κ·ds, κ = 0.3·q·B/p  (r[cm] = p[MeV]/(3B)) — exact rotation, i.e. the Boris push for a pure B field
+//  • Bethe–Bloch (PDG): −dE/dx = K z² (Z/A) ρ /β² [½ln(2mₑc²β²γ²T_max/I²) − β²],  T_max = 2mₑc²β²γ²/(1+2γmₑ/M+(mₑ/M)²);  electrons also radiate E/X₀
+//  • Highland multiple scattering: θ₀ = 13.6 MeV/(βcp)·|z|·√(x/X₀)·(1+0.038 ln(x z²/(X₀β²)))
+//  • knock-on (δ) electrons: dN/dx = ½K(Z/A)ρ z²/β² (1/T_min − 1/T_max), kinematics cosθ = √(T(T_max+2mₑ)/(T_max(T+2mₑ)))
+//  • droplets condense in proportion to the energy lost (ionization), so slow particles draw dense tracks
+// Then the cloud takes over: droplets ride the swirling gas and evaporate; the energy the tracks lose heats the gas (b), which feeds convection;
+// and the field follows the cloud's swirl, B = B₀(1 + s·ω/ω_rms), so tracks curl with the eddies.
+const ME=0.511,KBB=0.307075,ZA=0.992,IEX=19.2e-6,X0G=63.04;
+const SPECIES=[{m:ME,w:0.3,both:1},{m:105.66,w:0.1,both:1},{m:139.57,w:0.5,both:1},{m:938.27,w:0.1,both:0}];
+const NPMAX=200,NDMAX=30000;   /* droplet pool: 60 000 cost ~40% of a frame on the dev machine */
+function dEdx(beta,gamma,M,rho){const b2=beta*beta,bg2=b2*gamma*gamma,r=ME/M,tmax=2*ME*bg2/(1+2*gamma*r+r*r);
+ const L=0.5*Math.log(Math.max(1.0001,2*ME*bg2*tmax/(IEX*IEX)))-b2;return Math.max(0,KBB*ZA*rho/b2*L);}   // MeV per cm
+function makeSim(P){const r=rng(P.seed);
+ const S={P,r,frame:0,parts:[],dx:new Float32Array(NDMAX),dy:new Float32Array(NDMAX),db:new Int32Array(NDMAX).fill(-1e9),dv:new Float32Array(NDMAX*3),dHead:0,dCount:0,
+  N:0,fl:null,vA:'Currents',mean:[0,0,0],sd:[1,1,1]};
+ for(let i=0;i<Math.round(P.npart);i++)spawn(S,null);
+ return S;}
+function setActive(){}
 function seedHeat(fl,seed){/* a faint seeded temperature ripple at the largest scales, so convection has something to grow from */
  const n=fl.n,L=fl.L;let a0=(seed*31+7)*2654435761>>>0||1;const r=()=>{a0^=a0<<13;a0>>>=0;a0^=a0>>>17;a0^=a0<<5;a0>>>=0;return a0/4294967296;};
  const gauss=()=>Math.sqrt(-2*Math.log(Math.max(1e-12,r())))*Math.cos(6.283185307*r());for(let id=0;id<n*n;id++){const kk=Math.sqrt(fl.k2[id])*L/(2*Math.PI);if(kk>0&&kk<6&&fl.mask[id]){fl.tr[id]+=0.02*n*n*gauss()/kk;}}
  // symmetrise so b stays real
  for(let id=0;id<n*n;id++){const p=fl.pid[id];if(p>id){const a=(fl.tr[id]+fl.tr[p])/2,b=(fl.ti[id]-fl.ti[p])/2;fl.tr[id]=a;fl.tr[p]=a;fl.ti[id]=b;fl.ti[p]=-b;}}fl.seeded=1;}
-function colorVal(cb,sim,i){const c=sim.c,o=i*4,fl=sim.fl;if(!fl)return 0.5;
+function initNorm(){}
+function newParticle(S,x,y,dx,dy,M,q,p){return{x,y,dx,dy,M,q,p,E:Math.sqrt(p*p+M*M),s:0,smax:0,dacc:0,born:S.frame};}
+function spawn(S,_){const r=S.r,P=S.P;
+ /* half the events are photons converting to an e⁺e⁻ pair at a scattered point (Bethe–Heitler: energy shared near-uniformly,
+    opening angle ~ mₑ/E): two spirals curling opposite ways from one spot — a two-prong V, never a star */
+ if(r()<0.5){const Eg=10*Math.pow(15,r()),x=0.04+0.92*r(),th=r()*6.2832,op=ME/Eg*4,X=(r()-0.5)*LBOX,Y=(r()-0.5)*LBOX;
+  for(const [q,f,a] of [[-1,x,op],[1,1-x,-op]]){const E=Math.max(1,f*Eg),pp=Math.sqrt(E*E-ME*ME),d=newParticle(S,X,Y,Math.cos(th+a),Math.sin(th+a),ME,q,pp);d.smax=400;d.pair=1;S.parts.push(d);}
+  return;}let u=r()*1.0,sp=SPECIES[0],acc=0;for(const s of SPECIES){acc+=s.w;if(u<acc){sp=s;break;}}
+ // momentum spectrum ∝ p^−slope; electrons softer (Compton-like, 3–80 MeV), hadrons/muons 40–3000 MeV
+ const lo=sp.m===ME?3:40,hi=sp.m===ME?80:3000,a=1-P.pslope,v=r(),p=a===0?lo*Math.pow(hi/lo,v):Math.pow(Math.pow(lo,a)+v*(Math.pow(hi,a)-Math.pow(lo,a)),1/a);
+ const th=r()*6.2832,q=sp.both?(r()<0.5?-1:1):1;
+ const pt=newParticle(S,(r()-0.5)*LBOX,(r()-0.5)*LBOX,Math.cos(th),Math.sin(th),sp.m,q,p);pt.smax=40+r()*60;   // cm of path before it leaves the chamber
+ S.parts.push(pt);}
+function deposit(S,x,y,de,beta,p,q,x0,y0){const P=S.P,r=S.r;
+ // droplets: ~36 per MeV of ionization (≈10 per cm for a minimum-ionizing track in hydrogen)
+ let want=de*36*P.drops;const ion=Math.tanh(de/(2*4.03*P.rho*0.5));   // relative to twice a minimum-ionizing step (4.03 MeV cm²/g)
+ while(want>0){if(want<1&&r()>want)break;want-=1;
+  const j=S.dHead;S.dHead=(S.dHead+1)%NDMAX;if(S.dCount<NDMAX)S.dCount++;
+  /* bubbles nucleate at random spots along the step (a Poisson process along the path), not on a regular bead spacing */
+  const u=r(),ax=x0===undefined?x:x0+(x-x0)*u,ay=y0===undefined?y:y0+(y-y0)*u;
+  S.dx[j]=ax+0.004*gauss(r);S.dy[j]=ay+0.004*gauss(r);S.db[j]=S.frame;
+  S.dv[3*j]=q<0?0.18:0.82;S.dv[3*j+1]=Math.tanh(p/250);S.dv[3*j+2]=ion;}
+ if(S.dep){const n=S.depN,g=S.dep;let gx=Math.floor((x+LBOX/2)/LBOX*n),gy=Math.floor((y+LBOX/2)/LBOX*n);gx=((gx%n)+n)%n;gy=((gy%n)+n)%n;g[gy*n+gx]+=de;}}
+function stepParticle(S,pt,budget){const P=S.P,r=S.r,fl=S.fl,ds=0.5,rho=P.rho,X0=X0G/rho;   // ds in cm
+ let used=0;
+ while(used<budget){const M=pt.M,T=pt.E-M;if(pt.s>pt.smax)return false;if(T<0.05){(S.stopped=S.stopped||[]).push(pt);return false;}
+  const gamma=pt.E/M,beta=pt.p/pt.E;
+  // field at the particle: the cloud's swirl bends it
+  /* the field is squeezed and eased by the eddies but never reverses: B = B₀·exp(½s·ω/ω_rms) (a sign flip unwound every spiral) */
+  let B=P.Bf;if(fl&&P.bsw>0)B*=Math.exp(0.5*P.bsw*Math.max(-4,Math.min(4,fluidSample(fl,fl.w,pt.x,pt.y)/(fl.wrms||1))));
+  const kap=0.3*pt.q*B/(pt.p/1000)/100;            // 1/cm
+  let ang=kap*ds;
+  const lg=1+0.038*Math.log(Math.max(1e-6,ds/X0/(beta*beta))),th0=13.6/(beta*pt.p)*Math.sqrt(ds/X0)*Math.max(0.3,lg);
+  ang+=th0*gauss(r);
+  const c=Math.cos(ang),s=Math.sin(ang),ndx=pt.dx*c-pt.dy*s,ndy=pt.dx*s+pt.dy*c;pt.dx=ndx;pt.dy=ndy;
+  let de=dEdx(beta,gamma,M,rho)*ds;
+  const deRad=M===ME?(T/X0)*ds:0;
+  const x0=pt.x,y0=pt.y;pt.x+=pt.dx*ds/10;pt.y+=pt.dy*ds/10;
+  const wrap=Math.abs(pt.x)>LBOX/2||Math.abs(pt.y)>LBOX/2;pt.x-=LBOX*Math.floor((pt.x+LBOX/2)/LBOX);pt.y-=LBOX*Math.floor((pt.y+LBOX/2)/LBOX);
+  deposit(S,pt.x,pt.y,Math.min(de,T),beta,pt.p,pt.q,wrap?undefined:x0,wrap?undefined:y0);
+  // knock-on electrons
+  if(P.delta>0&&S.parts.length<NPMAX){const r2=ME/M,tmax=Math.min(2*ME*beta*beta*gamma*gamma/(1+2*gamma*r2+r2*r2),T),tmin=2;
+   if(tmax>tmin){const rate=0.5*KBB*ZA*rho/(beta*beta)*(1/tmin-1/tmax)*ds*P.delta;
+    if(r()<rate){const Td=1/(1/tmin-r()*(1/tmin-1/tmax)),pd=Math.sqrt(Td*Td+2*Td*ME),ct=Math.min(1,Math.sqrt(Td*(tmax+2*ME)/(tmax*(Td+2*ME)))),st=Math.sqrt(1-ct*ct)*(r()<0.5?-1:1);
+     const ex=pt.dx*ct-pt.dy*st,ey=pt.dx*st+pt.dy*ct,d=newParticle(S,pt.x,pt.y,ex,ey,ME,-1,pd);d.smax=200;S.parts.push(d);de+=Td;}}}
+  const Tn=Math.max(0,T-de-deRad);pt.E=M+Tn;pt.p=Math.sqrt(Math.max(1e-9,pt.E*pt.E-M*M));pt.s+=ds;used+=ds;}
+ return true;}
+function colorVal(cb,S,j){const age=(S.frame-S.db[j]);
  switch(cb){
-  case 'Swirl':return 0.5+0.5*Math.tanh(c[o+1]/(fl.wrms||1));
-  case 'Speed':return Math.tanh(0.8*c[o]/(fl.urms||1));
-  case 'Heat → motion':return 0.5+0.5*Math.tanh(c[o+3]/((fl.urms||1)*(fl.brms||1)));
-  default:return 0.5+0.5*Math.tanh(c[o+2]/(fl.brms||1));   // Temperature
+  case 'Momentum':return S.dv[3*j+1];
+  case 'Ionization':return S.dv[3*j+2];
+  case 'Age':return Math.min(1,age/(60*S.P.dlife));
+  case 'Cloud temperature':{const fl=S.fl;return fl?0.5+0.5*Math.tanh(fluidSample(fl,fl.b,S.dx[j],S.dy[j])/(fl.brms||1)):0.5;}
+  default:return S.dv[3*j];   // Charge
  }}
 function palColor(name,t){const p=PALETTES[name]||PALETTES.Ember;if(!(t>=0))t=0;t=Math.max(0,Math.min(0.9999,t))*(p.length-1);
  const i=Math.floor(t),f=t-i,a=p[i],b=p[i+1];return[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f];}
-function frame(sim,W,H,splat){const P=sim.P,N=sim.N,q=sim.q,c=sim.c;
- fluidBegin(sim);
- const fl=sim.fl,cm=P.color2&&P.colorMix>0?P.colorMix:0,lift=0.25;
- const sc=Math.max(W,H)/LBOX;   // the box spans the screen's long side; the short side is cropped
- /* points per frame rise with the liquid's speed so a fast speck's trail stays a line (≤ 2 px between points), never dotted hair */
- const dtC=0.024*P.pace,sub=Math.min(24,Math.max(Math.round(P.sub),Math.ceil((fl?fl.urms*2:0)*dtC*sc/2))),h=dtC/sub,half=LBOX/2;sim.subUsed=sub;
- const cols=new Float32Array(N*3);
- for(let i=0;i<N;i++){let col=palColor(P.palette,lift+(1-lift)*colorVal(P.color,sim,i));
-  if(cm>0){const d=palColor(P.palette2,lift+(1-lift)*colorVal(P.color2,sim,i));col=[col[0]+(d[0]-col[0])*cm,col[1]+(d[1]-col[1])*cm,col[2]+(d[2]-col[2])*cm];}
-  cols[3*i]=col[0];cols[3*i+1]=col[1];cols[3*i+2]=col[2];}
- for(let k=0;k<sub;k++){
-  for(let i=0;i<N;i++){let x=q[2*i],y=q[2*i+1];
-   if(fl){const u=fluidSample(fl,fl.ux,x,y),v=fluidSample(fl,fl.uy,x,y),mx=x+0.5*h*u,my=y+0.5*h*v;   // midpoint step (Euler spirals specks out of eddies)
-    x+=h*fluidSample(fl,fl.ux,mx,my);y+=h*fluidSample(fl,fl.uy,mx,my);
-    x-=LBOX*Math.floor((x+half)/LBOX);y-=LBOX*Math.floor((y+half)/LBOX);q[2*i]=x;q[2*i+1]=y;}
-   splat(W/2+x*sc,H/2-y*sc,cols[3*i],cols[3*i+1],cols[3*i+2]);}}
- if(fl)for(let i=0;i<N;i++){const x=q[2*i],y=q[2*i+1],u=fluidSample(fl,fl.ux,x,y),v=fluidSample(fl,fl.uy,x,y),b=fluidSample(fl,fl.b,x,y);
-  c[4*i]=Math.hypot(u,v);c[4*i+1]=fluidSample(fl,fl.w,x,y);c[4*i+2]=b;c[4*i+3]=v*b;}
- fluidLaunch(sim,dtC);
- sim.frame++;}
+function frame(sim,W,H,splat){const S=sim,P=S.P;
+ fluidBegin(S);const fl=S.fl;
+ const n=gridFor(P);if(!S.dep||S.depN!==n){S.dep=new Float64Array(n*n);S.depN=n;}else S.dep.fill(0);
+ // tracks: each particle runs P.tspd box units of path per frame, so a curl forms in a blink and then drifts with the gas
+ const budget=P.tspd*10;const keep=[];
+ for(const pt of S.parts){if(stepParticle(S,pt,budget))keep.push(pt);}
+ /* what stopped (not left the chamber) may decay at rest — the classic π→μ→e chain of bubble-chamber photos:
+    π⁺ → μ⁺ν (μ kinetic 4.12 MeV, fixed by two-body kinematics), μ± → e±νν̄ (electron energy from the Michel spectrum x²(3−2x), E_max 52.8 MeV).
+    π⁻ is captured by a nucleus instead and leaves nothing. */
+ for(const pt of S.stopped||[]){const r=S.r,th=r()*6.2832;
+  if(Math.abs(pt.M-139.57)<1&&pt.q>0){const T=4.12,pm=Math.sqrt(T*T+2*T*105.66);S.parts.push(Object.assign(newParticle(S,pt.x,pt.y,Math.cos(th),Math.sin(th),105.66,1,pm),{smax:200,kid:1}));}
+  else if(Math.abs(pt.M-105.66)<1){let x;do{x=r();}while(r()>x*x*(3-2*x));const E=Math.max(1.5,52.8*x),pe=Math.sqrt(E*E-ME*ME);S.parts.push(Object.assign(newParticle(S,pt.x,pt.y,Math.cos(th),Math.sin(th),ME,pt.q,pe),{smax:300,kid:1}));}}
+ S.stopped=[];
+ S.parts=keep;let primaries=0;for(const pt of S.parts)if((pt.M!==ME&&!pt.kid)||pt.pair||pt.smax<200)primaries+=pt.pair?0.5:1;
+ while(primaries<Math.round(P.npart)){spawn(S);primaries++;}
+ // droplets ride the cloud (midpoint step) and evaporate (e-folding life P.dlife seconds at 60 fps)
+ const dtC=0.024*P.pace,half=LBOX/2,sc=Math.max(W,H)/LBOX,life=60*P.dlife,cm=P.color2&&P.colorMix>0?P.colorMix:0;
+ let alive=0;
+ for(let j=0;j<S.dCount;j++){const age=S.frame-S.db[j];if(age>3*life)continue;alive++;
+  let x=S.dx[j],y=S.dy[j];
+  if(fl){const u=fluidSample(fl,fl.ux,x,y),v=fluidSample(fl,fl.uy,x,y),mx=x+0.5*dtC*u,my=y+0.5*dtC*v;
+   x+=dtC*fluidSample(fl,fl.ux,mx,my);y+=dtC*fluidSample(fl,fl.uy,mx,my);x-=LBOX*Math.floor((x+half)/LBOX);y-=LBOX*Math.floor((y+half)/LBOX);S.dx[j]=x;S.dy[j]=y;}
+  /* a fresh droplet glows (half-second e-fold) so new tracks read crisp, like a chamber photo; the evaporating cloud behind is faint */
+  const w=0.45*Math.exp(-age/life)+1.2*Math.exp(-age/30);
+  let col=palColor(P.palette,0.15+0.85*colorVal(P.color,S,j));
+  if(cm>0){const d=palColor(P.palette2,0.15+0.85*colorVal(P.color2,S,j));col=[col[0]+(d[0]-col[0])*cm,col[1]+(d[1]-col[1])*cm,col[2]+(d[2]-col[2])*cm];}
+  /* a droplet is a 2×2-pixel dot: single device pixels read as near-black on a high-density phone screen */
+  const px=W/2+x*sc,py=H/2-y*sc,cr=col[0]*w,cg=col[1]*w,cb=col[2]*w;splat(px,py,cr,cg,cb);splat(px+1,py,cr,cg,cb);splat(px,py+1,cr,cg,cb);splat(px+1,py+1,cr,cg,cb);}
+ S.N=Math.max(1000,alive);S.subUsed=1;   // ink weight per droplet (four pixels each; exposure sets the final level)
+ fluidLaunch(S,dtC);
+ S.frame++;}
 // Exposure: a camera setting, not the data. Gain puts the 97th-percentile lit channel at 1.1 (≈67%); denser spots clip to white.
 function exposure(acc){const smp=[];const st=Math.max(1,Math.floor(acc.length/6000));for(let i=0;i<acc.length;i+=st)if(acc[i]>1e-6)smp.push(acc[i]);
  if(smp.length<20)return 1;smp.sort((a,b)=>a-b);const v=smp[Math.floor(smp.length*0.97)];return Math.min(50,Math.max(0.05,1.1/v));}
 // ---------- FLOW: controls drift on slow, never-repeating paths (three sines at 1, φ, 1+√2) ----------
-const FLOWBAND={inj:[0.8,2.5],drag:[0.02,0.3],visc:[0.0001,0.002],flaw:[1.2,2.2],heat:[0.05,0.6],kappa:[0.0001,0.003],tauC:[2,15],fade:[0.004,0.03],sub:[4,8],swarm:[2000,4000]};
-const NOFLOW=new Set(['kf','layers','lsp','pace','bright','fres']);   // stay where they are set
+const FLOWBAND={inj:[0.8,2.5],drag:[0.02,0.3],visc:[0.0001,0.002],flaw:[1.2,2.2],heat:[0.05,0.6],kappa:[0.0001,0.003],tauC:[2,15],Bf:[0.6,2.5],bsw:[0.3,1.6],rho:[0.03,0.2],npart:[6,18],delta:[0.5,2.5],dheat:[0.3,1.6]};
+const NOFLOW=new Set(['kf','layers','lsp','pace','bright','fres','tspd','drops','dlife','pslope','fade']);   // stay where they are set (a drifting low Trail fade smeared old droplets into hatched streaks)
 function fold(v,lo,hi){const w=hi-lo;if(w<=0)return lo;let t=(v-lo)/w;t=t-2*Math.floor(t/2);return lo+w*(t>1?2-t:t);}
 function makeFlow(seed,P){const r=rng(seed*104729+7),ch={};
  for(const q of PARAMS){const id=q[0];if(NOFLOW.has(id))continue;const per=Math.exp(Math.log(1500)+r()*(Math.log(14400)-Math.log(1500)));
@@ -258,7 +341,6 @@ function flowStep(fl,P,sim){const sp=fl.speed;fl.t+=sp;
  for(const id in fl.ch){const c=fl.ch[id],a=6.2832*c.f*fl.t;if(c.target!==c.centre)c.centre+=(c.target-c.centre)*Math.min(1,0.003*sp);
   const Sv=(0.6*Math.sin(a+c.ph[0])+0.3*Math.sin(a*1.6180339+c.ph[1])+0.2*Math.sin(a*2.4142136+c.ph[2]))/1.1;
   let v=fold(c.centre+(c.band?c.span:Math.min((c.hi-c.lo)/2,c.span*fl.reach))*Sv,c.lo,c.hi);if(c.int)v=Math.round(v);P[id]=v;}
- if(sim&&Math.round(P.swarm)!==sim.N)setActive(sim,P.swarm);
  // colour cross-fades: mode and palette glide together
  fl.ct+=sp;const pk=Object.keys(PALETTES);
  if(!P.color2&&fl.ct>fl.cHold){P.color2=COLORS[Math.floor(fl.r()*COLORS.length)];let pp;do{pp=pk[Math.floor(fl.r()*pk.length)];}while(pp===P.palette&&P.color2===P.color);P.palette2=pp;P.colorMix=0;fl.ct=0;fl.cTrans=240+fl.r()*360;}
@@ -287,7 +369,7 @@ function startWorker(){try{
  worker.onmessage=e=>{const r=e.data;if(r.gen!==gen)return;(sim.fq=sim.fq||[]).push(r);sim.inflight=Math.max(0,(sim.inflight||0)-1);};
  worker.onerror=()=>{worker=null;mode='sync';if(sim){sim.fluidWorker=null;sim.inflight=0;}};
  mode='worker';}catch(err){worker=null;mode='sync';}}
-function attach(){gen++;if(worker){const g=gen;sim.fluidWorker=job=>worker.postMessage({gen:g,job});}}
+function attach(){gen++;if(worker){const g=gen;sim.fluidWorker=job=>worker.postMessage({gen:g,job},job.dep?[job.dep.buffer]:[]);}}
 function reset(){sim=makeSim(P);attach();acc&&acc.fill(0);}
 function clearInk(){acc.fill(0);}
 // Never black: a fluid thread that goes silent (no error, no reply) is replaced by the main thread after 2 s;
@@ -316,11 +398,11 @@ function tickBody(){
 }
 // ---------- controls ----------
 const PRESETS={
- Layers:{},
- Convection:{kf:2,layers:1,inj:0.6,heat:1,tauC:12,color:'Temperature',palette:'Ember'},
- Storm:{kf:2,layers:4,lsp:2.2,inj:3,heat:0.7,color:'Swirl',palette:'Aurora'},
- Lace:{kf:5,layers:3,lsp:2,inj:1.2,heat:0.4,color:'Speed',palette:'Ice'},
- Calm:{kf:3,layers:2,inj:0.8,heat:0,drag:0.1,color:'Swirl',palette:'Bone'},
+ Chamber:{},
+ 'Hydrogen tank':{rho:0.07,Bf:1.8,npart:14,delta:1.5,heat:0.15,bsw:0.6,color:'Charge',palette:'Ice'},
+ 'Gas cloud':{rho:0.02,Bf:0.8,npart:8,dheat:0.5,heat:0.4,layers:3,bsw:1.4,color:'Cloud temperature',palette:'Aurora'},
+ Spirals:{rho:0.12,Bf:3,npart:16,pslope:2.8,delta:2.5,color:'Momentum',palette:'Spectral'},
+ Storm:{kf:2,layers:4,lsp:2.2,inj:3,heat:0.7,bsw:2,npart:12,color:'Ionization',palette:'Ember'},
 };
 const rows={};
 function fmt(id,v){const r=PARAMS.find(q=>q[0]===id);const st=r[5];const dp=st>=1?0:st>=0.1?1:st>=0.01?2:st>=0.001?3:4;
@@ -369,7 +451,7 @@ function build(){
  for(const r of PARAMS){const [id,name,g,mn,mx,st]=r;
   /* a tap moves 1/24 of the range, a double-arrow 1/6 */
   const span=mx-mn,s1=Math.max(st,Math.round(span/24/st)*st),s10=Math.max(st,Math.round(span/6/st)*st);
-  if(!groups[g]){const d=document.createElement('details');if(g!=='Look')d.open=true;d.innerHTML='<summary>'+g+'</summary>';G.appendChild(d);groups[g]=d;}
+  if(!groups[g]){const d=document.createElement('details');if(g==='Chamber')d.open=true;d.innerHTML='<summary>'+g+'</summary>';G.appendChild(d);groups[g]=d;}
   const row=document.createElement('div');row.className='row';
   const nm=document.createElement('div');nm.className='nm';nm.textContent=name;
   const val=document.createElement('div');val.className='val';rows[id]=val;
