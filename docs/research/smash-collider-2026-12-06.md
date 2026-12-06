@@ -63,7 +63,7 @@ Checks:
 | liquid Ne X₀ | 23.97 cm (PDG 24.0) | pass |
 | min dE/dx in H₂ | 4.059 MeV cm²/g (PDG 4.034) | pass |
 | charged multiplicity, 200 GeV π⁻, 30 % Ne | 11.7 per event (formula 11.7) | pass |
-| chamber helix radius | same κ = 3qB/p⊥ as LOOM's verified stepper; not separately fitted here | n/a — to add |
+| chamber helix radius (vacuum test hook) | 12 closed circles, measured/expected 1.0000–1.0003 | pass. First two tests read 5–17 % low: real energy loss and scattering in the liquid, then a broken vacuum trick (negative neon fraction) — fixed the tests, engine unchanged |
 | collider checks (phys.js) | 10/10 | pass |
 | browser: errors, fps (dev machine only) | 0; chamber 57, 3D 60 | pass / n/a on phone |
 | dark films too dim; dark text on dark film | fixed: alpha ≥ 0.62, width 0.9–2.5 px; text colour follows ground luminance | fixed |

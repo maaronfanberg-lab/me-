@@ -199,7 +199,7 @@ const CHSP={e:{m:0.511,ct:0},mu:{m:105.66,ct:65860},pi:{m:139.57,ct:780.45},K:{m
 function chPart(sp,q,x,y,px,py,pz,t,gen){return{sp,q,x,y,px,py,pz,t,gen,pts:[x,y],ts:[t],ion:[]};}
 function chDecay2(r,parent,m1,m2){const Mm=CHSP[parent.sp].m,p=Math.hypot(parent.px,parent.py,parent.pz),E=Math.hypot(p,Mm),V=[E/1000,parent.px/1000,parent.py/1000,parent.pz/1000];
  const d=twoBody(r,V,m1/1000,m2/1000);return d?d.map(v=>[v[1]*1000,v[2]*1000,v[3]*1000]):null;}
-function chamberEvent(P,idx){const r=rng(P.seed*7777+idx*104729+3),md=chMedium(P.neon),B=P.Bch,parts=[],out=[],stats={ch:0,pairs:0,v0:0,delta:0,kinks:0,decays:0};
+function chamberEvent(P,idx){const r=rng(P.seed*7777+idx*104729+3),md=P.vacuum?{rho:1e-9,ZA:0.992,I:21.8e-6,X0:1e15,w:0}:chMedium(P.neon),   /* vacuum: test hook only (pure Lorentz motion) */B=P.Bch,parts=[],out=[],stats={ch:0,pairs:0,v0:0,delta:0,kinks:0,decays:0};
  const Hc=P.chH||300,y0=-20,vx=40*(r()-0.5),vy=Hc*(0.18+0.12*r()),Eb=P.ebeam*1000;
  const push=(sp,q,x,y,p3,t,gen)=>{if(parts.length+out.length<2500)parts.push(chPart(sp,q,x,y,p3[0],p3[1],p3[2],t,gen));};
  // passing beam tracks (did not interact): straight, minimum-ionizing, a little spread
