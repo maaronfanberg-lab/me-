@@ -75,3 +75,14 @@ Default per event: ~470 e⁺e⁻ pairs, ~310 δ-rays, ~0.8 V⁰.
 - Save picture: full-resolution PNG in an overlay to press and hold.
 - 10 ms drawing budget per frame; each Helices (3D) collision gets its own seeded camera angle.
 Checks (headless, 390×780 @2x): 0 errors. Chamber fps 58 (CPU normal) and 43 (CPU 4× throttled). Worst single frame 112 ms normal / 450 ms throttled: the whole chamber event is generated in one go at launch. Open item: move event generation off the main thread.
+
+## Revision 4 — Alex's notes on the Settings panel (screenshot, 2026-12-06 15:00)
+Errors:
+- Panel text was unreadable on dark films (pale text on a pale panel). Fixed: the panel follows the ground (dark panel #0e0b18 with pale text on dark films; paper panel with ink on paper).
+- The selected chip was pale on pale. Fixed: accent fill with dark text.
+- The decorative physics paragraph was kept despite our agreement. Removed.
+Taste:
+- Colour: values in the film's accent (lavender on Violet, crimson on paper); section headings in cobalt/sky; larger values.
+- Adjusting: tapping « – + » on a setting tucks the panel away and shows a slim one-control bar (« – value + » ⋯), so the picture stays visible.
+- Idle hiding: the slim bar after 5 s, the full panel after 15 s.
+New check (tools/smash/ui4.py): panel colours resolved per ground; slim bar appears and adjusts (neon 0.35 → 0.40); both idle timers close; 0 errors.
