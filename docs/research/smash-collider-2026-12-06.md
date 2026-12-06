@@ -36,3 +36,13 @@
 
 ## Validation for Alex's gate
 Pass if Alex can say, from the screen alone, which collision just happened, and can watch the Z peak (and, in Higgs → γγ mode, the 125 GeV bump) rise as collisions add up.
+
+## Revision 1 — "the interface sucks, looks like sci-fi" (taste)
+What changed:
+- Ground is now warm paper (#efe8dc) with ink. Soft tracks are charcoal hairlines (alpha 0.13–0.22); pT > 2 GeV tracks take colour by pT (violet → cobalt → emerald → ochre → crimson). Muons are crimson, electrons emerald, photons ochre dashes (only above 1 GeV).
+- The detector shows only faint calorimeter faces, the coil and the iron rings; tracker layer rings and filled bands are gone.
+- Jets are translucent discs on the calorimeter, area ∝ pT (were wedge cones). Missing ET is one ink line (was a neon dashed arrow).
+- The corner readout is replaced by one italic caption ("a Z boson, gone to two muons · 90.9 GeV"); full numbers sit under Settings → Words. The histogram is thin ink bars with a crimson dashed line at the known mass, and can be hidden.
+- Buttons are plain italic words. The old look stays available as Ground → Night.
+- Errors found while restyling: soft π⁰ photons drew a dashed ochre ring → not drawn below 1 GeV; soft calorimeter deposits drew a ring of ticks → not drawn below 0.4 GeV (still counted).
+Checks: 0 errors, 60 fps (dev machine only), Z histogram peak 91.5 GeV after 30 s fast.

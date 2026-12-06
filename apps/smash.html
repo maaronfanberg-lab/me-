@@ -3,23 +3,24 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SMASH — collider event display</title>
 <style>
-:root{--bg:#0a0b16;--fg:#efe6dc;--dim:#9a8f86;--line:#2a2733;--chip:#16141f;--on:#e8823a}
+:root{--bg:#efe8dc;--fg:#2a2622;--dim:#857a6e;--line:#d6ccbd;--chip:#f6f1e8;--on:#c8202f}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--fg);font:14px/1.3 ui-sans-serif,system-ui,-apple-system,sans-serif}
 canvas.full{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;display:block}
 #bgc{background:var(--bg)}
-#hist{position:fixed;left:8px;right:8px;bottom:58px;height:22vh;pointer-events:none}
-#info{position:fixed;left:10px;top:10px;font-size:12px;line-height:1.45;color:#d9cfc4;pointer-events:none;font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #000}
-#info b{color:#fff}
-#wrap{position:fixed;left:0;right:0;bottom:0;max-height:62vh;max-height:62dvh;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;background:rgba(10,11,22,.92);border-top:1px solid var(--line);padding:0 0 24px;display:none;z-index:5}
+#hist{position:fixed;left:14%;right:14%;bottom:92px;height:13vh;pointer-events:none}
+#info{position:fixed;left:0;right:0;bottom:62px;text-align:center;font:italic 15px/1.4 Georgia,'Times New Roman',serif;color:var(--fg);pointer-events:none;opacity:.8}
+#info.full{bottom:auto;top:12px;text-align:left;padding:0 12px;font:12px/1.45 ui-sans-serif,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+#info b{font-weight:600}
+#wrap{position:fixed;left:0;right:0;bottom:0;max-height:62vh;max-height:62dvh;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;background:rgba(246,241,232,.96);border-top:1px solid var(--line);padding:0 0 24px;display:none;z-index:5}
 #wrap.open{display:block}
 #wrap .inner{max-width:760px;margin:0 auto}
-#hide{position:sticky;top:0;z-index:2;display:block;width:100%;border-radius:0;border:0;border-bottom:1px solid var(--line);background:#141322;padding:12px}
-#gear{position:fixed;right:12px;bottom:12px;z-index:3;background:rgba(22,20,31,.85)}
-#smashb{position:fixed;left:12px;bottom:12px;z-index:3;background:rgba(40,22,12,.85);border-color:#e8823a}
+#hide{position:sticky;top:0;z-index:2;display:block;width:100%;border-radius:0;border:0;border-bottom:1px solid var(--line);background:#ece4d6;padding:12px}
+#gear,#smashb{position:fixed;bottom:12px;z-index:3;background:transparent;border:0;font:italic 15px Georgia,serif;color:var(--fg);opacity:.75}
+#gear{right:6px}#smashb{left:6px}
 .bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px}
 button{font:inherit;color:var(--fg);background:var(--chip);border:1px solid var(--line);border-radius:9px;padding:9px 12px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
-button.on{border-color:var(--on);color:#fff;background:#2a1a10}
+button.on{border-color:var(--fg);color:#fbf7f0;background:var(--fg)}
 .lab{width:100%;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:6px 0 -2px}
 .row{display:flex;align-items:center;gap:6px;padding:4px 10px}
 .row .nm{flex:1;min-width:0;font-size:13px}
@@ -194,7 +195,7 @@ const PARAMS=[
  ['fade','Afterglow (seconds)',0.3,30,0.1,2],
  ['seed','Seed',1,999,1,1],
 ];
-const P={};for(const p of PARAMS)P[p[3]===undefined?0:p[0]]=p[5];P.proc='Everything';P.view='Across the beam';P.hist='Lepton pairs (Z)';P.expose=false;
+const P={};for(const p of PARAMS)P[p[3]===undefined?0:p[0]]=p[5];P.proc='Everything';P.view='Across the beam';P.theme='Paper';P.words='Caption';P.numbers=false;P.histOn=true;P.hist='Lepton pairs (Z)';P.expose=false;
 const HISTS={'Lepton pairs (Z)':{key:'mll',lo:60,hi:120,bins:60,mark:M.Z,unit:'m(ℓℓ)'},'Two photons (Higgs)':{key:'mgg',lo:100,hi:160,bins:30,mark:M.H,unit:'m(γγ)'},'Four leptons (Higgs)':{key:'m4l',lo:70,hi:180,bins:22,mark:M.H,unit:'m(4ℓ)'}};
 const bgc=document.getElementById('bgc'),bgx=bgc.getContext('2d'),cv=document.getElementById('c'),cx=cv.getContext('2d'),hc=document.getElementById('hist'),hx=hc.getContext('2d'),info=document.getElementById('info'),err=document.getElementById('err');
 window.addEventListener('error',e=>{err.style.display='block';err.textContent='Error: '+e.message;});
@@ -202,22 +203,27 @@ let W=0,H=0,DPR=1,sc=1,live=[],evCount=0,nextAt=0,tNow=0,last=0,stats={Z:0,H:0},
 // Kandinsky-leaning colour: tracks by pT — violet loopers, cobalt, teal, ochre, vermilion
 function ptColor(pt){const st=[[0.2,[140,90,220]],[0.6,[60,110,230]],[2,[40,190,190]],[8,[240,190,60]],[30,[235,70,50]]];
  if(pt<=st[0][0])return st[0][1];for(let i=1;i<st.length;i++)if(pt<=st[i][0]){const a=st[i-1],b=st[i],f=Math.log(pt/a[0])/Math.log(b[0]/a[0]);return a[1].map((c,k)=>c+(b[1][k]-c)*f);}return st[st.length-1][1];}
-const COL={mu:'#ff3d5a',e:'#7dff7a',gamma:'#ffd84a',ecal:'#58e07a',hcal:'#4a7dff',met:'#ff4fd8',jet:'rgba(240,170,60,0.09)',jetEdge:'rgba(240,170,60,0.5)'};
+/* two grounds. Paper: ink on warm paper, colour only where the physics puts it (Kandinsky's crimson, cobalt, ochre, emerald, violet).
+   Night: the earlier glowing display. Soft tracks are hairlines; leptons, photons, towers, jets carry the colour. */
+const THEMES={
+ Paper:{bg:'#efe8dc',ring:'rgba(60,45,30,0.10)',ring2:'rgba(60,45,30,0.05)',comp:'source-over',soft:[38,34,44],softA:[0.13,0.22,0.6],mu:'#c8202f',e:'#1d8a5a',gamma:'rgba(214,150,20,0.75)',ecal:'rgba(224,160,32,0.75)',hcal:'rgba(31,79,168,0.6)',met:'#1b1814',hit:'rgba(30,26,22,0.35)',hitHard:'rgba(30,26,22,0.8)',
+  hard:[[0.2,[91,58,143]],[2,[91,58,143]],[5,[31,79,168]],[12,[29,138,90]],[30,[224,160,32]],[80,[200,32,47]]],jets:['rgba(31,79,168,0.22)','rgba(200,32,47,0.20)','rgba(224,160,32,0.28)','rgba(91,58,143,0.22)','rgba(29,138,90,0.22)'],bars:'#2a2622'},
+ Night:{bg:'#0a0b16',ring:'rgba(120,130,170,0.22)',ring2:'rgba(120,130,170,0.12)',comp:'lighter',soft:[140,120,230],softA:[0.22,0.4,0.9],mu:'#ff3d5a',e:'#7dff7a',gamma:'rgba(255,216,74,0.35)',ecal:'rgba(88,224,122,0.55)',hcal:'rgba(74,125,255,0.5)',met:'#ff4fd8',hit:'rgba(220,220,255,0.28)',hitHard:'rgba(255,255,255,0.75)',
+  hard:[[0.2,[140,90,220]],[0.6,[60,110,230]],[2,[40,190,190]],[8,[240,190,60]],[30,[235,70,50]]],jets:['rgba(240,170,60,0.09)'],bars:'#e0d6ca'}};
+let TH=THEMES.Paper;
+function hardColor(pt){const st=TH.hard;if(pt<=st[0][0])return st[0][1];for(let i=1;i<st.length;i++)if(pt<=st[i][0]){const a=st[i-1],b=st[i],f=Math.log(pt/a[0])/Math.log(b[0]/a[0]);return a[1].map((c,k)=>c+(b[1][k]-c)*f);}return st[st.length-1][1];}
 function size(){DPR=Math.min(2,window.devicePixelRatio||1);W=Math.round(innerWidth*DPR);H=Math.round(innerHeight*DPR);for(const c of [bgc,cv]){c.width=W;c.height=H;}
  hc.width=Math.round(hc.clientWidth*DPR);hc.height=Math.round(hc.clientHeight*DPR);drawDetector();}
 /* framed on the calorimeters and coil (r ≤ 3.4 m): muons run off the edge into the iron, as in real event displays */
 function scaleFor(){const side=P.view==='Along the beam';return side?Math.min(W/(2*4.6*1.1),H*0.7/(2*3.4)):Math.min(W,H*0.78)/(2*3.4);}
 function cxy(){return[W/2,H*0.39];}
 function proj(x,y,z){const [ox,oy]=cxy();if(P.view==='Along the beam'){const rs=Math.hypot(x,y)*(y>=0?1:-1);return[ox+z*sc*1.1,oy-rs*sc];}return[ox+x*sc,oy-y*sc];}
-function drawDetector(){sc=scaleFor();bgx.clearRect(0,0,W,H);bgx.fillStyle='#0a0b16';bgx.fillRect(0,0,W,H);const [ox,oy]=cxy();bgx.lineWidth=1*DPR;
+function drawDetector(){sc=scaleFor();bgx.clearRect(0,0,W,H);bgx.fillStyle=TH.bg;bgx.fillRect(0,0,W,H);document.body.style.background=TH.bg;const [ox,oy]=cxy();bgx.lineWidth=1*DPR;
  const side=P.view==='Along the beam';
  const ring=(r,col,w)=>{bgx.strokeStyle=col;bgx.lineWidth=(w||1)*DPR;if(side){bgx.strokeRect(ox-DET.zt*sc*1.1*(r/DET.ecal>1?Math.min(2.4,r/DET.ecal):1),oy-r*sc,2*DET.zt*sc*1.1*(r/DET.ecal>1?Math.min(2.4,r/DET.ecal):1),2*r*sc);}else{bgx.beginPath();bgx.arc(ox,oy,r*sc,0,6.2832);bgx.stroke();}};
- for(const r of DET.pix)ring(r,'rgba(120,130,170,0.22)');for(const r of DET.strip)ring(r,'rgba(120,130,170,0.16)');
- // ECAL and HCAL bands, coil, muon stations in the iron
- bgx.fillStyle='rgba(60,180,100,0.07)';if(!side){bgx.beginPath();bgx.arc(ox,oy,DET.hcal0*sc,0,6.2832);bgx.arc(ox,oy,DET.ecal*sc,0,6.2832,true);bgx.fill();bgx.fillStyle='rgba(70,110,230,0.07)';bgx.beginPath();bgx.arc(ox,oy,DET.hcal1*sc,0,6.2832);bgx.arc(ox,oy,DET.hcal0*sc,0,6.2832,true);bgx.fill();}
- ring(DET.ecal,'rgba(88,224,122,0.35)');ring(DET.hcal0,'rgba(74,125,255,0.35)');ring(DET.coil,'rgba(200,200,220,0.35)',2);
- for(const r of DET.mu)ring(r,'rgba(255,61,90,0.18)');ring(DET.yoke,'rgba(160,150,140,0.25)');
- if(side){bgx.strokeStyle='rgba(255,255,255,0.15)';bgx.beginPath();bgx.moveTo(0,oy);bgx.lineTo(W,oy);bgx.stroke();}}
+ /* the detector stays out of the way: calorimeter faces, the coil and the iron as faint lines, nothing else */
+ ring(DET.ecal,TH.ring);ring(DET.hcal0,TH.ring2);ring(DET.coil,TH.ring);for(const r of DET.mu)ring(r,TH.ring2);
+ if(side){bgx.strokeStyle=TH.ring2;bgx.beginPath();bgx.moveTo(0,oy);bgx.lineTo(W,oy);bgx.stroke();}}
 // a collision becomes a set of drawable flights
 function launch(){const ev=makeEvent(P,evCount),rec=reconstruct(ev,P);evCount++;
  const fl=[];for(const p of ev.parts){const pr=propagate(p,P);if(pr.pts.length<6&&!pr.dep.length)continue;
@@ -228,45 +234,52 @@ function launch(){const ev=makeEvent(P,evCount),rec=reconstruct(ev,P);evCount++;
  if(live.length>4)live.shift();
  showInfo(live[live.length-1]);drawHist();}
 const PNAME={jets:'Jets (quarks and gluons)',Zmumu:'Z boson → μ⁺μ⁻',Zee:'Z boson → e⁺e⁻',W:'W boson → lepton + neutrino',Hgg:'Higgs → γγ candidate',H4l:'Higgs → 4 leptons candidate',ttbar:'Top-quark pair',soft:'Soft collision'};
-function showInfo(e){if(!e)return;const r=e.rec,f=v=>v.toFixed(1);let s='<b>Collision '+evCount+'</b> · '+PNAME[e.proc]+' · '+e.n+' particles<br>';
+const CAP={jets:'two jets of quarks and gluons',Zmumu:'a Z boson, gone to two muons',Zee:'a Z boson, gone to two electrons',W:'a W boson: one lepton and a missing neutrino',Hgg:'two photons — Higgs or background',H4l:'four leptons — Higgs or background',ttbar:'a pair of top quarks',soft:'a glancing collision'};
+function showInfo(e){if(!e)return;const r=e.rec,f=v=>v.toFixed(1);
+ if(!P.numbers){info.className='';let m=r.m4l?`  ·  ${f(r.m4l)} GeV`:r.mgg?`  ·  ${f(r.mgg)} GeV`:r.mll?`  ·  ${f(r.mll)} GeV`:'';info.textContent=CAP[e.proc]+m;return;}
+ info.className='full';let s='<b>Collision '+evCount+'</b> · '+PNAME[e.proc]+' · '+e.n+' particles<br>';
  const objs=[];if(r.mus.length)objs.push(r.mus.length+' μ');if(r.els.length)objs.push(r.els.length+' e');if(r.phs.length)objs.push(r.phs.length+' γ');if(r.jets.length)objs.push(r.jets.length+' jets');objs.push('missing E<sub>T</sub> '+f(r.met)+' GeV');
  s+='Reconstructed: '+objs.join(' · ')+'<br>';const ms=[];if(r.mll)ms.push('m(ℓℓ) = <b>'+f(r.mll)+'</b> GeV');if(r.mgg)ms.push('m(γγ) = <b>'+f(r.mgg)+'</b> GeV');if(r.m4l)ms.push('m(4ℓ) = <b>'+f(r.m4l)+'</b> GeV');if(ms.length)s+=ms.join(' · ')+'<br>';
- s+='<span style="color:#9a8f86">Z candidates '+stats.Z+' · Higgs candidates '+stats.H+'</span>';info.innerHTML=s;}
+ s+='Z candidates '+stats.Z+' · Higgs candidates '+stats.H;info.innerHTML=s;}
 function drawHist(){const k=P.hist,h=HISTS[k],d=hists[k],w=hc.width,ht=hc.height;hx.clearRect(0,0,w,ht);const mx=Math.max(3,...d),pad=6*DPR,bw_=(w-2*pad)/h.bins;
- hx.fillStyle='rgba(10,11,22,0.55)';hx.fillRect(0,0,w,ht);
- for(let i=0;i<h.bins;i++){const v=d[i]/mx,c=ptColor(2+i/h.bins*20);hx.fillStyle=`rgba(${c[0]|0},${c[1]|0},${c[2]|0},0.85)`;const bh=v*(ht-26*DPR);hx.fillRect(pad+i*bw_+1,ht-14*DPR-bh,bw_-2,bh);}
- const xm=pad+(h.mark-h.lo)/(h.hi-h.lo)*(w-2*pad);hx.strokeStyle='rgba(255,255,255,0.35)';hx.setLineDash([4*DPR,4*DPR]);hx.beginPath();hx.moveTo(xm,4*DPR);hx.lineTo(xm,ht-14*DPR);hx.stroke();hx.setLineDash([]);
- hx.fillStyle='#bdb3a8';hx.font=(10*DPR)+'px system-ui';hx.fillText(h.unit+'  '+h.lo+'–'+h.hi+' GeV   ('+d.reduce((a,b)=>a+b,0)+' events)',pad,ht-3*DPR);hx.fillText(h.mark.toFixed(1),xm+3*DPR,12*DPR);}
+ /* a quiet histogram: thin ink bars, one dashed line at the particle's known mass */
+ for(let i=0;i<h.bins;i++){const v=d[i]/mx;hx.fillStyle=TH.bars;hx.globalAlpha=0.75;const bh=v*(ht-26*DPR);hx.fillRect(pad+i*bw_+bw_*0.3,ht-14*DPR-bh,Math.max(1,bw_*0.4),bh);hx.globalAlpha=1;}
+ const xm=pad+(h.mark-h.lo)/(h.hi-h.lo)*(w-2*pad);hx.strokeStyle=TH.mu;hx.setLineDash([4*DPR,4*DPR]);hx.beginPath();hx.moveTo(xm,4*DPR);hx.lineTo(xm,ht-14*DPR);hx.stroke();hx.setLineDash([]);
+ hx.fillStyle=TH.bars;hx.globalAlpha=0.6;hx.font='italic '+(10*DPR)+'px Georgia,serif';hx.fillText(h.unit+'  '+h.lo+'–'+h.hi+' GeV   ('+d.reduce((a,b)=>a+b,0)+' events)',pad,ht-3*DPR);hx.fillText(h.mark.toFixed(1),xm+3*DPR,12*DPR);hx.globalAlpha=1;}
 // draw the newly revealed part of each flight; old events fade (afterglow) unless long exposure is on
 function frame(ts){const dt=Math.min(0.1,(ts-(last||ts))/1000);last=ts;tNow+=dt;
  if(tNow>=nextAt){launch();nextAt=tNow+60/P.rate;}
  cx.globalCompositeOperation='destination-out';cx.fillStyle=`rgba(0,0,0,${P.expose?0.002:Math.min(0.5,dt*3/P.fade)})`;cx.fillRect(0,0,W,H);
- cx.globalCompositeOperation='lighter';cx.lineCap='round';
+ cx.globalCompositeOperation=TH.comp;cx.lineCap='round';
  for(const e of live){const age=tNow-e.t0,reach=age/P.slow*7.5;if(e.done)continue;let all=true;
   for(const f of e.fl){const target=Math.min(f.len,reach*(f.kind==='mu'?1:1));if(f.drawn>=f.L.length-1&&f.towerDone)continue;all=false;
    let i=f.drawn;const lw=(f.kind==='mu'?2.4:f.kind==='e'?2:f.pt>2?1.5:0.7)*DPR;
    if(f.kind!=='gamma'||true){cx.beginPath();let moved=false;const p0=proj(f.pts[3*i],f.pts[3*i+1],f.pts[3*i+2]);cx.moveTo(p0[0],p0[1]);
     while(i<f.L.length-1&&f.L[i+1]<=target){i++;const p=proj(f.pts[3*i],f.pts[3*i+1],f.pts[3*i+2]);cx.lineTo(p[0],p[1]);moved=true;}
-    if(moved){let col;if(f.kind==='mu')col=COL.mu;else if(f.kind==='e')col=COL.e;else if(f.kind==='gamma'){col='rgba(255,216,74,0.35)';}else{const c=ptColor(f.pt);col=`rgba(${c[0]|0},${c[1]|0},${c[2]|0},${f.pt<0.5?0.22:f.pt<2?0.4:0.9})`;}   /* soft tracks faint so hundreds don't pile into a white blob */
-     cx.strokeStyle=col;cx.lineWidth=f.kind==='gamma'?0.8*DPR:lw;if(f.kind==='gamma')cx.setLineDash([3*DPR,4*DPR]);cx.stroke();cx.setLineDash([]);}
+    if(moved){let col;if(f.kind==='mu')col=TH.mu;else if(f.kind==='e')col=TH.e;else if(f.kind==='gamma'){col=TH.gamma;}else if(f.pt<2){const c=TH.soft;col=`rgba(${c[0]},${c[1]},${c[2]},${f.pt<0.5?TH.softA[0]:TH.softA[1]})`;}else{const c=hardColor(f.pt);col=`rgba(${c[0]|0},${c[1]|0},${c[2]|0},${TH.softA[2]})`;}   /* soft tracks are hairlines; hard tracks take colour by pT */
+     if(f.kind==='gamma'&&f.pt<1)col='rgba(0,0,0,0)';   /* soft π⁰ photons (hundreds) are not drawn: they made a dashed ochre ring */
+     cx.strokeStyle=col;cx.lineWidth=f.kind==='gamma'?(f.pt>10?1.4:0.8)*DPR:lw;if(f.kind==='gamma')cx.setLineDash([3*DPR,4*DPR]);cx.stroke();cx.setLineDash([]);}
     // tracker hits passed in this frame
-    if(moved&&f.hits.length){const hs=(f.kind==='mu'||f.kind==='e'||f.pt>2?2.4:1.3)*DPR;cx.fillStyle=f.kind==='mu'?'#ffd0d6':f.pt>2?'rgba(255,255,255,0.75)':'rgba(220,220,255,0.28)';   /* soft-track hits small and faint */for(let h=0;h<f.hits.length;h+=3){const hr=Math.hypot(f.hits[h],f.hits[h+1]);const k=nearestIdx(f,h);if(k>f.drawn&&k<=i){const p=proj(f.hits[h],f.hits[h+1],f.hits[h+2]);cx.fillRect(p[0]-hs/2,p[1]-hs/2,hs,hs);}}}
+    if(moved&&f.hits.length){const hs=(f.kind==='mu'||f.kind==='e'||f.pt>2?2.4:1.3)*DPR;cx.fillStyle=f.kind==='mu'||f.pt>2?TH.hitHard:TH.hit;   /* soft-track hits small and faint */for(let h=0;h<f.hits.length;h+=3){const hr=Math.hypot(f.hits[h],f.hits[h+1]);const k=nearestIdx(f,h);if(k>f.drawn&&k<=i){const p=proj(f.hits[h],f.hits[h+1],f.hits[h+2]);cx.fillRect(p[0]-hs/2,p[1]-hs/2,hs,hs);}}}
     f.drawn=i;}
    // calorimeter towers when the particle arrives
-   if(!f.towerDone&&f.drawn>=f.L.length-1){f.towerDone=true;for(const d of f.dep){const b=((Math.floor((d.phi+Math.PI)/(2*Math.PI)*72)%72)+72)%72;(d.c==='E'?e.towersE:e.towersH)[b]+=d.e;tower(d);}}}
+   if(!f.towerDone&&f.drawn>=f.L.length-1){f.towerDone=true;for(const d of f.dep){const b=((Math.floor((d.phi+Math.PI)/(2*Math.PI)*72)%72)+72)%72;(d.c==='E'?e.towersE:e.towersH)[b]+=d.e;if(d.e>0.4)tower(d);}}}   /* soft deposits (<0.4 GeV) are counted, not drawn: hundreds of them made a ring of ticks */
   if(all&&age>P.slow*1.5){e.done=true;drawObjects(e);}}
  requestAnimationFrame(frame);}
 function nearestIdx(f,h){const hr=Math.hypot(f.hits[h],f.hits[h+1]);for(let i=0;i<f.L.length;i++){if(Math.abs(Math.hypot(f.pts[3*i],f.pts[3*i+1])-hr)<0.02&&Math.abs(f.pts[3*i]-f.hits[h])<0.05)return i;}return 0;}
 // a tower is a radial bar on the calorimeter face, length ∝ log(1+E_T): ECAL green, HCAL blue
 function tower(d){const side=P.view==='Along the beam',[ox,oy]=cxy(),r0=d.c==='E'?DET.ecal:DET.hcal0,len=(d.c==='E'?0.45:0.9)*Math.log1p(d.e)/Math.log1p(60),dphi=Math.PI/72;
- cx.fillStyle=d.c==='E'?'rgba(88,224,122,0.55)':'rgba(74,125,255,0.5)';
+ cx.fillStyle=d.c==='E'?TH.ecal:TH.hcal;
  if(side){const th=2*Math.atan(Math.exp(-d.eta)),sg=Math.sin(d.phi)>=0?1:-1,a=Math.atan2(sg*Math.sin(th),Math.cos(th));const p1=[ox+Math.cos(a)*r0*sc*1.1,oy-Math.sin(a)*r0*sc],p2=[ox+Math.cos(a)*(r0+len)*sc*1.1,oy-Math.sin(a)*(r0+len)*sc];
   cx.strokeStyle=cx.fillStyle;cx.lineWidth=4*DPR;cx.beginPath();cx.moveTo(p1[0],p1[1]);cx.lineTo(p2[0],p2[1]);cx.stroke();return;}
  cx.beginPath();cx.arc(ox,oy,r0*sc,-(d.phi-dphi),-(d.phi+dphi),true);cx.arc(ox,oy,(r0+len)*sc,-(d.phi+dphi),-(d.phi-dphi),false);cx.closePath();cx.fill();}
 // once a collision has fully flown: jets as translucent cones, missing-energy arrow
 function drawObjects(e){if(P.view==='Along the beam')return;const [ox,oy]=cxy(),r=e.rec;
- for(const j of r.jets){const w=0.4;cx.fillStyle=COL.jet;cx.beginPath();cx.moveTo(ox,oy);cx.arc(ox,oy,DET.hcal1*sc,-(j.phi-w),-(j.phi+w),true);cx.closePath();cx.fill();}
- if(r.met>20){const L=Math.min(6.5,1.5+r.met/40)*sc,a=r.metphi;cx.strokeStyle=COL.met;cx.lineWidth=2.5*DPR;cx.setLineDash([8*DPR,5*DPR]);cx.beginPath();cx.moveTo(ox,oy);cx.lineTo(ox+Math.cos(a)*L,oy-Math.sin(a)*L);cx.stroke();cx.setLineDash([]);}}
+ /* each jet is a translucent disc out on the calorimeter in its direction, area ∝ its pT */
+ cx.globalCompositeOperation=TH.comp==='lighter'?'lighter':'multiply';
+ r.jets.forEach((j,k)=>{const rr=Math.min(1.1,0.18*Math.sqrt(j.pt/30))*sc,R0=(DET.hcal0+0.35)*sc;cx.fillStyle=TH.jets[k%TH.jets.length];cx.beginPath();cx.arc(ox+Math.cos(j.phi)*R0,oy-Math.sin(j.phi)*R0,rr,0,6.2832);cx.fill();});
+ cx.globalCompositeOperation='source-over';
+ if(r.met>20){const L=Math.min(6.5,1.5+r.met/40)*sc,a=r.metphi;cx.strokeStyle=TH.met;cx.lineWidth=1.6*DPR;cx.setLineDash([]);cx.beginPath();cx.moveTo(ox,oy);cx.lineTo(ox+Math.cos(a)*L,oy-Math.sin(a)*L);cx.stroke();cx.setLineDash([]);}}
 // ---------- settings (every control is tap-only) ----------
 const ui=document.getElementById('ui'),syncs=[];
 function chips(label,opts,get,set){const b=document.createElement('div');b.className='bar';b.innerHTML='<div class="lab">'+label+'</div>';const bs=[];
@@ -275,6 +288,9 @@ function chips(label,opts,get,set){const b=document.createElement('div');b.class
 chips('Collisions',Object.keys(MIX),()=>P.proc,v=>{P.proc=v;});
 chips('Histogram',Object.keys(HISTS),()=>P.hist,v=>{P.hist=v;drawHist();});
 chips('View',['Across the beam','Along the beam'],()=>P.view,v=>{P.view=v;cx.clearRect(0,0,W,H);for(const e of live){e.done=true;}drawDetector();});
+chips('Ground',['Paper','Night'],()=>P.theme,v=>{P.theme=v;TH=THEMES[v];cx.clearRect(0,0,W,H);for(const e of live)e.done=true;drawDetector();drawHist();});
+chips('Words',['Caption','Numbers','None'],()=>P.words,v=>{P.words=v;P.numbers=v==='Numbers';info.style.display=v==='None'?'none':'';showInfo(live[live.length-1]);});
+chips('Histogram shown',['Yes','No'],()=>P.histOn?'Yes':'No',v=>{P.histOn=v==='Yes';hc.style.display=P.histOn?'':'none';});
 chips('Exposure',['Afterglow','Long exposure'],()=>P.expose?'Long exposure':'Afterglow',v=>{P.expose=v==='Long exposure';});
 for(const [id,name,mn,mx,st] of PARAMS){const row=document.createElement('div');row.className='row';const span=mx-mn,s1=Math.max(st,Math.round(span/24/st)*st),s10=Math.max(st,Math.round(span/6/st)*st);
  const nm=document.createElement('div');nm.className='nm';nm.textContent=name;const val=document.createElement('div');val.className='val';
