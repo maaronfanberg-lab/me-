@@ -19,3 +19,6 @@ Alex: "expand on this, get rid of the functions sucking up resources… get rid 
 | never black | mean brightness 0.155–0.167 | pass |
 | parse.js | all scripts parse | pass |
 | fps (dev machine only, not the phone) | fres 6: 53, fres 7: 51 | n/a on device |
+
+## Trim (same evening)
+Removed Slingshot, Chain, Phase, Weave views and Impact colour (Alex circled them). View row hidden (one view left); Flow view-drift guarded so it cannot loop on one view. Presets Glass/Alien/Bone no longer set a view; Bone colours by Swirl. Check (tools/loom-fluid/trim.py): each preset stays Currents, brightness 0.07–0.16, 30 s Flow stays Currents, 0 page errors.

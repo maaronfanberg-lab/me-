@@ -104,8 +104,8 @@ const PARAMS = [
 const PENDS=['Chain','Striker','None'];
 // Collider (2026-12-05): real gas + mixture, Weymouth, Nernst, Allen–Cahn and Euler's curve removed; their views went with them.
 // Currents (2026-12-05): the collider is gone; the app is about the liquid's currents, drawn by the formula's copies riding it.
-const VIEWS = ['Currents','Slingshot','Chain','Phase','Weave'];
-const COLORS = ['Swirl','Speed','Vorticity','Impact','Surprisal','Heat'];
+const VIEWS = ['Currents'];   /* Slingshot, Chain, Phase and Weave views removed 2026-12-05: Currents only */
+const COLORS = ['Swirl','Speed','Vorticity','Surprisal','Heat'];
 const PALETTES = {
  Ember:[[20,4,2],[120,20,6],[230,90,20],[255,190,80],[255,245,220]],
  Ice:[[2,8,24],[10,60,120],[40,150,210],[160,220,245],[240,252,255]],
@@ -598,7 +598,7 @@ function flowStep(fl,P,sim){const sp=fl.speed;fl.t+=sp;
   respawn(sim,0.01+0.03*fog,fl.src);}
  // view cross-fades: hold, then glide into the next view
  fl.vt+=sp;
- if(fl.viewDrift&&!P.view2&&fl.vt>fl.vHold){   // Flow no longer changes the view: it stays on the one chosen
+ if(fl.viewDrift&&VIEWS.length>1&&!P.view2&&fl.vt>fl.vHold){   // Flow no longer changes the view: it stays on the one chosen
  const FV=P.pend==='Chain'?VIEWS:FLOWVIEWS;let n;do{n=FV[Math.floor(fl.r()*FV.length)];}while(n===P.view);P.view2=n;P.viewMix=0;fl.vt=0;fl.vTrans=300+fl.r()*400;
   if(n==='Fluid'&&!P.color2&&fl.r()<0.6){P.color2=fl.r()<0.75?'Swirl':'Vorticity';const pk=Object.keys(PALETTES);P.palette2=fl.r()<0.5?'Aurora':pk[Math.floor(fl.r()*pk.length)];P.colorMix=0;fl.ct=0;fl.cTrans=fl.vTrans;fl.currents=(fl.currents||0)+1;}}
  if(P.view2){P.viewMix=smooth(fl.vt/fl.vTrans);if(fl.vt>=fl.vTrans){P.view=P.view2;P.view2=null;P.viewMix=0;fl.vt=0;fl.vHold=P.view==='Fluid'?2400+fl.r()*2400:600+fl.r()*1500;}}
@@ -666,9 +666,9 @@ function tickBody(){
 // ---------- controls ----------
 const PRESETS={
  Slingshot:{},
- Glass:{spread:0,nu:0,fade:0,Kc:800,view:'Phase',color:'Speed',palette:'Ice'},
- Alien:{pwlM:-2,R:1.2,lamI:20,view:'Weave',color:'Surprisal',palette:'Venom'},
- Bone:{ncard:900,g:4,L2:3.6,damp:0,view:'Slingshot',color:'Impact',palette:'Bone'},
+ Glass:{spread:0,nu:0,fade:0,Kc:800,color:'Speed',palette:'Ice'},
+ Alien:{pwlM:-2,R:1.2,lamI:20,color:'Surprisal',palette:'Venom'},
+ Bone:{ncard:900,g:4,L2:3.6,damp:0,color:'Swirl',palette:'Bone'},
 };
 const rows={};
 function fmt(id,v){const r=PARAMS.find(q=>q[0]===id);const st=r[5];const dp=st>=1?0:st>=0.1?1:st>=0.01?2:st>=0.001?3:4;
@@ -706,10 +706,10 @@ function build(){
  syncs.push(chipRow('Preset',Object.keys(PRESETS),()=>null,n=>{const pr=Object.assign(defaults(),PRESETS[n]);
   if(flowing){for(const q of PARAMS){const id=q[0];if(fl.ch[id]&&q[2]!=='Render')fl.ch[id].centre=pr[id];}goView(pr.view);goLook(pr.color,pr.palette);}
   else{P=pr;reset();}}));
- syncs.push(chipRow('View',VIEWS,()=>P.view2&&P.viewMix>0.5?P.view2:P.view,n=>goView(n)));
+ if(VIEWS.length>1)syncs.push(chipRow('View',VIEWS,()=>P.view2&&P.viewMix>0.5?P.view2:P.view,n=>goView(n)));
  syncs.push(chipRow('Colour by',COLORS,()=>P.color2&&P.colorMix>0.5?P.color2:P.color,n=>goLook(n,P.palette2||P.palette)));
  syncs.push(chipRow('Palette',Object.keys(PALETTES),()=>P.color2&&P.colorMix>0.5?P.palette2:P.palette,n=>goLook(P.color2||P.color,n)));
- syncs.push(chipRow('Pendulums',PENDS,()=>P.pend,n=>{pendSel=n;P.pend=n;if(n!=='Chain'&&P.view==='Chain')P.view='Slingshot';pendVis();}));
+ syncs.push(chipRow('Pendulums',PENDS,()=>P.pend,n=>{pendSel=n;P.pend=n;pendVis();}));
  const G=document.getElementById('groups');const groups={};
  for(const r of PARAMS){const [id,name,g,mn,mx,st]=r;
   if(!groups[g]){const d=document.createElement('details');if(g==='Slingshot')d.open=true;d.innerHTML='<summary>'+g+'</summary>';G.appendChild(d);groups[g]=d;}
