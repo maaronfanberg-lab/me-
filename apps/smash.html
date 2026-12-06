@@ -37,6 +37,7 @@ button.on{border-color:var(--fg);color:#fbf7f0;background:var(--fg)}
 <div class="note">Every collision is generated from the physics (Breit–Wigner resonances, decay angular distributions, Lund string fragmentation, minimum-bias spectra) and pushed through a CMS-like detector (solenoid 3.8 T, return field in the iron, silicon tracker, ECAL, HCAL, muon stations). The display draws what the detector records; the histogram fills from what is reconstructed. Rare processes are made far more common than in nature (a Higgs boson is ~1 in 10⁹ real collisions) so they appear while you watch.</div>
 </div></div>
 <div id="err"></div>
+<div id="shot" style="display:none;position:fixed;inset:0;background:#000d;flex-direction:column;align-items:center;justify-content:center;gap:12px;z-index:9;padding:16px"><img style="max-width:100%;max-height:78vh" alt="SMASH picture"><div style="color:#cfc6bb;font:italic 14px Georgia,serif">Press and hold the picture to save it</div><button onclick="this.parentNode.style.display='none'">Close</button></div>
 <script>
 /*ENGINE_START*/
 // ---------- SMASH engine: event generation, detector, reconstruction (pure, seeded; units GeV, metres, c = 1) ----------
@@ -304,7 +305,8 @@ function size(){DPR=Math.min(2,window.devicePixelRatio||1);W=Math.round(innerWid
 function scaleFor(){const side=P.view==='Along the beam';return side?Math.min(W/(2*4.6*1.1),H*0.7/(2*3.4)):Math.min(W,H*0.78)/(2*3.4);}
 function cxy(){return[W/2,H*0.39];}
 /* Helices (3D): the beam axis runs across the screen; fixed oblique camera (yaw 0.55, pitch 0.32), perspective from 9 m */
-function proj(x,y,z){const [ox,oy]=cxy();if(P.view==='Helices (3D)'){const a=0.55,b=0.32,X=z*Math.cos(a)+x*Math.sin(a),D=-z*Math.sin(a)+x*Math.cos(a),Y=y*Math.cos(b)-D*Math.sin(b),D2=y*Math.sin(b)+D*Math.cos(b),k=9/(9+D2),s3=Math.min(W,H)/4.4;return[W/2+X*k*s3,H*0.42-Y*k*s3];}
+let camA=0.55,camB=0.32;   /* Helices (3D): each collision is seen from its own seeded angle */
+function proj(x,y,z){const [ox,oy]=cxy();if(P.view==='Helices (3D)'){const a=camA,b=camB,X=z*Math.cos(a)+x*Math.sin(a),D=-z*Math.sin(a)+x*Math.cos(a),Y=y*Math.cos(b)-D*Math.sin(b),D2=y*Math.sin(b)+D*Math.cos(b),k=9/(9+D2),s3=Math.min(W,H)/4.4;return[W/2+X*k*s3,H*0.42-Y*k*s3];}
  if(P.view==='Along the beam'){const rs=Math.hypot(x,y)*(y>=0?1:-1);return[ox+z*sc*1.1,oy-rs*sc];}return[ox+x*sc,oy-y*sc];}
 /* text follows the ground: dark ink on paper, pale on the dark films */
 function textFor(bg){const v=parseInt(bg.slice(1,3),16)+parseInt(bg.slice(3,5),16)+parseInt(bg.slice(5,7),16);document.documentElement.style.setProperty('--fg',v>380?'#2a2622':'#e8e0f0');}
@@ -323,7 +325,8 @@ function drawDetector(){sc=scaleFor();bgx.clearRect(0,0,W,H);textFor(P.view==='B
  ring(DET.ecal,TH.ring);ring(DET.hcal0,TH.ring2);ring(DET.coil,TH.ring);for(const r of DET.mu)ring(r,TH.ring2);
  if(side){bgx.strokeStyle=TH.ring2;bgx.beginPath();bgx.moveTo(0,oy);bgx.lineTo(W,oy);bgx.stroke();}}
 // a collision becomes a set of drawable flights
-function launch(){const ev=makeEvent(P,evCount),rec=reconstruct(ev,P);evCount++;
+function launch(){if(P.view==='Helices (3D)'){const rr=rng(P.seed*131+evCount*17+1);camA=0.25+0.7*rr();camB=0.15+0.35*rr();for(const e of live)e.done=true;drawDetector();}
+ const ev=makeEvent(P,evCount),rec=reconstruct(ev,P);evCount++;
  const fl=[];for(const p of ev.parts){const pr=propagate(p,P);if(pr.pts.length<6&&!pr.dep.length)continue;
   let len=0;const L=[0];for(let i=3;i<pr.pts.length;i+=3){len+=Math.hypot(pr.pts[i]-pr.pts[i-3],pr.pts[i+1]-pr.pts[i-2]);L.push(len);}pr.L=L;pr.len=len;pr.drawn=0;fl.push(pr);}
  const H_=HISTS;for(const k in H_){const h=H_[k],m=rec[h.key];if(m!=null&&m>=h.lo&&m<h.hi){hists[k][Math.floor((m-h.lo)/(h.hi-h.lo)*h.bins)]++;}}
@@ -350,8 +353,10 @@ function frame(ts){const dt=Math.min(0.1,(ts-(last||ts))/1000);last=ts;tNow+=dt;
  if(tNow>=nextAt){launch();nextAt=tNow+60/P.rate;}
  cx.globalCompositeOperation='destination-out';cx.fillStyle=`rgba(0,0,0,${P.expose?0.002:Math.min(0.5,dt*3/P.fade)})`;cx.fillRect(0,0,W,H);
  cx.globalCompositeOperation=TH.comp;cx.lineCap='round';
+ /* frame budget: past 10 ms of drawing, the rest waits for the next frame (tracks finish a moment later; the animation never stutters) */
+ const fb0=performance.now();
  for(const e of live){const age=tNow-e.t0,reach=age/P.slow*7.5;if(e.done)continue;let all=true;
-  for(const f of e.fl){const target=Math.min(f.len,reach*(f.kind==='mu'?1:1));if(f.drawn>=f.L.length-1&&f.towerDone)continue;all=false;
+  for(const f of e.fl){if(performance.now()-fb0>10){all=false;break;}const target=Math.min(f.len,reach*(f.kind==='mu'?1:1));if(f.drawn>=f.L.length-1&&f.towerDone)continue;all=false;
    let i=f.drawn;const lw=(f.kind==='mu'?2.4:f.kind==='e'?2:f.pt>2?1.5:0.7)*DPR;
    if(f.kind!=='gamma'||true){cx.beginPath();let moved=false;const p0=proj(f.pts[3*i],f.pts[3*i+1],f.pts[3*i+2]);cx.moveTo(p0[0],p0[1]);
     while(i<f.L.length-1&&f.L[i+1]<=target){i++;const p=proj(f.pts[3*i],f.pts[3*i+1],f.pts[3*i+2]);cx.lineTo(p[0],p[1]);moved=true;}
@@ -399,35 +404,47 @@ function launchCh(){const s=W/150;const ev=chamberEvent(Object.assign({},P,{chH:
 function chFrame(dt){const F=FILM[P.film],s=W/150;
  if(tNow>=nextAt){launchCh();nextAt=tNow+60/P.rate;}
  cx.globalCompositeOperation='destination-out';cx.fillStyle=`rgba(0,0,0,${P.expose?0.002:Math.min(0.5,dt*3/P.fade)})`;cx.fillRect(0,0,W,H);
- cx.globalCompositeOperation=F.comp;cx.lineCap='round';cx.lineJoin='round';
+ cx.globalCompositeOperation=F.comp;cx.lineCap='round';cx.lineJoin='round';const fb0=performance.now();   /* same 10 ms frame budget */
  for(const e of chLive){if(e.done)continue;const T=(tNow-e.t0)/P.slow*(H/s)*0.9;let all=true;
-  for(const tk of e.ev.tracks){const n=tk.ts.length;if(tk.drawn>=n-1)continue;all=false;let i=tk.drawn;if(tk.ts[i+1]>T)continue;
+  for(const tk of e.ev.tracks){const n=tk.ts.length;if(tk.drawn>=n-1)continue;all=false;if(performance.now()-fb0>10)break;let i=tk.drawn;if(tk.ts[i+1]>T)continue;
    cx.beginPath();cx.moveTo(W/2+tk.pts[2*i]*s,H-tk.pts[2*i+1]*s);let ion=0,k=0;
    while(i<n-1&&tk.ts[i+1]<=T){i++;cx.lineTo(W/2+tk.pts[2*i]*s,H-tk.pts[2*i+1]*s);ion+=tk.ion[i-1]||1;k++;}
    const [col,lw]=chColor(ion/Math.max(1,k));cx.strokeStyle=col;cx.lineWidth=lw;cx.stroke();tk.drawn=i;}
   if(all)e.done=true;}}
 // ---------- settings (every control is tap-only) ----------
 const ui=document.getElementById('ui'),syncs=[];
-function chips(label,opts,get,set){const b=document.createElement('div');b.className='bar';b.innerHTML='<div class="lab">'+label+'</div>';const bs=[];
+/* every setting belongs to the views it affects; the others are hidden (CH = bubble chamber, CO = the collider views) */
+const CH=['Bubble chamber'],CO=['Helices (3D)','Across the beam','Along the beam'],ALL=CH.concat(CO),scoped=[];
+function scope(el,views){scoped.push([el,views]);}
+function chips(label,opts,get,set,views){const b=document.createElement('div');b.className='bar';b.innerHTML='<div class="lab">'+label+'</div>';const bs=[];
  for(const o of opts){const x=document.createElement('button');x.textContent=o;x.onclick=()=>{set(o);sync();};b.appendChild(x);bs.push([o,x]);}
- ui.appendChild(b);syncs.push(()=>bs.forEach(([o,x])=>x.classList.toggle('on',get()===o)));}
-chips('Collisions',Object.keys(MIX),()=>P.proc,v=>{P.proc=v;});
-chips('Histogram',Object.keys(HISTS),()=>P.hist,v=>{P.hist=v;drawHist();});
-chips('View',['Bubble chamber','Helices (3D)','Across the beam','Along the beam'],()=>P.view,v=>{P.view=v;if(v==='Helices (3D)'&&P.theme!=='Night'){P.theme='Night';TH=THEMES.Night;}cx.clearRect(0,0,W,H);for(const e of live){e.done=true;}for(const e of chLive)e.done=true;nextAt=tNow;drawDetector();drawHist();});
-chips('Bubble chamber beam',['Pion','Proton','Neutrino'],()=>P.beam,v=>{P.beam=v;nextAt=tNow;});
-chips('Bubble chamber film',Object.keys(FILM),()=>P.film,v=>{P.film=v;cx.clearRect(0,0,W,H);for(const e of chLive)e.done=true;nextAt=tNow;drawDetector();});
-chips('Ground',['Paper','Night'],()=>P.theme,v=>{P.theme=v;TH=THEMES[v];cx.clearRect(0,0,W,H);for(const e of live)e.done=true;drawDetector();drawHist();});
+ ui.appendChild(b);scope(b,views||ALL);syncs.push(()=>bs.forEach(([o,x])=>x.classList.toggle('on',get()===o)));}
+const resetView=()=>{cx.clearRect(0,0,W,H);for(const e of live)e.done=true;for(const e of chLive)e.done=true;nextAt=tNow;drawDetector();drawHist();};
+chips('View',['Bubble chamber','Helices (3D)','Across the beam','Along the beam'],()=>P.view,v=>{P.view=v;if(v==='Helices (3D)'&&P.theme!=='Night'){P.theme='Night';TH=THEMES.Night;}resetView();});
+chips('Beam',['Pion','Proton','Neutrino'],()=>P.beam,v=>{P.beam=v;nextAt=tNow;},CH);
+chips('Film',Object.keys(FILM),()=>P.film,v=>{P.film=v;resetView();},CH);
+chips('Collisions',Object.keys(MIX),()=>P.proc,v=>{P.proc=v;nextAt=tNow;},CO);
+chips('Ground',['Paper','Night'],()=>P.theme,v=>{P.theme=v;TH=THEMES[v];resetView();},CO);
+chips('Histogram',Object.keys(HISTS),()=>P.hist,v=>{P.hist=v;drawHist();},CO);
+chips('Histogram shown',['Yes','No'],()=>P.histOn?'Yes':'No',v=>{P.histOn=v==='Yes';drawDetector();},CO);
 chips('Words',['Caption','Numbers','None'],()=>P.words,v=>{P.words=v;P.numbers=v==='Numbers';info.style.display=v==='None'?'none':'';showInfo(live[live.length-1]);});
-chips('Histogram shown',['Yes','No'],()=>P.histOn?'Yes':'No',v=>{P.histOn=v==='Yes';hc.style.display=P.histOn?'':'none';});
 chips('Exposure',['Afterglow','Long exposure'],()=>P.expose?'Long exposure':'Afterglow',v=>{P.expose=v==='Long exposure';});
+const PSCOPE={rate:ALL,slow:ALL,fade:ALL,seed:ALL,B:CO,pu:CO,sqrts:CO,ebeam:CH,Bch:CH,neon:CH,deltas:CH,passing:CH};
 for(const [id,name,mn,mx,st] of PARAMS){const row=document.createElement('div');row.className='row';const span=mx-mn,s1=Math.max(st,Math.round(span/24/st)*st),s10=Math.max(st,Math.round(span/6/st)*st);
- const nm=document.createElement('div');nm.className='nm';nm.textContent=name;const val=document.createElement('div');val.className='val';
- const set=v=>{P[id]=Math.min(mx,Math.max(mn,Math.round(v/st)*st));if(id==='B'||id==='seed'){}sync();};
+ const nm=document.createElement('div');nm.className='nm';nm.textContent=name.replace(/^Chamber: /,'');const val=document.createElement('div');val.className='val';
+ const set=v=>{P[id]=Math.min(mx,Math.max(mn,Math.round(v/st)*st));sync();};
  for(const [l,d] of [['«',-s10],['–',-s1]]){const b=document.createElement('button');b.textContent=l;b.onclick=()=>set(P[id]+d);row.appendChild(b);}
  row.appendChild(nm);row.appendChild(val);
  for(const [l,d] of [['+',s1],['»',s10]]){const b=document.createElement('button');b.textContent=l;b.onclick=()=>set(P[id]+d);row.appendChild(b);}
- ui.appendChild(row);syncs.push(()=>{val.textContent=(+P[id]).toFixed(st<1?(st<0.1?2:1):0);});}
-{const b=document.createElement('div');b.className='bar';const x=document.createElement('button');x.textContent='Clear histograms';x.onclick=()=>{for(const k in hists)hists[k].fill(0);stats={Z:0,H:0};drawHist();};b.appendChild(x);ui.appendChild(b);}
+ ui.appendChild(row);scope(row,PSCOPE[id]||ALL);syncs.push(()=>{val.textContent=(+P[id]).toFixed(st<1?(st<0.1?2:1):0);});}
+{const b=document.createElement('div');b.className='bar';
+ const x=document.createElement('button');x.textContent='Clear histograms';x.onclick=()=>{for(const k in hists)hists[k].fill(0);stats={Z:0,H:0};drawHist();};b.appendChild(x);scope(x,CO);
+ const sv=document.createElement('button');sv.textContent='Save picture';sv.onclick=savePicture;b.appendChild(sv);ui.appendChild(b);}
+syncs.push(()=>{for(const [el,v] of scoped)el.style.display=v.includes(P.view)?'':'none';});
+/* the picture as it stands (ground + tracks; histogram and caption only if shown), at full device resolution, for press-and-hold saving */
+function savePicture(){const c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d');g.drawImage(bgc,0,0);g.drawImage(cv,0,0);
+ if(hc.style.display!=='none'){const r=hc.getBoundingClientRect();g.drawImage(hc,r.left*DPR,r.top*DPR,r.width*DPR,r.height*DPR);}
+ const sh=document.getElementById('shot');sh.querySelector('img').src=c.toDataURL('image/png');sh.style.display='flex';}
 function sync(){syncs.forEach(f=>f());}
 const wrap=document.getElementById('wrap');
 document.getElementById('gear').onclick=()=>{wrap.classList.add('open');sync();};

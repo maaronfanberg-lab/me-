@@ -69,3 +69,9 @@ Checks:
 | dark films too dim; dark text on dark film | fixed: alpha ≥ 0.62, width 0.9–2.5 px; text colour follows ground luminance | fixed |
 | jet photons hazing 3D coils | fixed: photons under 5 GeV not drawn in 3D | fixed |
 Default per event: ~470 e⁺e⁻ pairs, ~310 δ-rays, ~0.8 V⁰.
+
+## Revision 3 — finishing
+- Settings now show only the controls for the current view (chamber vs collider views).
+- Save picture: full-resolution PNG in an overlay to press and hold.
+- 10 ms drawing budget per frame; each Helices (3D) collision gets its own seeded camera angle.
+Checks (headless, 390×780 @2x): 0 errors. Chamber fps 58 (CPU normal) and 43 (CPU 4× throttled). Worst single frame 112 ms normal / 450 ms throttled: the whole chamber event is generated in one go at launch. Open item: move event generation off the main thread.
