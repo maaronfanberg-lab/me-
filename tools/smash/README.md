@@ -1,0 +1,1 @@
+Checks for apps/smash.html. `phys.js` needs `eng.js` (the text between /*ENGINE_START*/ and /*ENGINE_END*/ plus a module.exports line, see the research note); `ui.py` drives headless Chrome at 390×780 @2x.

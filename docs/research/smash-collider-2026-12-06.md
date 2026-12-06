@@ -1,0 +1,38 @@
+# SMASH — collider event display (2026-12-06), stage 1
+
+**Observed request.** Alex: "Make one for particle collider physics. Similar concepts, but I want to see the data made visual when particles smash."
+
+**Research question.** Which published physics and detector facts are needed so that each collision, and the histograms built from many, are true to how LHC data look?
+
+## Sources (primary / first-party)
+- PDG Review of Particle Physics 2024 — masses and widths (Z 91.1876/2.4952, W 80.377/2.085, H 125.25, t 172.5/1.42), the Breit–Wigner form, and the passage-of-particles-through-matter chapter (helix radius R[m] = pT[GeV]/(0.3 B[T])).
+- Andersson, Gustafson, Ingelman & Sjöstrand, Phys. Rep. 97 (1983) 31 — the Lund string model; f(z) ∝ z⁻¹(1−z)^a exp(−b m⊥²/z). Pythia 8 defaults a = 0.68, b = 0.98 GeV⁻², σ_pT = 0.335 GeV (Sjöstrand et al., Comput. Phys. Commun. 191 (2015) 159).
+- Cacciari, Salam & Soyez, JHEP 04 (2008) 063 — the anti-kT jet algorithm (R = 0.4).
+- CMS Collaboration, JINST 3 (2008) S08004 — detector geometry: 3.8 T solenoid, tracker layer radii, ECAL/HCAL radii, return field in the yoke, muon stations.
+- ALICE, Eur. Phys. J. C 77 (2017) 33, and CMS, Phys. Lett. B 751 (2015) 143 — charged multiplicity dN_ch/dη ≈ 6.5 at 13 TeV and its √s dependence.
+- ATLAS, Phys. Lett. B 716 (2012) 1, and CMS, Phys. Lett. B 716 (2012) 30 — the H→γγ and H→ZZ*→4ℓ discovery channels the histograms reproduce.
+
+## Limits (stated in the app)
+- Not a full generator: no parton showers, PDFs or matrix elements. Fragmentation is single-sided iterative Lund; the minimum-bias pT spectrum is a Γ(2) shape with ⟨pT⟩ ≈ 0.5 GeV; jets come from QCD 2→2 with dσ/dpT ∝ pT⁻⁵.
+- Rare processes are boosted by many orders of magnitude so they appear on screen; this is said in Settings.
+- Detector response is parameterised: calorimeter splits, typical resolutions, tracker material ≈ 13 MeV/m.
+
+## Checks (tools/smash/phys.js, ui.py)
+| check | number | result |
+|---|---|---|
+| two-body decay closure | max |Δm| 1.9e-12 GeV, |Δp| 5.3e-12 | pass |
+| Breit–Wigner median / interquartile | 91.190 / 2.377 GeV (expected 0.959Γ = 2.393 with tails trimmed at ±12Γ) | pass (first test wrongly expected Γ — fixed the test) |
+| Z→ℓℓ 1+cos²θ | ⟨cos²θ⟩ 0.4001 (0.4) | pass |
+| Lorentz radius, 3 GeV μ, 3.8 T | 2.625 m vs 2.632 m | pass (first tests included tracker energy loss and the return-field region — fixed the tests) |
+| bending sense | positive charge clockwise in +z field | pass |
+| Lund ⟨z⟩ (pions) | 0.391 | pass |
+| fragmentation energy kept | 99.6 of 100 GeV | pass |
+| Z peak from reconstruction | median m(ℓℓ) 90.92 GeV (403/600 events in acceptance) | pass |
+| Higgs bump | 570 events within ±2 GeV of 125 vs 78 in a 4 GeV sideband | pass |
+| dN_ch/dη at 13 TeV | 6.54 | pass |
+| browser: errors / fps (dev machine only) | 0 / 60 | pass / n/a on phone |
+| live Z histogram after 30 s fast | peak bin 91.5 GeV, 41 entries | pass |
+| white blob of soft tracks, detector too small | fixed: faint thin soft tracks, framing to r ≤ 3.4 m, pile-up default 4 | fixed |
+
+## Validation for Alex's gate
+Pass if Alex can say, from the screen alone, which collision just happened, and can watch the Z peak (and, in Higgs → γγ mode, the 125 GeV bump) rise as collisions add up.
