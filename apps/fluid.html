@@ -529,9 +529,17 @@ function buildPanel(){
   sv.addEventListener('click', saveImage);
   acts.append(rs, sv); panel.appendChild(acts);
 }
+let dl = null;
+if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { dl = d; }).catch(() => {});
 function saveImage(){
   render();
   const url = canvas.toDataURL('image/png');
+  if (dl){
+    const bin = atob(url.split(',')[1]); const bytes = new Uint8Array(bin.length);
+    for (let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+    dl.save({filename:'fluid.png', data:new Blob([bytes], {type:'image/png'})}).catch(e => console.warn(e));
+    return;
+  }
   const a = document.createElement('a'); a.href = url; a.download = 'fluid.png';
   document.body.appendChild(a); a.click(); a.remove();
 }
