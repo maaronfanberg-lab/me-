@@ -8,6 +8,10 @@
   html,body{margin:0;height:100%;background:#0c0d0f;overflow:hidden;font-family:-apple-system,system-ui,sans-serif;color:#e8eef2}
   canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
   #hud{position:fixed;left:12px;top:calc(10px + env(safe-area-inset-top));font-size:12px;color:#cfd8dc;background:#0008;padding:5px 9px;border-radius:9px;z-index:2;pointer-events:none;font-variant-numeric:tabular-nums}
+  #focus{position:fixed;left:10px;bottom:calc(60px + env(safe-area-inset-bottom));display:none;align-items:center;gap:6px;z-index:3;background:#000a;border:1px solid #ffffff22;border-radius:14px;padding:4px 6px}
+  #focus.show{display:flex}
+  #focus button{width:40px;height:36px;border-radius:10px;border:1px solid #ffffff2a;background:#ffffff12;color:#fff;font-size:18px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+  #focus span{font-size:12px;min-width:118px;text-align:center;font-variant-numeric:tabular-nums;color:#cfe}
   #tools{position:fixed;left:0;right:70px;bottom:calc(10px + env(safe-area-inset-bottom));display:flex;gap:6px;overflow-x:auto;padding:0 10px;z-index:3;touch-action:pan-x;scrollbar-width:none}
   #tools::-webkit-scrollbar{display:none}
   #tools button{flex:0 0 auto;height:40px;padding:0 12px;border-radius:20px;border:1px solid #ffffff2a;background:#000a;color:#fff;font-size:13px;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
@@ -29,20 +33,23 @@
 <body>
 <canvas id="c"></canvas>
 <div id="hud"></div>
+<div id="focus"><button id="fm">−</button><span id="fv"></span><button id="fp">+</button></div>
 <div id="tools"></div>
 <button id="gear" aria-label="Settings">⚙</button>
 <div id="panel"></div>
 <div id="err"></div>
 <script>
 'use strict';
-// ================= biology (real-unit parameters) =================
-// speeds: radial extension, mm/hour. Cardinal temps °C (Rosso CTMI). awMin: minimum water activity.
-const PHYS = {name:'Slime mold', speed:10, tmin:5, topt:24, tmax:32, awMin:0.93, doublingH:10, starveHalfLifeH:240};
+// ================= biology (real units) =================
+// speed: radial extension mm/h. Cardinal temps °C (Rosso CTMI). awMin: min water activity.
+// diamUm: hyphal diameter. unitUm: hyphal growth unit (tip length per branch). dotUm: visible spore structure.
+// sporeH: height of spore structures above agar (µm).
+const PHYS = {speed:10, tmin:5, topt:24, tmax:32, awMin:0.93, doublingH:10, starveHalfLifeH:240};
 const MOLDS = [
-  {name:'Penicillium',  speed:0.15, tmin:-2, topt:23, tmax:35, awMin:0.82, branchCells:4, lightSpore:0.7, spore:[0.28,0.50,0.43]},
-  {name:'Aspergillus',  speed:0.50, tmin:6,  topt:35, tmax:47, awMin:0.77, branchCells:4, lightSpore:0.3, spore:[0.06,0.055,0.05]},
-  {name:'Rhizopus',     speed:1.50, tmin:5,  topt:27, tmax:36, awMin:0.90, branchCells:8, lightSpore:0.1, spore:[0.30,0.29,0.27]},
-  {name:'Trichoderma',  speed:1.00, tmin:5,  topt:28, tmax:37, awMin:0.91, branchCells:5, lightSpore:0.9, spore:[0.22,0.55,0.18]},
+  {name:'Penicillium', speed:0.15, tmin:-2, topt:23, tmax:35, awMin:0.82, branchCells:4, lightSpore:0.7, spore:[0.28,0.50,0.43], diamUm:2.5, unitUm:40,  dotUm:3,   sporeH:150},
+  {name:'Aspergillus', speed:0.50, tmin:6,  topt:35, tmax:47, awMin:0.77, branchCells:4, lightSpore:0.3, spore:[0.06,0.055,0.05], diamUm:4, unitUm:60,  dotUm:60,  sporeH:800},
+  {name:'Rhizopus',    speed:1.50, tmin:5,  topt:27, tmax:36, awMin:0.90, branchCells:8, lightSpore:0.1, spore:[0.12,0.11,0.10], diamUm:10, unitUm:150, dotUm:150, sporeH:1000},
+  {name:'Trichoderma', speed:1.00, tmin:5,  topt:28, tmax:37, awMin:0.91, branchCells:5, lightSpore:0.9, spore:[0.22,0.55,0.18], diamUm:3, unitUm:50,  dotUm:6,   sporeH:100},
 ];
 function ctmi(T, tmin, topt, tmax){
   if (T <= tmin || T >= tmax) return 0;
@@ -53,28 +60,26 @@ function ctmi(T, tmin, topt, tmax){
 function awFactor(aw, awMin){ return Math.max(0, Math.min(1, (aw - awMin) / (0.99 - awMin))); }
 function o2Factor(hPa){ const K = 10, p = 0.2095 * hPa, pr = 0.2095 * 1013.25; return Math.min(1, (p / (K + p)) / (pr / (K + pr))); }
 
-const S = { // settings
-  tempF: 72, humidity: 99, pressure: 1013, light: 2, agar: 0.3,
-  dishMM: 30480, grid: 1024, speed: 1, airborne: true,
-};
+const S = {tempF:72, humidity:99, pressure:1013, light:2, agar:0.3, dishMM:30480, grid:1024, speed:1, airborne:true};
 const DISHES = [[90,'9 cm'],[304.8,'1 ft'],[3048,'10 ft'],[30480,'100 ft']];
 const LIGHTS = ['Dark','Lit','Day / night'];
 const AGARS = [[0,'Water agar'],[0.3,'Lean'],[1.0,'Nutrient'],[1.5,'Rich']];
 const SPEEDS = [0.25,0.5,1,2,4,8,16,32,64];
 const OAT_RICH = 4.0;
+const WARM_STEPS = 200, WARM_PER_FRAME = 25;
 
-// ================= GL setup =================
+// ================= GL =================
 const canvas = document.getElementById('c');
 const gl = canvas.getContext('webgl2', {alpha:false, antialias:false, depth:false, stencil:false, preserveDrawingBuffer:false});
 function fail(msg){ const e = document.getElementById('err'); e.style.display = 'flex'; e.textContent = msg; throw new Error(msg); }
 if (!gl) fail('Petri needs WebGL2.');
 if (!gl.getExtension('EXT_color_buffer_float')) fail('Petri needs float render targets (EXT_color_buffer_float).');
 gl.getExtension('EXT_float_blend');
-
+const DPR = () => Math.min(window.devicePixelRatio || 1, 2);
 function resizeCanvas(){
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  const w = Math.floor(canvas.clientWidth * dpr), h = Math.floor(canvas.clientHeight * dpr);
-  if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
+  const w = Math.floor(canvas.clientWidth * DPR()), h = Math.floor(canvas.clientHeight * DPR());
+  if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; return true; }
+  return false;
 }
 resizeCanvas();
 
@@ -84,15 +89,19 @@ precision highp float; precision highp int; precision highp sampler2D;
 const COMMON = `
 uint hsh(uint v){ uint s=v*747796405u+2891336453u; uint w=((s>>((s>>28u)+4u))^s)*277803737u; return (w>>22u)^w; }
 float rnd(inout uint s){ s=hsh(s); return float(s)*(1.0/4294967296.0); }
-bool inDish(vec2 p){ return length(p-0.5)<0.497; }
+uniform vec2 uOrigin; uniform float uExtent;
+vec2 toDish(vec2 uv){ return uOrigin+uv*uExtent; }
+bool inPatch(vec2 uv){ return uv.x>=0.0 && uv.y>=0.0 && uv.x<=1.0 && uv.y<=1.0; }
+bool inCircle(vec2 uv){ return length(toDish(uv)-0.5)<0.497; }
+bool inDish(vec2 uv){ return inPatch(uv) && inCircle(uv); }
 vec2 dir(float a){ return vec2(cos(a),sin(a)); }
 float pick(vec4 v,int k){ return k==0?v.x:(k==1?v.y:(k==2?v.z:v.w)); }
 uniform vec3 uLamp[4]; uniform int uLampN; uniform float uLightG;
-float lightAt(vec2 p){ float L=uLightG; for(int i=0;i<4;i++){ if(i>=uLampN) break; vec3 l=uLamp[i]; float d=length(p-l.xy)/l.z; L+=exp(-d*d); } return min(L,1.0); }
+float lightAt(vec2 uv){ vec2 p=toDish(uv); float L=uLightG; for(int i=0;i<4;i++){ if(i>=uLampN) break; vec3 l=uLamp[i]; float d=length(p-l.xy)/l.z; L+=exp(-d*d); } return min(L,1.0); }
 `;
 function sh(type, src){
   const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)){ const log = gl.getShaderInfoLog(s); console.error(log, src); fail('Shader error: ' + log); }
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)){ const log = gl.getShaderInfoLog(s); console.error(log); fail('Shader error: ' + log); }
   return s;
 }
 function prog(vs, fs){
@@ -106,14 +115,14 @@ function prog(vs, fs){
 }
 const QUAD_VS = HEAD + `in vec2 aPos; out vec2 vUv; void main(){ vUv=aPos*.5+.5; gl_Position=vec4(aPos,0.,1.); }`;
 
-// ---- physarum agent update (Jones 2010) ----
+// ---- slime mold agents (Jones 2010) ----
 const physProg = prog(QUAD_VS, HEAD + COMMON + `
-uniform sampler2D uAgents,uField,uMold; uniform float uN,uSpeed,uSA,uRA,uSO,uGrow,uDie,uRepel,uPhoto,uInocP;
+uniform sampler2D uAgents,uField,uMold,uGuide2; uniform float uN,uSpeed,uSA,uRA,uSO,uGrow,uDie,uRepel,uPhoto,uInocP,uGuideW;
 uniform vec4 uInoc[8]; uniform int uInocN; uniform uint uSeed; uniform int uPW,uPH;
 out vec4 o;
-float sense(vec2 p,float a){ vec2 q=p+dir(a)*uSO/uN; if(!inDish(q)) return -1e4;
+float sense(vec2 p,float a){ vec2 q=p+dir(a)*uSO/uN; if(!inCircle(q)) return -1e4; if(!inPatch(q)) return 0.0;
   vec4 f=texture(uField,q); vec4 m=texture(uMold,q);
-  return f.g - uRepel*(m.r+m.g+m.b+m.a) - uPhoto*lightAt(q)*(5.0+0.8*f.g); }
+  return f.g + uGuideW*texture(uGuide2,q).r - uRepel*(m.r+m.g+m.b+m.a) - uPhoto*lightAt(q)*(5.0+0.8*f.g); }
 void main(){
   ivec2 c=ivec2(gl_FragCoord.xy); vec4 a=texelFetch(uAgents,c,0);
   uint s=hsh(uint(c.x)+uint(c.y)*uint(uPW)) ^ uSeed; s=hsh(s);
@@ -122,7 +131,8 @@ void main(){
     float F=sense(p,h), FL=sense(p,h+uSA), FR=sense(p,h-uSA);
     if(F>FL && F>FR){} else if(F<FL && F<FR){ h+=(rnd(s)<0.5?-1.0:1.0)*uRA; } else if(FL<FR){ h-=uRA; } else if(FR<FL){ h+=uRA; }
     vec2 np=p+dir(h)*uSpeed/uN;
-    if(!inDish(np)){ np=p; h=rnd(s)*6.2831853; }
+    if(!inCircle(np)){ np=p; h=rnd(s)*6.2831853; }
+    else if(!inPatch(np)){ np=vec2(rnd(s),rnd(s)); h=rnd(s)*6.2831853; if(!inDish(np)){ o=vec4(0); return; } }
     float n=texture(uField,np).r;
     if(rnd(s) < uDie*(n<0.02?1.0:0.05)){ o=vec4(0); return; }
     o=vec4(np,h,1.0); return;
@@ -134,59 +144,84 @@ void main(){
   o=vec4(0);
 }`);
 
-// ---- mould hyphal-tip update ----
+// ---- mould hyphal tips ----
 const moldProg = prog(QUAD_VS, HEAD + COMMON + `
-uniform sampler2D uAgents,uField,uMold; uniform float uN,uCap,uTurn,uWig,uInocP;
-uniform vec4 uMSpeed,uMBranch,uMDie; uniform vec4 uInoc[8]; uniform int uInocN; uniform uint uSeed; uniform int uPW,uPH;
+uniform sampler2D uAgents,uField,uMold,uGuide; uniform float uCapP,uCov; uniform float uN,uCap,uTurn,uWig,uInocP; uniform int uWarm;
+uniform vec4 uMSpeed,uMBranch,uMDie,uDiamC; uniform vec4 uInoc[8]; uniform int uInocN; uniform uint uSeed; uniform int uPW,uPH;
 out vec4 o;
-float own(vec2 p,float a,int k){ vec2 q=p+dir(a)*3.0/uN; if(!inDish(q)) return 1e4; return pick(texture(uMold,q),k); }
+float own(vec2 p,float a,int k,float d){ vec2 q=p+dir(a)*d/uN; if(!inDish(q)) return 1e4; return pick(texture(uMold,q),k); }
 void main(){
   ivec2 c=ivec2(gl_FragCoord.xy); vec4 a=texelFetch(uAgents,c,0);
   uint s=hsh(uint(c.x)*7919u+uint(c.y)*uint(uPW)+1u) ^ uSeed; s=hsh(s);
   if(a.w>0.5){
-    int k=int(a.w+0.5)-1; vec2 p=a.xy; float h=a.z;
-    float s0=own(p,h,k), sl=own(p,h+0.5,k), sr=own(p,h-0.5,k);
+    int k=int(a.w+0.5)-1; vec2 p=a.xy; float h=a.z; float dc=pick(uDiamC,k);
+    float sd=max(3.0,2.0*dc);
+    float s0=own(p,h,k,sd), sl=own(p,h+0.5,k,sd), sr=own(p,h-0.5,k,sd);
     if(sl<s0 && sl<=sr) h+=uTurn; else if(sr<s0 && sr<sl) h-=uTurn;
     h+=(rnd(s)-0.5)*uWig;
-    float n=texture(uField,p).r; float g=n/(0.1+n);
+    float n=texture(uField,p).r; float g=uWarm==1?1.0:n/(0.1+n);
     vec2 np=p+dir(h)*pick(uMSpeed,k)*g/uN;
     if(!inDish(np)){ o=vec4(0); return; }
-    vec4 m=texture(uMold,np+dir(h)*1.5/uN); float ow=pick(m,k); float oth=m.r+m.g+m.b+m.a-ow;
+    vec4 m=texture(uMold,np+dir(h)*max(1.5,1.5*dc)/uN); float ow=pick(m,k); float oth=m.r+m.g+m.b+m.a-ow;
     vec4 f=texture(uField,np);
-    if(n<0.02 || oth>0.15 || ow>uCap || f.b>1.5 || rnd(s)<pick(uMDie,k)){ o=vec4(0); return; }
+    bool warmOut = uWarm==1 && pick(texture(uGuide,np),k)<0.08;
+    if(uCov<1.0){ // density-dependent tip arrest: local coverage over a few hyphal widths
+      float R=4.0*max(dc,1.0)/uN; vec2 c2=np+dir(h)*R;
+      float cv=0.25*(pick(texture(uMold,c2+vec2(R,0)),k)+pick(texture(uMold,c2-vec2(R,0)),k)+pick(texture(uMold,c2+vec2(0,R)),k)+pick(texture(uMold,c2-vec2(0,R)),k));
+      if(cv>uCov*min(dc,1.0)){ o=vec4(0); return; } }
+    if((n<0.02 && uWarm==0) || oth>0.15 || (ow>uCap && rnd(s)<uCapP) || f.b>1.5 || warmOut || rnd(s)<pick(uMDie,k)){ o=vec4(0); return; }
     o=vec4(np,h,a.w); return;
   }
   for(int i=0;i<8;i++){ if(i>=uInocN) break; vec4 q=uInoc[i]; if(q.w<0.5) continue;
     if(rnd(s)<uInocP){ float r=sqrt(rnd(s))*q.z, t=rnd(s)*6.2831853; vec2 p=q.xy+dir(t)*r; if(inDish(p)){ o=vec4(p,rnd(s)*6.2831853,q.w); return; } } }
   vec4 b=texelFetch(uAgents,ivec2(int(rnd(s)*float(uPW)),int(rnd(s)*float(uPH))),0);
-  if(b.w>0.5){ int k=int(b.w+0.5)-1; float n=texture(uField,b.xy).r;
+  if(b.w>0.5){ int k=int(b.w+0.5)-1; float n=uWarm==1?1.0:texture(uField,b.xy).r;
     if(rnd(s)<pick(uMBranch,k)*n/(0.1+n)){ float sg=rnd(s)<0.5?-1.0:1.0; o=vec4(b.xy,b.z+sg*(0.5+0.5*rnd(s)),b.w); return; } }
   o=vec4(0);
 }`);
 
-// ---- deposit (agents drawn as points) ----
-const depProg = prog(HEAD + `
-uniform sampler2D uAgents; uniform int uPW; uniform int uMode; uniform vec4 uAmt; out vec4 vC;
-void main(){ ivec2 c=ivec2(gl_VertexID%uPW, gl_VertexID/uPW); vec4 a=texelFetch(uAgents,c,0);
-  gl_PointSize=1.0;
-  if(a.w<0.5){ gl_Position=vec4(2.,2.,2.,1.); vC=vec4(0); return; }
-  gl_Position=vec4(a.xy*2.0-1.0,0.,1.);
-  if(uMode==0) vC=vec4(1,0,0,0);
-  else { int k=int(a.w+0.5)-1; vC=vec4(k==0?uAmt.x:0.,k==1?uAmt.y:0.,k==2?uAmt.z:0.,k==3?uAmt.w:0.); }
-}`, HEAD + `in vec4 vC; out vec4 o; void main(){ o=vC; }`);
+// ---- seed agents in a new detail level from the parent's densities ----
+const seedProg = prog(QUAD_VS, HEAD + COMMON + `
+uniform sampler2D uGuide,uGuide2; uniform int uMode; uniform uint uSeed; uniform float uN,uSeedP; uniform int uPW;
+out vec4 o;
+void main(){
+  ivec2 c=ivec2(gl_FragCoord.xy); uint s=hsh(uint(c.x)+uint(c.y)*uint(uPW)) ^ uSeed; s=hsh(s);
+  vec2 uv=vec2(rnd(s),rnd(s)); if(!inDish(uv)){ o=vec4(0); return; }
+  if(uMode==0){ float b=texture(uGuide2,uv).r; o = rnd(s)<clamp(b*0.12,0.0,0.9) ? vec4(uv,rnd(s)*6.2831853,1.0) : vec4(0); return; }
+  vec4 g=texture(uGuide,uv); float tot=g.r+g.g+g.b+g.a;
+  if(rnd(s)>=uSeedP*clamp(tot/2.0,0.0,1.0)){ o=vec4(0); return; }
+  float r=rnd(s)*tot; int k = r<g.r?0:(r<g.r+g.g?1:(r<g.r+g.g+g.b?2:3));
+  float e=2.0/uN;
+  vec2 gr=vec2(pick(texture(uGuide,uv+vec2(e,0)),k)-pick(texture(uGuide,uv-vec2(e,0)),k), pick(texture(uGuide,uv+vec2(0,e)),k)-pick(texture(uGuide,uv-vec2(0,e)),k));
+  float h = length(gr)>1e-5 ? atan(-gr.y,-gr.x) : rnd(s)*6.2831853;
+  o=vec4(uv,h+(rnd(s)-0.5)*1.2,float(k+1));
+}`);
 
-// ---- environment update (MRT: field, mould biomass, spores) ----
+// ---- deposits ----
+const depProg = prog(HEAD + `
+uniform sampler2D uAgents; uniform int uPW; uniform int uMode; uniform vec4 uAmt,uSize; uniform float uPSize; out vec4 vC; flat out float vS;
+void main(){ ivec2 c=ivec2(gl_VertexID%uPW, gl_VertexID/uPW); vec4 a=texelFetch(uAgents,c,0);
+  if(a.w<0.5){ gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=1.0; vC=vec4(0); vS=1.0; return; }
+  gl_Position=vec4(a.xy*2.0-1.0,0.,1.);
+  if(uMode==0){ vC=vec4(1,0,0,0); gl_PointSize=uPSize; vS=uPSize; }
+  else { int k=int(a.w+0.5)-1;
+    vC=vec4(k==0?uAmt.x:0.,k==1?uAmt.y:0.,k==2?uAmt.z:0.,k==3?uAmt.w:0.);
+    float sz = k==0?uSize.x:(k==1?uSize.y:(k==2?uSize.z:uSize.w)); gl_PointSize=sz; vS=sz; }
+}`, HEAD + `in vec4 vC; flat in float vS; out vec4 o;
+void main(){ if(vS>=1.5){ float d=length(gl_PointCoord*2.0-1.0); if(d>1.0) discard; o=vC*sqrt(1.0-d*d); } else o=vC; }`);
+
+// ---- environment (MRT) ----
 const envProg = prog(QUAD_VS, HEAD + COMMON + `
 uniform sampler2D uField,uMold,uSpore,uPDep,uMDep;
-uniform float uN,uDecay,uDiff,uDep,uBodyGain,uBodyDecay,uEatP,uEatM,uNutD,uOatEmit,uRich,uOatRich;
+uniform float uN,uDecay,uDiff,uDep,uBodyGain,uBodyDecay,uEatP,uEatM,uNutD,uOatEmit,uRich,uOatRich,uProfile;
 uniform vec4 uThick,uSporeR,uLightS; uniform vec3 uFood[8]; uniform int uFoodN;
 in vec2 vUv;
 layout(location=0) out vec4 oF; layout(location=1) out vec4 oM; layout(location=2) out vec4 oS;
 void main(){
   vec2 p=vUv;
-  if(length(p-0.5)>0.5){ oF=vec4(0); oM=vec4(0); oS=vec4(0); return; }
+  if(length(toDish(p)-0.5)>0.5){ oF=vec4(0); oM=vec4(0); oS=vec4(0); return; }
   float t=1.0/uN; vec4 f=texture(uField,p);
-  float gsum=0.0; float nl=0.0;
+  float gsum=0.0, nl=0.0;
   for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
     vec2 q=p+vec2(float(i),float(j))*t; vec4 v=inDish(q)?texture(uField,q):f; gsum+=v.g;
     if(i*j==0 && i+j!=0) nl+=v.r;
@@ -197,11 +232,11 @@ void main(){
   g=g*(1.0-uDecay)+pd*uDep+uOatEmit*f.a;
   float body=min(f.b*(1.0-uBodyDecay)+pd*uBodyGain,8.0);
   n-=uEatP*pd*n/(0.3+n);
-  vec4 m=texture(uMold,p);
+  vec4 m0=texture(uMold,p), m;
   float gn=n/(0.1+n);
-  vec4 grow=max(uThick*m*gn*(1.0-m/4.0),vec4(0));
-  m+=md+grow;
-  n-=uEatM*(md.r+md.g+md.b+md.a+grow.r+grow.g+grow.b+grow.a);
+  if(uProfile>0.5){ m=max(m0,md); }
+  else { vec4 grow=max(uThick*m0*gn*(1.0-m0/4.0),vec4(0)); m=m0+md+grow; }
+  vec4 dm=max(m-m0,vec4(0)); n-=uEatM*(dm.r+dm.g+dm.b+dm.a);
   n=max(n,0.0);
   float a=f.a;
   for(int i=0;i<8;i++){ if(i>=uFoodN) break; if(length(p-uFood[i].xy)<uFood[i].z){ a=1.0; n=max(n,uOatRich); } }
@@ -209,57 +244,116 @@ void main(){
   oF=vec4(n,g,body,a);
   float L=lightAt(p); vec4 env=(1.0-uLightS)+uLightS*L;
   vec4 sp=texture(uSpore,p);
-  vec4 mature=smoothstep(vec4(0.8),vec4(3.0),m);
+  vec4 mature = uProfile>0.5 ? smoothstep(vec4(0.3),vec4(1.0),m) : smoothstep(vec4(0.8),vec4(3.0),m);
   float dep=1.0-0.6*clamp(n/max(uRich,0.05),0.0,1.0);
   sp=min(sp+uSporeR*env*mature*dep,vec4(6.0));
   oM=m; oS=sp;
 }`);
 
-const initProg = prog(QUAD_VS, HEAD + `uniform float uRich; in vec2 vUv; out vec4 o;
-void main(){ o = length(vUv-0.5)<0.5 ? vec4(uRich,0,0,0) : vec4(0); }`);
-const zeroProg = prog(QUAD_VS, HEAD + `out vec4 o; void main(){ o=vec4(0); }`);
+const initProg = prog(QUAD_VS, HEAD + COMMON + `uniform float uRich; in vec2 vUv; out vec4 o;
+void main(){ o = length(toDish(vUv)-0.5)<0.5 ? vec4(uRich,0,0,0) : vec4(0); }`);
+// resample parent → child (env), parent → guides
+const resampleProg = prog(QUAD_VS, HEAD + `
+uniform sampler2D uPF,uPM,uPS; uniform vec2 uOff; uniform float uScale,uCopyM; uniform int uMode; in vec2 vUv;
+layout(location=0) out vec4 o0; layout(location=1) out vec4 o1; layout(location=2) out vec4 o2;
+void main(){ vec2 q=uOff+vUv*uScale; vec4 f=texture(uPF,q), m=texture(uPM,q), s=texture(uPS,q);
+  if(uMode==0){ o0=f; o1=m*uCopyM; o2=s; } else { o0=m; o1=vec4(f.b,0,0,0); o2=vec4(0); } }`);
 
-// ---- display ----
+// ---- display → colour + height(µm) ----
 const dispProg = prog(QUAD_VS, HEAD + COMMON + `
-uniform sampler2D uField,uMold,uSpore; uniform vec2 uRes; uniform vec3 uCam; uniform float uN,uLampOnly;
-uniform vec3 uSp0,uSp1,uSp2,uSp3;
-out vec4 o;
+uniform sampler2D uField,uMold,uSpore; uniform vec2 uRes,uQ0; uniform float uQPx,uN,uExtUm,uProfile,uLampOnly;
+uniform vec4 uDiam,uDot,uSporeH; uniform vec3 uSp0,uSp1,uSp2,uSp3;
+layout(location=0) out vec4 oC; layout(location=1) out vec4 oH;
 float hn(vec2 q){ return fract(sin(dot(q,vec2(127.1,311.7)))*43758.5453); }
 float vn(vec2 q){ vec2 i=floor(q), f=fract(q); f=f*f*(3.0-2.0*f);
   return mix(mix(hn(i),hn(i+vec2(1,0)),f.x),mix(hn(i+vec2(0,1)),hn(i+vec2(1,1)),f.x),f.y); }
-float H(vec2 q){ vec4 f=texture(uField,q); vec4 m=texture(uMold,q); vec4 s=texture(uSpore,q);
-  return 0.5*sqrt(f.b)+0.6*sqrt(m.r+m.g+m.b+m.a)+0.25*sqrt(s.r+s.g+s.b+s.a)+0.5*f.a; }
+float Hb(vec2 q){ vec4 f=texture(uField,q), m=texture(uMold,q);
+  float hp=40.0*sqrt(max(f.b,0.0));
+  float hm = uProfile>0.5 ? 0.5*max(max(m.r*uDiam.x,m.g*uDiam.y),max(m.b*uDiam.z,m.a*uDiam.w)) : 300.0*(1.0-exp(-0.5*(m.r+m.g+m.b+m.a)));
+  float ho=1000.0*smoothstep(0.05,0.4,f.a);
+  return max(max(hp,hm),ho); }
+vec3 Lgt=normalize(vec3(-0.35,0.45,1.0));
+// spores: averaged colour when structures are sub-pixel, real-size spheres when resolvable
+void spores(vec2 q,float s,float dotUm,float hUm,vec3 sc,int k,float pxUm,inout vec3 col,inout float hTop,bool speckle){
+  float c=1.0-exp(-0.8*s); if(c<0.002) return;
+  float g=dotUm*1.2; float t=smoothstep(1.5,4.0,g/pxUm);
+  float aAvg=c*0.554*(speckle?(0.45+0.55*vn(q*uN*2.0)):1.0); // = dot area fraction π·0.42², so tint and resolved dots agree
+  vec3 cAvg=mix(col,sc,aAvg);
+  vec3 cDot=col; float aDot=0.0; float hd=0.0;
+  if(t>0.0){
+    vec2 P=q*uExtUm/g; vec2 ci=floor(P); float hh=hn(ci+float(k)*31.7);
+    vec2 ctr=ci+0.5+(vec2(hn(ci+3.1),hn(ci+7.3))-0.5)*0.25; vec2 dv=(P-ctr)/0.42; float d=length(dv);
+    float aa=pxUm/(g*0.42);
+    if(hh<c && d<1.0+aa){
+      float z=sqrt(max(1.0-d*d,0.0)); vec3 nrm=normalize(vec3(dv,max(z,0.05)));
+      vec3 hv=normalize(Lgt+vec3(0,0,1));
+      float lit=0.45+0.55*max(dot(nrm,Lgt),0.0); float sp=pow(max(dot(nrm,hv),0.0),40.0)*0.35;
+      aDot=1.0-smoothstep(1.0-aa,1.0+aa,d); cDot=mix(col,sc*lit+sp,aDot); hd=hUm+0.5*dotUm*z;
+    }
+  }
+  col=mix(cAvg,cDot,t);
+  float a=mix(aAvg,aDot,t);
+  if(a>0.5) hTop=max(hTop, t>0.5?hd:hUm);
+}
 void main(){
-  vec2 p=uCam.xy+(gl_FragCoord.xy-0.5*uRes)/uCam.z;
-  float r=length(p-0.5); float pix=1.0/uCam.z;
+  vec2 q=uQ0+(gl_FragCoord.xy-0.5*uRes)*uQPx;
+  vec2 p=toDish(q); float r=length(p-0.5);
+  float pxUm=uQPx*uExtUm;
   vec3 bg=mix(vec3(0.10,0.105,0.11),vec3(0.045,0.047,0.05),smoothstep(0.5,1.3,r));
   bg*=1.0-0.45*exp(-pow(max(r-0.5,0.0)/0.025,2.0));
-  if(r>0.507){ o=vec4(bg,1.0); return; }
-  float e=max(pix,1.0/uN);
-  vec4 f=texture(uField,p), m=texture(uMold,p), s=texture(uSpore,p);
-  float sx=(H(p+vec2(e,0))-H(p-vec2(e,0)))/(2.0*e*uN), sy=(H(p+vec2(0,e))-H(p-vec2(0,e)))/(2.0*e*uN);
-  vec3 nrm=normalize(vec3(-0.9*sx,-0.9*sy,1.0));
+  if(r>0.507 || q.x<0.0 || q.y<0.0 || q.x>1.0 || q.y>1.0){ oC=vec4(bg,1.0); oH=vec4(0); return; }
+  float e=max(uQPx,0.5/uN);
+  vec4 f=texture(uField,q), m=texture(uMold,q), s=texture(uSpore,q);
+  float dUm=2.0*e*uExtUm;
+  float h0=Hb(q);
+  vec3 nrm=normalize(vec3(-(Hb(q+vec2(e,0))-Hb(q-vec2(e,0)))/dUm, -(Hb(q+vec2(0,e))-Hb(q-vec2(0,e)))/dUm, 1.0));
+  float hTop=0.0;
   vec3 col=mix(vec3(0.86,0.80,0.63),vec3(0.74,0.56,0.29),clamp(f.r/1.5,0.0,1.0));
-  col*=0.97+0.03*vn(p*uN*0.05);
+  col*=0.97+0.03*vn(q*uN*0.05);
   float oat=smoothstep(0.05,0.4,f.a);
-  col=mix(col,vec3(0.90,0.82,0.64)*(0.82+0.3*vn(p*uN*1.5)),oat);
+  col=mix(col,vec3(0.90,0.82,0.64)*(0.82+0.3*vn(q*uN*1.5)),oat); if(oat>0.5) hTop=1000.0;
   float pb=1.0-exp(-0.6*f.b);
   vec3 pc=mix(vec3(1.0,0.88,0.20),vec3(0.86,0.58,0.04),smoothstep(1.5,6.0,f.b));
-  col=mix(col,pc,pb);
-  float ms=m.r+m.g+m.b+m.a;
-  float wm=1.0-exp(-1.2*ms);
-  col=mix(col,vec3(0.95,0.95,0.92),wm*0.92);
-  float sp0=1.0-exp(-0.8*s.x), sp1=1.0-exp(-0.8*s.y), sp2=1.0-exp(-0.8*s.z), sp3=1.0-exp(-0.8*s.w);
-  float speck=0.45+0.55*vn(p*uN*2.0);
-  col=mix(col,uSp0,sp0); col=mix(col,uSp1,sp1*speck); col=mix(col,uSp2,sp2*speck); col=mix(col,uSp3,sp3);
-  vec3 L=normalize(vec3(-0.35,0.45,1.0)); vec3 hv=normalize(L+vec3(0,0,1));
-  float diff=0.62+0.38*max(dot(nrm,L),0.0);
-  float spec=pow(max(dot(nrm,hv),0.0),48.0)*(0.18+0.7*pb)*(1.0-0.85*wm);
+  col=mix(col,pc,pb); if(pb>0.4) hTop=max(hTop,40.0*sqrt(f.b));
+  float ms=m.r+m.g+m.b+m.a; float wm;
+  if(uProfile>0.5){
+    wm=clamp(ms,0.0,1.0)*0.85;
+    vec3 tube=vec3(0.94,0.94,0.91)*(0.72+0.28*nrm.z);
+    col=mix(col,mix(tube,col,0.25*nrm.z*nrm.z),wm);
+  } else { wm=1.0-exp(-1.2*ms); col=mix(col,vec3(0.95,0.95,0.92),wm*0.92); }
+  if(wm>0.4) hTop=max(hTop,h0);
+  float diff=0.62+0.38*max(dot(nrm,Lgt),0.0);
+  vec3 hv=normalize(Lgt+vec3(0,0,1));
+  float spec=pow(max(dot(nrm,hv),0.0),48.0)*(0.18+0.7*pb+(uProfile>0.5?0.35*wm:-0.15*wm));
   col=col*diff+spec;
+  spores(q,s.x,uDot.x,uSporeH.x,uSp0,0,pxUm,col,hTop,false);
+  spores(q,s.w,uDot.w,uSporeH.w,uSp3,3,pxUm,col,hTop,false);
+  spores(q,s.y,uDot.y,uSporeH.y,uSp1,1,pxUm,col,hTop,true);
+  spores(q,s.z,uDot.z,uSporeH.z,uSp2,2,pxUm,col,hTop,true);
   col*=1.0-0.22*smoothstep(0.455,0.5,r);
   col=mix(col,vec3(0.86,0.9,0.95),0.65*exp(-pow((r-0.503)/0.0025,2.0)));
-  col*=1.0+0.10*uLampOnly*max(lightAt(p)-uLightG,0.0);
-  o=vec4(col,1.0);
+  col*=1.0+0.10*uLampOnly*max(lightAt(q)-uLightG,0.0);
+  oC=vec4(col,1.0); oH=vec4(hTop,0,0,1);
+}`);
+
+// ---- depth of field (gather, after Gustafsson) ----
+const dofProg = prog(QUAD_VS, HEAD + `
+uniform sampler2D uCol,uH; uniform vec2 uRes; uniform float uFocus,uNA,uUmPx,uDof,uMaxR; out vec4 o;
+float coc(float h){ return clamp((abs(h-uFocus)-0.5*uDof)*2.0*uNA/uUmPx,0.0,uMaxR); }
+void main(){
+  vec2 uv=gl_FragCoord.xy/uRes; vec4 c=texture(uCol,uv);
+  if(uMaxR<0.5){ o=c; return; }
+  float h0=texture(uH,uv).r; float r0=coc(h0);
+  vec3 col=c.rgb; float tot=1.0;
+  for(int i=0;i<48;i++){
+    float fi=float(i); float r=sqrt((fi+0.5)/48.0)*uMaxR; float a=fi*2.39996323;
+    vec2 tc=uv+vec2(cos(a),sin(a))*r/uRes;
+    vec3 sc=texture(uCol,tc).rgb; float shh=texture(uH,tc).r; float ss=coc(shh);
+    if(shh<h0) ss=min(ss,r0*2.0);
+    float m=smoothstep(r-0.5,r+0.5,ss);
+    col+=mix(col/tot,sc,m); tot+=1.0;
+  }
+  o=vec4(col/tot,1.0);
 }`);
 
 // ================= buffers =================
@@ -269,7 +363,6 @@ gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.ST
 gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 const pointVAO = gl.createVertexArray();
 function quad(){ gl.bindVertexArray(quadVAO); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
-
 function tex(w, h, internal, filter){
   const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
@@ -283,185 +376,295 @@ function fbo(texs){
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) fail('Framebuffer incomplete on this device.');
   return f;
 }
-let W; // world state
-function freeWorld(){
-  if (!W) return;
-  W.textures.forEach(t => gl.deleteTexture(t)); W.fbos.forEach(f => gl.deleteFramebuffer(f));
-}
-function buildWorld(){
-  freeWorld();
-  const N = S.grid;
-  const PW = 512, PH = N >= 2048 ? 512 : 256;   // slime agents pool
-  const MW = 256, MH = 256;                     // hyphal tips pool
+function bindTex(unit, t){ gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); return unit; }
+function clearAll(f, n){ gl.bindFramebuffer(gl.FRAMEBUFFER, f); for (let i = 0; i < n; i++) gl.clearBufferfv(gl.COLOR, i, [0,0,0,0]); }
+
+// ================= levels (nested grids) =================
+// level: a square region of the dish [origin, origin+extent] simulated on an N×N grid.
+function makeLevel(origin, extent, N, isMacro){
   const T = [], F = [];
   const mk = (w, h, f, fl) => { const t = tex(w, h, f, fl); T.push(t); return t; };
+  const PW = 512, PH = isMacro && N < 2048 ? 256 : (isMacro ? 512 : 256), MW = 256, MH = 256;
   const env = [0,1].map(() => ({field: mk(N,N,gl.RGBA16F,gl.LINEAR), mold: mk(N,N,gl.RGBA16F,gl.LINEAR), spore: mk(N,N,gl.RGBA16F,gl.LINEAR)}));
-  env.forEach(e => { e.fbo = fbo([e.field, e.mold, e.spore]); F.push(e.fbo); });
-  const phys = [0,1].map(() => { const t = mk(PW,PH,gl.RGBA32F,gl.NEAREST); const f = fbo([t]); F.push(f); return {t, f}; });
-  const mold = [0,1].map(() => { const t = mk(MW,MH,gl.RGBA32F,gl.NEAREST); const f = fbo([t]); F.push(f); return {t, f}; });
-  const pdep = mk(N,N,gl.RGBA16F,gl.NEAREST), mdep = mk(N,N,gl.RGBA16F,gl.NEAREST);
+  env.forEach(e => { e.fbo = fbo([e.field, e.mold, e.spore]); F.push(e.fbo); clearAll(e.fbo, 3); });
+  const phys = [0,1].map(() => { const t = mk(PW,PH,gl.RGBA32F,gl.NEAREST); const f = fbo([t]); F.push(f); clearAll(f,1); return {t, f}; });
+  const mold = [0,1].map(() => { const t = mk(MW,MH,gl.RGBA32F,gl.NEAREST); const f = fbo([t]); F.push(f); clearAll(f,1); return {t, f}; });
+  const pdep = mk(N,N,gl.R16F,gl.NEAREST), mdep = mk(N,N,gl.RGBA16F,gl.NEAREST);
   const pdepF = fbo([pdep]), mdepF = fbo([mdep]); F.push(pdepF, mdepF);
-  W = {N, PW, PH, MW, MH, env, phys, mold, pdep, mdep, pdepF, mdepF, cur:0, pc:0, mc:0, textures:T, fbos:F, step:0, hours:0};
-  // init
+  const gN = isMacro ? 1 : N;
+  const guide = mk(gN,gN,gl.RGBA16F,gl.LINEAR), guide2 = mk(gN,gN,gl.RGBA16F,gl.LINEAR);
+  const guideF = fbo([guide, guide2]); F.push(guideF); clearAll(guideF, 2);
+  const cellUm = extent * S.dishMM * 1000 / N;
+  return {origin, extent, N, PW, PH, MW, MH, env, phys, mold, pdep, mdep, pdepF, mdepF, guide, guide2, guideF,
+    cur:0, pc:0, mc:0, T, F, warm:0, isMacro, cellUm, profile: cellUm <= 20, ps: Math.max(1, 10 / cellUm), food:[], inoc:[]};
+}
+function freeLevel(L){ if (!L) return; L.T.forEach(t => gl.deleteTexture(t)); L.F.forEach(f => gl.deleteFramebuffer(f)); }
+function setLevelU(pr, L){ gl.uniform2f(pr.u.uOrigin, L.origin[0], L.origin[1]); gl.uniform1f(pr.u.uExtent, L.extent); }
+
+let macro = null, detail = null, pendingDetail = null, hours = 0, stepCount = 0;
+function buildWorld(){
+  freeLevel(macro); freeLevel(detail); freeLevel(pendingDetail); detail = pendingDetail = null;
+  macro = makeLevel([0,0], 1, S.grid, true);
   gl.disable(gl.BLEND);
-  for (const e of env){
-    gl.bindFramebuffer(gl.FRAMEBUFFER, e.fbo); gl.viewport(0,0,N,N);
-    gl.clearBufferfv(gl.COLOR, 0, [0,0,0,0]); gl.clearBufferfv(gl.COLOR, 1, [0,0,0,0]); gl.clearBufferfv(gl.COLOR, 2, [0,0,0,0]);
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0]); gl.useProgram(initProg.p); gl.uniform1f(initProg.u.uRich, S.agar); quad();
+  for (const e of macro.env){
+    gl.bindFramebuffer(gl.FRAMEBUFFER, e.fbo); gl.viewport(0,0,macro.N,macro.N);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]); gl.useProgram(initProg.p); setLevelU(initProg, macro);
+    gl.uniform1f(initProg.u.uRich, S.agar); quad();
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
   }
-  for (const a of [...phys, ...mold]){ gl.bindFramebuffer(gl.FRAMEBUFFER, a.f); gl.clearBufferfv(gl.COLOR, 0, [0,0,0,0]); }
-  pending.food = []; pending.inoc = [];
-  seedScene();
+  hours = 0; seedScene();
+}
+function createDetail(parent, origin, extent){
+  const L = makeLevel(origin, extent, S.grid, false);
+  const off = [(origin[0] - parent.origin[0]) / parent.extent, (origin[1] - parent.origin[1]) / parent.extent];
+  const sc = extent / parent.extent, pe = parent.env[parent.cur];
+  gl.disable(gl.BLEND); gl.useProgram(resampleProg.p); const u = resampleProg.u;
+  gl.uniform1i(u.uPF, bindTex(0, pe.field)); gl.uniform1i(u.uPM, bindTex(1, pe.mold)); gl.uniform1i(u.uPS, bindTex(2, pe.spore));
+  gl.uniform2f(u.uOff, off[0], off[1]); gl.uniform1f(u.uScale, sc);
+  gl.uniform1f(u.uCopyM, parent.profile ? 1 : 0); // parent already resolves individual hyphae: keep them
+  gl.viewport(0, 0, L.N, L.N);
+  gl.uniform1i(u.uMode, 0);
+  for (const e of L.env){ gl.bindFramebuffer(gl.FRAMEBUFFER, e.fbo); quad(); }
+  gl.uniform1i(u.uMode, 1); gl.bindFramebuffer(gl.FRAMEBUFFER, L.guideF); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]); quad();
+  // seed agents
+  gl.useProgram(seedProg.p); setLevelU(seedProg, L); const su = seedProg.u;
+  gl.uniform1i(su.uGuide, bindTex(0, L.guide)); gl.uniform1i(su.uGuide2, bindTex(1, L.guide2)); gl.uniform1f(su.uN, L.N);
+  gl.uniform1i(su.uMode, 0); gl.uniform1ui(su.uSeed, 1234567); gl.uniform1i(su.uPW, L.PW);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, L.phys[0].f); gl.viewport(0, 0, L.PW, L.PH); quad();
+  gl.uniform1i(su.uMode, 1); gl.uniform1ui(su.uSeed, 7654321); gl.uniform1i(su.uPW, L.MW);
+  { // tips needed so rebuilt hyphae cover ~35% of the agar: coverage = tips × length × width / area
+    const meanDiamC = Math.max(1, MOLDS.reduce((a, m) => a + m.diamUm, 0) / MOLDS.length / L.cellUm);
+    gl.uniform1f(su.uSeedP, Math.min(0.6, 0.35 * L.N * L.N / (L.MW * L.MH * WARM_STEPS * 0.5 * meanDiamC))); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, L.mold[0].f); gl.viewport(0, 0, L.MW, L.MH); quad();
+  L.warm = WARM_STEPS;
+  return L;
 }
 
-// ================= scale & rates =================
-function cellMM(){ return S.dishMM / W.N; }
-function dtHours(){ return 0.8 * cellMM() / PHYS.speed; }
+// ================= rates =================
 function envFactors(){
   const T = (S.tempF - 32) * 5 / 9, aw = S.humidity / 100, o2 = o2Factor(S.pressure);
-  const ph = ctmi(T, PHYS.tmin, PHYS.topt, PHYS.tmax) * awFactor(aw, PHYS.awMin) * o2;
-  const mo = MOLDS.map(m => ctmi(T, m.tmin, m.topt, m.tmax) * awFactor(aw, m.awMin) * o2);
-  return {ph, mo, T};
+  return {ph: ctmi(T, PHYS.tmin, PHYS.topt, PHYS.tmax) * awFactor(aw, PHYS.awMin) * o2,
+          mo: MOLDS.map(m => ctmi(T, m.tmin, m.topt, m.tmax) * awFactor(aw, m.awMin) * o2), T};
 }
-function sizeR(mm, minCells){ return Math.max(mm / S.dishMM, minCells / W.N); }
+const cellMM = L => L.cellUm / 1000;
+const dtHours = L => 0.8 * cellMM(L) * L.ps / PHYS.speed;
+function sizeR(mm, minCells, L){ return Math.max(mm / S.dishMM / L.extent, minCells / L.N); }
 
 // ================= events =================
-const pending = {food: [], inoc: []};
 let lamps = [];
-function addFood(x, y){ pending.food.push([x, y, sizeR(5, 2.5)]); }
-function addInoc(x, y, sp){ pending.inoc.push({v:[x, y, sp === 0 ? sizeR(30, 6) : sizeR(3, 2), sp], left: 20}); }
+function toLevel(L, x, y){ return [(x - L.origin[0]) / L.extent, (y - L.origin[1]) / L.extent]; }
+function addFood(L, x, y){ const [u, v] = toLevel(L, x, y); L.food.push([u, v, sizeR(5, 2.5, L)]); }
+function addInoc(L, x, y, sp){ const [u, v] = toLevel(L, x, y); L.inoc.push({v:[u, v, sp === 0 ? sizeR(30, 6, L) : sizeR(3, 2, L), sp], left: 20}); }
 function addLamp(x, y){ lamps.push([x, y, 0.07]); if (lamps.length > 4) lamps.shift(); }
 let rngState = 7;
 function rng(){ rngState = (rngState + 0x6D2B79F5) | 0; let t = rngState; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }
 function randInDish(rmax){ const r = Math.sqrt(rng()) * rmax, t = rng() * Math.PI * 2; return [0.5 + r * Math.cos(t), 0.5 + r * Math.sin(t)]; }
 function seedScene(){
   rngState = 7;
-  for (let i = 0; i < 30; i++){ const [x, y] = randInDish(0.42); addFood(x, y); }
-  addInoc(0.5, 0.5, 0);
-  [[0.25,0],[0.25,1.6],[0.25,3.2],[0.25,4.7]].forEach(([r, a], i) => addInoc(0.5 + r*Math.cos(a), 0.5 + r*Math.sin(a), i + 1));
+  for (let i = 0; i < 30; i++){ const [x, y] = randInDish(0.42); addFood(macro, x, y); }
+  addInoc(macro, 0.5, 0.5, 0);
+  [[0.25,0],[0.25,1.6],[0.25,3.2],[0.25,4.7]].forEach(([r, a], i) => addInoc(macro, 0.5 + r*Math.cos(a), 0.5 + r*Math.sin(a), i + 1));
 }
 
 // ================= simulation step =================
+function globalLight(){ if (S.light === 0) return 0; if (S.light === 1) return 1; return (hours % 24) < 12 ? 1 : 0; }
 function setLight(pr){
-  gl.uniform1f(pr.u.uLightG, globalLight());
-  gl.uniform1i(pr.u.uLampN, lamps.length);
+  gl.uniform1f(pr.u.uLightG, globalLight()); gl.uniform1i(pr.u.uLampN, lamps.length);
   if (lamps.length) gl.uniform3fv(pr.u.uLamp, new Float32Array([].concat(...lamps, ...Array(4 - lamps.length).fill([0,0,1]))));
 }
-function globalLight(){ if (S.light === 0) return 0; if (S.light === 1) return 1; return (W.hours % 24) < 12 ? 1 : 0; }
-function bindTex(unit, t){ gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); return unit; }
-
-function step(ef){
-  const N = W.N, dt = dtHours();
-  const cur = W.env[W.cur], nxt = W.env[1 - W.cur];
-  const inocArr = new Float32Array(32); const inocN = Math.min(8, pending.inoc.length);
-  pending.inoc.slice(0, 8).forEach((q, i) => inocArr.set(q.v, i * 4));
-  const physSpeed = 0.8 * ef.ph;
-  const mSpeed = MOLDS.map((m, i) => m.speed * dt / cellMM() * ef.mo[i]);
-  W.step++; const seed = (Math.imul(W.step, 2654435761) ^ 0x9E3779B9) >>> 0;
+function step(L, ef, warm){
+  const N = L.N, dt = dtHours(L), cmm = cellMM(L);
+  const cur = L.env[L.cur], nxt = L.env[1 - L.cur];
+  const inocArr = new Float32Array(32); const inocN = Math.min(8, L.inoc.length);
+  L.inoc.slice(0, 8).forEach((q, i) => inocArr.set(q.v, i * 4));
+  let mSpeed = MOLDS.map((m, i) => m.speed * dt / cmm * ef.mo[i]);
+  if (warm) mSpeed = mSpeed.map((v, i) => ef.mo[i] > 0 ? Math.max(v, 0.5) : 0);
+  const diamC = MOLDS.map(m => m.diamUm / L.cellUm);
+  const branchC = MOLDS.map((m, i) => L.profile ? Math.max(m.unitUm / L.cellUm, 3) : m.branchCells);
+  stepCount++; const seed = (Math.imul(stepCount, 2654435761) ^ 0x9E3779B9) >>> 0;
   gl.disable(gl.BLEND);
 
-  // slime agents
-  { const a = W.phys[W.pc], b = W.phys[1 - W.pc];
-    gl.useProgram(physProg.p); const u = physProg.u;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, b.f); gl.viewport(0, 0, W.PW, W.PH);
+  { const a = L.phys[L.pc], b = L.phys[1 - L.pc];
+    gl.useProgram(physProg.p); const u = physProg.u; setLevelU(physProg, L);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, b.f); gl.viewport(0, 0, L.PW, L.PH);
     gl.uniform1i(u.uAgents, bindTex(0, a.t)); gl.uniform1i(u.uField, bindTex(1, cur.field)); gl.uniform1i(u.uMold, bindTex(2, cur.mold));
-    gl.uniform1f(u.uN, N); gl.uniform1f(u.uSpeed, physSpeed);
-    gl.uniform1f(u.uSA, Math.PI / 4); gl.uniform1f(u.uRA, Math.PI / 4); gl.uniform1f(u.uSO, 9);
+    gl.uniform1i(u.uGuide2, bindTex(3, L.guide2)); gl.uniform1f(u.uGuideW, L.isMacro ? 0 : 4);
+    gl.uniform1f(u.uN, N); gl.uniform1f(u.uSpeed, 0.8 * L.ps * ef.ph);
+    gl.uniform1f(u.uSA, Math.PI / 4); gl.uniform1f(u.uRA, Math.PI / 4); gl.uniform1f(u.uSO, 9 * L.ps);
     gl.uniform1f(u.uGrow, Math.min(0.5, Math.LN2 / PHYS.doublingH * dt * ef.ph));
     gl.uniform1f(u.uDie, Math.min(0.5, Math.LN2 / PHYS.starveHalfLifeH * dt));
     gl.uniform1f(u.uRepel, 6); gl.uniform1f(u.uPhoto, 1.0); gl.uniform1f(u.uInocP, 0.0006);
     gl.uniform4fv(u.uInoc, inocArr); gl.uniform1i(u.uInocN, inocN);
-    gl.uniform1ui(u.uSeed, seed); gl.uniform1i(u.uPW, W.PW); gl.uniform1i(u.uPH, W.PH);
-    setLight(physProg); quad(); W.pc = 1 - W.pc; }
+    gl.uniform1ui(u.uSeed, seed); gl.uniform1i(u.uPW, L.PW); gl.uniform1i(u.uPH, L.PH);
+    setLight(physProg); quad(); L.pc = 1 - L.pc; }
 
-  // hyphal tips
-  { const a = W.mold[W.mc], b = W.mold[1 - W.mc];
-    gl.useProgram(moldProg.p); const u = moldProg.u;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, b.f); gl.viewport(0, 0, W.MW, W.MH);
+  { const a = L.mold[L.mc], b = L.mold[1 - L.mc];
+    gl.useProgram(moldProg.p); const u = moldProg.u; setLevelU(moldProg, L);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, b.f); gl.viewport(0, 0, L.MW, L.MH);
     gl.uniform1i(u.uAgents, bindTex(0, a.t)); gl.uniform1i(u.uField, bindTex(1, cur.field)); gl.uniform1i(u.uMold, bindTex(2, cur.mold));
-    gl.uniform1f(u.uN, N); gl.uniform1f(u.uCap, 3.0); gl.uniform1f(u.uTurn, 0.15); gl.uniform1f(u.uWig, 0.25);
-    gl.uniform4fv(u.uMSpeed, mSpeed);
-    gl.uniform4fv(u.uMBranch, mSpeed.map((v, i) => Math.min(0.5, v / MOLDS[i].branchCells)));
+    gl.uniform1i(u.uGuide, bindTex(3, L.guide)); gl.uniform1i(u.uWarm, warm ? 1 : 0);
+    gl.uniform1f(u.uN, N); gl.uniform1f(u.uCap, warm && L.profile ? 0.9 : (L.profile ? 0.5 : 3.0)); gl.uniform1f(u.uCapP, warm ? 0.3 : 1.0); gl.uniform1f(u.uCov, L.profile ? 0.35 : 9.0); gl.uniform1f(u.uTurn, 0.15); gl.uniform1f(u.uWig, 0.25);
+    gl.uniform4fv(u.uMSpeed, mSpeed); gl.uniform4fv(u.uDiamC, diamC);
+    gl.uniform4fv(u.uMBranch, mSpeed.map((v, i) => Math.min(0.5, v / branchC[i])));
     gl.uniform4fv(u.uMDie, mSpeed.map(v => Math.min(0.5, v * 0.01)));
     gl.uniform1f(u.uInocP, 0.00023); gl.uniform4fv(u.uInoc, inocArr); gl.uniform1i(u.uInocN, inocN);
-    gl.uniform1ui(u.uSeed, seed ^ 0x51ED27); gl.uniform1i(u.uPW, W.MW); gl.uniform1i(u.uPH, W.MH);
-    setLight(moldProg); quad(); W.mc = 1 - W.mc; }
+    gl.uniform1ui(u.uSeed, seed ^ 0x51ED27); gl.uniform1i(u.uPW, L.MW); gl.uniform1i(u.uPH, L.MH);
+    setLight(moldProg); quad(); L.mc = 1 - L.mc; }
 
-  // deposits
-  gl.useProgram(depProg.p); gl.bindVertexArray(pointVAO);
-  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, W.pdepF); gl.viewport(0, 0, N, N); gl.clearBufferfv(gl.COLOR, 0, [0,0,0,0]);
-  gl.uniform1i(depProg.u.uAgents, bindTex(0, W.phys[W.pc].t)); gl.uniform1i(depProg.u.uPW, W.PW); gl.uniform1i(depProg.u.uMode, 0);
-  gl.drawArrays(gl.POINTS, 0, W.PW * W.PH);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, W.mdepF); gl.clearBufferfv(gl.COLOR, 0, [0,0,0,0]);
-  gl.uniform1i(depProg.u.uAgents, bindTex(0, W.mold[W.mc].t)); gl.uniform1i(depProg.u.uPW, W.MW); gl.uniform1i(depProg.u.uMode, 1);
-  gl.uniform4fv(depProg.u.uAmt, mSpeed.map(v => Math.max(v, 0)));
-  gl.drawArrays(gl.POINTS, 0, W.MW * W.MH);
-  gl.disable(gl.BLEND);
+  gl.useProgram(depProg.p); gl.bindVertexArray(pointVAO); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.blendEquation(gl.FUNC_ADD);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, L.pdepF); gl.viewport(0, 0, N, N); gl.clearBufferfv(gl.COLOR, 0, [0,0,0,0]);
+  gl.uniform1i(depProg.u.uAgents, bindTex(0, L.phys[L.pc].t)); gl.uniform1i(depProg.u.uPW, L.PW); gl.uniform1i(depProg.u.uMode, 0); gl.uniform1f(depProg.u.uPSize, Math.min(64, Math.round(L.ps)));
+  gl.drawArrays(gl.POINTS, 0, L.PW * L.PH);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, L.mdepF); gl.clearBufferfv(gl.COLOR, 0, [0,0,0,0]);
+  if (L.profile) gl.blendEquation(gl.MAX);
+  gl.uniform1i(depProg.u.uAgents, bindTex(0, L.mold[L.mc].t)); gl.uniform1i(depProg.u.uPW, L.MW); gl.uniform1i(depProg.u.uMode, 1);
+  gl.uniform4fv(depProg.u.uAmt, L.profile ? diamC.map(d => Math.min(1, d)) : mSpeed.map(v => Math.max(v, 0)));
+  gl.uniform4fv(depProg.u.uSize, L.profile ? diamC.map(d => Math.min(64, Math.max(1, d))) : [1,1,1,1]);
+  gl.drawArrays(gl.POINTS, 0, L.MW * L.MH);
+  gl.blendEquation(gl.FUNC_ADD); gl.disable(gl.BLEND);
 
-  // environment
-  { gl.useProgram(envProg.p); const u = envProg.u;
+  { gl.useProgram(envProg.p); const u = envProg.u; setLevelU(envProg, L);
     gl.bindFramebuffer(gl.FRAMEBUFFER, nxt.fbo); gl.viewport(0, 0, N, N);
     gl.uniform1i(u.uField, bindTex(0, cur.field)); gl.uniform1i(u.uMold, bindTex(1, cur.mold)); gl.uniform1i(u.uSpore, bindTex(2, cur.spore));
-    gl.uniform1i(u.uPDep, bindTex(3, W.pdep)); gl.uniform1i(u.uMDep, bindTex(4, W.mdep));
+    gl.uniform1i(u.uPDep, bindTex(3, L.pdep)); gl.uniform1i(u.uMDep, bindTex(4, L.mdep));
     gl.uniform1f(u.uN, N); gl.uniform1f(u.uDecay, 0.1); gl.uniform1f(u.uDiff, 1.0); gl.uniform1f(u.uDep, 5.0);
     gl.uniform1f(u.uBodyGain, 0.08); gl.uniform1f(u.uBodyDecay, 0.004);
-    gl.uniform1f(u.uEatP, 0.002); gl.uniform1f(u.uEatM, 0.02);
-    gl.uniform1f(u.uNutD, Math.min(0.2, 2.16 * dt / (cellMM() ** 2)));
+    gl.uniform1f(u.uEatP, warm ? 0 : 0.002); gl.uniform1f(u.uEatM, warm ? 0 : 0.02); gl.uniform1f(u.uProfile, L.profile ? 1 : 0);
+    gl.uniform1f(u.uNutD, Math.min(0.2, 2.16 * dt / (cmm ** 2)));
     gl.uniform1f(u.uOatEmit, 3.0); gl.uniform1f(u.uRich, S.agar); gl.uniform1f(u.uOatRich, OAT_RICH);
-    gl.uniform4fv(u.uThick, mSpeed.map(v => v * 0.05));
-    gl.uniform4fv(u.uSporeR, mSpeed.map(v => v * 0.03));
+    gl.uniform4fv(u.uThick, L.profile ? [0,0,0,0] : mSpeed.map(v => v * 0.05));
+    gl.uniform4fv(u.uSporeR, (warm ? [0,0,0,0] : mSpeed.map(v => v * 0.03)));
     gl.uniform4fv(u.uLightS, MOLDS.map(m => m.lightSpore));
-    const fa = new Float32Array(24); const fn = Math.min(8, pending.food.length);
-    pending.food.slice(0, 8).forEach((f, i) => fa.set(f, i * 3));
+    const fa = new Float32Array(24); const fn = Math.min(8, L.food.length);
+    L.food.slice(0, 8).forEach((f, i) => fa.set(f, i * 3));
     gl.uniform3fv(u.uFood, fa); gl.uniform1i(u.uFoodN, fn);
-    setLight(envProg); quad(); W.cur = 1 - W.cur;
-    pending.food.splice(0, fn); }
+    setLight(envProg); quad(); L.cur = 1 - L.cur; L.food.splice(0, fn); }
 
-  pending.inoc.slice(0, 8).forEach(q => q.left--);
-  pending.inoc = pending.inoc.filter(q => q.left > 0);
-  W.hours += dt;
-  if (S.airborne && rng() < 0.3 * dt / 24){ const [x, y] = randInDish(0.48); addInoc(x, y, 1 + Math.floor(rng() * 4)); }
+  L.inoc.slice(0, 8).forEach(q => q.left--); L.inoc = L.inoc.filter(q => q.left > 0);
+  if (!warm){
+    hours += dt;
+    const areaFrac = Math.min(1, L.extent * L.extent / (Math.PI * 0.25));
+    if (S.airborne && rng() < 0.3 * dt / 24 * areaFrac){
+      const [u, v] = [rng(), rng()]; addInoc(L, L.origin[0] + u * L.extent, L.origin[1] + v * L.extent, 1 + Math.floor(rng() * 4));
+    }
+  }
 }
 
-// ================= camera & render =================
+// ================= camera, optics, levels =================
 const cam = {x:0.5, y:0.5, z:1};
+const MIN_UM_PER_PX = 0.15;
 function pxScale(){ return Math.min(canvas.width, canvas.height) * 0.96 * cam.z; }
-function render(){
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
-  gl.useProgram(dispProg.p); const u = dispProg.u; const e = W.env[W.cur];
+function umPerPx(){ return S.dishMM * 1000 / pxScale(); }
+function clampCam(){
+  const zmax = S.dishMM * 1000 / (MIN_UM_PER_PX * Math.min(canvas.width, canvas.height) * 0.96);
+  cam.z = Math.max(0.6, Math.min(cam.z, zmax)); cam.x = Math.max(0, Math.min(1, cam.x)); cam.y = Math.max(0, Math.min(1, cam.y));
+}
+function optics(){
+  const umCss = umPerPx() * DPR(); const M = 160 / umCss;
+  const NA = Math.min(0.95, Math.max(0.0005, 0.002 * M));
+  const dof = 0.55 / (NA * NA) + 10 / (M * NA);
+  return {M, NA, dof};
+}
+function viewExtent(){ return Math.max(canvas.width, canvas.height) / pxScale(); }
+function finest(){ return detail || macro; }
+function covers(L, ve){ return L && cam.x - ve / 2 >= L.origin[0] && cam.y - ve / 2 >= L.origin[1] && cam.x + ve / 2 <= L.origin[0] + L.extent && cam.y + ve / 2 <= L.origin[1] + L.extent; }
+function needsDetail(){ const L = finest(); const cellPx = L.extent / L.N * pxScale(); const ideal = 1.25 * Math.max(canvas.width, canvas.height) / S.grid; return cellPx > 2.5 * ideal && L.cellUm > 0.3; }
+function manageLevels(ef){
+  const ve = viewExtent();
+  if (pendingDetail){
+    const n = Math.min(WARM_PER_FRAME, pendingDetail.warm);
+    for (let i = 0; i < n; i++) step(pendingDetail, ef, true);
+    pendingDetail.warm -= n;
+    if (pendingDetail.warm <= 0){ if (detail) freeLevel(detail); detail = pendingDetail; pendingDetail = null; autoFocus = true; }
+    return;
+  }
+  if (detail && !covers(detail, ve)){ freeLevel(detail); detail = null; }
+  if (needsDetail()){
+    const L = finest();
+    const ext = Math.min(1.25 * ve, L.extent);
+    const ox = Math.max(L.origin[0], Math.min(cam.x - ext / 2, L.origin[0] + L.extent - ext));
+    const oy = Math.max(L.origin[1], Math.min(cam.y - ext / 2, L.origin[1] + L.extent - ext));
+    pendingDetail = createDetail(L, [ox, oy], ext);
+  }
+}
+
+// ================= render =================
+let disp = null;
+function makeDisp(){
+  if (disp){ gl.deleteTexture(disp.c); gl.deleteTexture(disp.h); gl.deleteFramebuffer(disp.f); }
+  const c = tex(canvas.width, canvas.height, gl.RGBA8, gl.LINEAR), h = tex(canvas.width, canvas.height, gl.RGBA16F, gl.NEAREST);
+  disp = {c, h, f: fbo([c, h])};
+}
+makeDisp();
+let focusUm = 0, autoFocus = true;
+function renderView(){
+  const L = finest(); const e = L.env[L.cur];
+  gl.disable(gl.BLEND);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, disp.f); gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.useProgram(dispProg.p); const u = dispProg.u; setLevelU(dispProg, L);
   gl.uniform1i(u.uField, bindTex(0, e.field)); gl.uniform1i(u.uMold, bindTex(1, e.mold)); gl.uniform1i(u.uSpore, bindTex(2, e.spore));
-  gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform3f(u.uCam, cam.x, cam.y, pxScale()); gl.uniform1f(u.uN, W.N);
+  gl.uniform2f(u.uRes, canvas.width, canvas.height);
+  gl.uniform2f(u.uQ0, (cam.x - L.origin[0]) / L.extent, (cam.y - L.origin[1]) / L.extent);
+  gl.uniform1f(u.uQPx, 1 / (pxScale() * L.extent)); gl.uniform1f(u.uN, L.N);
+  gl.uniform1f(u.uExtUm, L.extent * S.dishMM * 1000); gl.uniform1f(u.uProfile, L.profile ? 1 : 0);
+  gl.uniform4fv(u.uDiam, MOLDS.map(m => m.diamUm)); gl.uniform4fv(u.uDot, MOLDS.map(m => m.dotUm)); gl.uniform4fv(u.uSporeH, MOLDS.map(m => m.sporeH));
   gl.uniform3fv(u.uSp0, MOLDS[0].spore); gl.uniform3fv(u.uSp1, MOLDS[1].spore); gl.uniform3fv(u.uSp2, MOLDS[2].spore); gl.uniform3fv(u.uSp3, MOLDS[3].spore);
   gl.uniform1f(u.uLampOnly, 1); setLight(dispProg); quad();
+  if (autoFocus){
+    const hs = []; const r = Math.min(canvas.width, canvas.height) * 0.2;
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) hs.push(readHeight(canvas.width / 2 + i * r / 2, canvas.height / 2 + j * r / 2));
+    hs.sort((a, b) => a - b); focusUm = hs[19]; autoFocus = false; }
+  const op = optics(), upx = umPerPx();
+  const maxCoc = (Math.max(Math.abs(1600 - focusUm), focusUm) - 0.5 * op.dof) * 2 * op.NA / upx;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.useProgram(dofProg.p); const d = dofProg.u;
+  gl.uniform1i(d.uCol, bindTex(0, disp.c)); gl.uniform1i(d.uH, bindTex(1, disp.h)); gl.uniform2f(d.uRes, canvas.width, canvas.height);
+  gl.uniform1f(d.uFocus, focusUm); gl.uniform1f(d.uNA, op.NA); gl.uniform1f(d.uUmPx, upx); gl.uniform1f(d.uDof, op.dof);
+  gl.uniform1f(d.uMaxR, Math.max(0, Math.min(24, maxCoc)));
+  quad();
+}
+const hbuf = new Float32Array(4);
+function readHeight(x, y){
+  gl.bindFramebuffer(gl.FRAMEBUFFER, disp.f); gl.readBuffer(gl.COLOR_ATTACHMENT1);
+  gl.readPixels(Math.max(0, Math.min(canvas.width - 1, Math.round(x))), Math.max(0, Math.min(canvas.height - 1, Math.round(y))), 1, 1, gl.RGBA, gl.FLOAT, hbuf);
+  gl.readBuffer(gl.COLOR_ATTACHMENT0); return hbuf[0];
 }
 
 // ================= loop =================
 const hud = document.getElementById('hud');
+const focusEl = document.getElementById('focus'), fv = document.getElementById('fv');
 let frameNo = 0, hudT = 0;
-function fmtLen(mm){ if (mm < 1) return (mm * 1000).toFixed(0) + ' µm'; if (mm < 10) return mm.toFixed(1) + ' mm'; if (mm < 1000) return (mm / 10).toFixed(1) + ' cm'; return (mm / 1000).toFixed(2) + ' m'; }
+function fmtLen(um){ if (um < 1000) return um.toFixed(um < 10 ? 1 : 0) + ' µm'; const mm = um / 1000; if (mm < 10) return mm.toFixed(1) + ' mm'; if (mm < 1000) return (mm / 10).toFixed(1) + ' cm'; return (mm / 1000).toFixed(2) + ' m'; }
 function frame(t){
-  resizeCanvas(); frameNo++;
+  if (resizeCanvas()){ makeDisp(); clampCam(); }
+  frameNo++;
   const ef = envFactors();
-  let steps = S.speed >= 1 ? S.speed : (frameNo % Math.round(1 / S.speed) === 0 ? 1 : 0);
-  for (let i = 0; i < steps; i++) step(ef);
-  render();
+  manageLevels(ef);
+  const L = finest();
+  const steps = S.speed >= 1 ? S.speed : (frameNo % Math.round(1 / S.speed) === 0 ? 1 : 0);
+  for (let i = 0; i < steps; i++) step(L, ef, false);
+  renderView();
   if (t - hudT > 250){
     hudT = t;
-    const d = Math.floor(W.hours / 24), h = Math.floor(W.hours % 24), mi = Math.floor((W.hours * 60) % 60);
-    const vis = fmtLen(1 / (pxScale() / canvas.width * canvas.clientWidth) * S.dishMM);
-    hud.textContent = `Day ${d} · ${String(h).padStart(2,'0')}:${String(mi).padStart(2,'0')} ${globalLight() ? '☀' : '☾'} · ${S.tempF}°F · ${fmtLen(cellMM())}/cell · 1 pt = ${vis}`;
+    const d = Math.floor(hours / 24), h = Math.floor(hours % 24), mi = Math.floor((hours * 60) % 60);
+    const op = optics();
+    hud.textContent = `Day ${d} · ${String(h).padStart(2,'0')}:${String(mi).padStart(2,'0')} ${globalLight() ? '☀' : '☾'} · ${S.tempF}°F · ×${op.M < 10 ? op.M.toFixed(1) : Math.round(op.M)} · ${fmtLen(L.cellUm)}/cell${pendingDetail ? ' · resolving…' : ''}`;
+    const micro = op.dof < 3000;
+    focusEl.classList.toggle('show', micro);
+    if (micro) fv.textContent = `Focus ${fmtLen(focusUm)} · DOF ${fmtLen(op.dof)}`;
   }
   requestAnimationFrame(frame);
 }
+function nudgeFocus(dirn){ const op = optics(); focusUm = Math.max(0, focusUm + dirn * Math.max(op.dof, 2)); fv.textContent = `Focus ${fmtLen(focusUm)} · DOF ${fmtLen(op.dof)}`; }
+document.getElementById('fm').addEventListener('click', () => nudgeFocus(-1));
+document.getElementById('fp').addEventListener('click', () => nudgeFocus(1));
 
 // ================= input =================
 let tool = 'move';
 const ptrs = new Map(); let gesture = null;
 function devPt(e){ const r = canvas.getBoundingClientRect(); const d = canvas.width / r.width; return [(e.clientX - r.left) * d, (r.height - (e.clientY - r.top)) * d]; }
 function toDish(px, py){ const s = pxScale(); return [cam.x + (px - canvas.width / 2) / s, cam.y + (py - canvas.height / 2) / s]; }
-function clampCam(){ cam.z = Math.max(0.6, Math.min(cam.z, W.N / 4)); cam.x = Math.max(0, Math.min(1, cam.x)); cam.y = Math.max(0, Math.min(1, cam.y)); }
 canvas.addEventListener('pointerdown', e => {
   e.preventDefault(); canvas.setPointerCapture(e.pointerId);
   const p = devPt(e); ptrs.set(e.pointerId, {x:p[0], y:p[1], sx:p[0], sy:p[1]});
@@ -472,7 +675,7 @@ canvas.addEventListener('pointermove', e => {
   const q = ptrs.get(e.pointerId); if (!q) return;
   const p = devPt(e);
   if (ptrs.size >= 2){
-    const arr = [...ptrs.values()]; const o = arr.find(v => v !== q);
+    const o = [...ptrs.values()].find(v => v !== q);
     const d0 = Math.hypot(q.x - o.x, q.y - o.y), m0 = [(q.x + o.x) / 2, (q.y + o.y) / 2];
     const d1 = Math.hypot(p[0] - o.x, p[1] - o.y), m1 = [(p[0] + o.x) / 2, (p[1] + o.y) / 2];
     const anchor = toDish(m0[0], m0[1]);
@@ -481,17 +684,20 @@ canvas.addEventListener('pointermove', e => {
   } else if (tool === 'move'){
     const s = pxScale(); cam.x -= (p[0] - q.x) / s; cam.y -= (p[1] - q.y) / s; clampCam();
   }
-  if (Math.hypot(p[0] - q.sx, p[1] - q.sy) > 12 * (window.devicePixelRatio || 1) && gesture) gesture.tap = false;
+  if (Math.hypot(p[0] - q.sx, p[1] - q.sy) > 12 * DPR() && gesture) gesture.tap = false;
   q.x = p[0]; q.y = p[1];
 });
 function ptrEnd(e){
   const q = ptrs.get(e.pointerId); if (!q) return; ptrs.delete(e.pointerId);
-  if (ptrs.size === 0 && gesture && gesture.tap && tool !== 'move'){
-    const [x, y] = toDish(q.x, q.y);
-    if (Math.hypot(x - 0.5, y - 0.5) < 0.495){
-      if (tool === 'oats') addFood(x, y);
-      else if (tool === 'lamp') addLamp(x, y);
-      else addInoc(x, y, +tool);
+  if (ptrs.size === 0 && gesture && gesture.tap){
+    if (tool === 'move'){ focusUm = readHeight(q.x, q.y); }
+    else {
+      const [x, y] = toDish(q.x, q.y); const L = finest();
+      if (Math.hypot(x - 0.5, y - 0.5) < 0.495){
+        if (tool === 'oats') addFood(L, x, y);
+        else if (tool === 'lamp') addLamp(x, y);
+        else addInoc(L, x, y, +tool);
+      }
     }
   }
   if (ptrs.size === 0) gesture = null;
@@ -542,13 +748,13 @@ function buildPanel(){
     const val = document.createElement('span'); val.className = 'val'; val.textContent = fmt(S[key]);
     const pl = document.createElement('button'); pl.textContent = '+';
     const mv = d => { const i = Math.max(0, Math.min(vals.length - 1, vals.indexOf(S[key]) + d)); if (vals[i] === S[key]) return;
-      S[key] = vals[i]; val.textContent = fmt(S[key]); if (rebuild) buildWorld(); };
+      S[key] = vals[i]; val.textContent = fmt(S[key]); if (rebuild){ cam.x = cam.y = 0.5; cam.z = 1; buildWorld(); } };
     mi.addEventListener('click', () => mv(-1)); pl.addEventListener('click', () => mv(1));
     st.append(mi, val, pl); row.appendChild(st); panel.appendChild(row);
   }
   const acts = document.createElement('div'); acts.className = 'acts';
   const mk = (t, f) => { const b = document.createElement('button'); b.className = 'act'; b.textContent = t; b.addEventListener('click', f); acts.appendChild(b); };
-  mk('New dish', () => { lamps = []; buildWorld(); });
+  mk('New dish', () => { lamps = []; cam.x = cam.y = 0.5; cam.z = 1; buildWorld(); });
   mk('Clear lamps', () => { lamps = []; });
   mk('Save image', saveImage);
   panel.appendChild(acts);
@@ -556,14 +762,17 @@ function buildPanel(){
 let dl = null;
 if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { dl = d; }).catch(() => {});
 function saveImage(){
-  render(); const url = canvas.toDataURL('image/png');
+  renderView(); const url = canvas.toDataURL('image/png');
   if (dl){ const bin = atob(url.split(',')[1]); const by = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) by[i] = bin.charCodeAt(i);
     dl.save({filename:'petri.png', data:new Blob([by], {type:'image/png'})}).catch(e => console.warn(e)); return; }
   const a = document.createElement('a'); a.href = url; a.download = 'petri.png'; document.body.appendChild(a); a.click(); a.remove();
 }
 
 buildTools(); buildPanel(); buildWorld();
-window.__petri = {S, W:() => W, cam, step:(n) => { const ef = envFactors(); for (let i = 0; i < n; i++) step(ef); render(); }, envFactors};
+window.__petri = {S, cam, optics, levels:() => ({macro, detail, pendingDetail}), get focus(){ return focusUm; }, set focus(v){ focusUm = v; },
+  run(n){ const ef = envFactors(); for (let i = 0; i < n; i++){ manageLevels(ef); step(finest(), ef, false); } renderView(); },
+  settle(){ const ef = envFactors(); let k = 0; do { manageLevels(ef); k++; } while ((pendingDetail || needsDetail()) && k < 400); renderView(); },
+  paused:false};
 requestAnimationFrame(frame);
 </script>
 </body>
