@@ -405,10 +405,15 @@ const FILM={
  Violet:{bg:'#06030d',fid:'rgba(150,120,220,0.18)',comp:'lighter',c:[[110,70,210],[185,150,255],[255,240,255]]},
  Ice:{bg:'#020610',fid:'rgba(120,170,230,0.16)',comp:'lighter',c:[[40,90,200],[120,200,255],[245,252,255]]},
  Ember:{bg:'#0a0402',fid:'rgba(230,140,60,0.16)',comp:'lighter',c:[[150,40,10],[240,140,40],[255,240,200]]},
+ Blue:{bg:'#01040c',fid:'rgba(90,150,255,0.14)',comp:'lighter',c:[[20,95,255],[80,170,255],[215,238,255]]},   /* saturated at the faint end: no dull grey-blue */
+ Aurora:{bg:'#010806',fid:'rgba(90,220,170,0.14)',comp:'lighter',c:[[20,170,110],[60,230,190],[220,255,240]]},
+ Kandinsky:{bg:'#05040a',fid:'rgba(200,180,140,0.14)',comp:'lighter',c:[[0,0,0],[0,0,0],[255,255,255]],bySp:{'e-':[70,120,255],'e+':[255,70,85],mu:[255,200,50],pi:[60,225,140],K:[190,110,255],p:[190,110,255]}},   /* colour = particle type; brightness = ionization */
  Ink:{bg:'#efe8dc',fid:'rgba(60,45,30,0.16)',comp:'source-over',c:[[60,52,60],[40,34,44],[20,16,22]],ink:1}};
 const HX={neg:'rgba(255,60,60,0.75)',pos:'rgba(70,255,110,0.7)',hard:'rgba(80,110,255,0.9)'};
 let chLive=[];
-function chColor(ion){const F=FILM[P.film],u=Math.max(0,Math.min(1,Math.log(Math.max(1,ion))/Math.log(8))),c=F.c,i=u<0.5?0:1,f=u<0.5?u*2:(u-0.5)*2,a=c[i],b=c[i+1];
+function chColor(ion,tk){const F=FILM[P.film],u=Math.max(0,Math.min(1,Math.log(Math.max(1,ion))/Math.log(8)));
+ if(F.bySp&&tk){const k=tk.sp==='e'?(tk.q<0?'e-':'e+'):tk.sp,s=F.bySp[k]||F.bySp.pi,w=Math.max(0,u-0.6)*0.9;return[`rgba(${s[0]+(255-s[0])*w|0},${s[1]+(255-s[1])*w|0},${s[2]+(255-s[2])*w|0},${Math.min(1,0.62+0.5*u)})`,(0.9+1.6*u)*DPR];}
+ const c=F.c,i=u<0.5?0:1,f=u<0.5?u*2:(u-0.5)*2,a=c[i],b=c[i+1];
  const col=[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f];return[`rgba(${col[0]|0},${col[1]|0},${col[2]|0},${F.ink?0.3+0.55*u:Math.min(1,0.62+0.5*u)})`,(F.ink?0.7+1.5*u:0.9+1.6*u)*DPR];}
 const BEAMN={Pion:'a π⁻',Proton:'a proton',Neutrino:'a neutrino'};
 function launchCh(){const s=W/150;const ev=chamberEvent(Object.assign({},P,{chH:H/s}),evCount);evCount++;
@@ -428,7 +433,7 @@ function chFrame(dt){const F=FILM[P.film],s=W/150;
   for(const tk of e.ev.tracks){const n=tk.ts.length;if(tk.drawn>=n-1)continue;all=false;if(performance.now()-fb0>10)break;let i=tk.drawn;if(tk.ts[i+1]>T)continue;
    g.beginPath();g.moveTo(W/2+tk.pts[2*i]*s,H-tk.pts[2*i+1]*s);let ion=0,k=0;
    while(i<n-1&&tk.ts[i+1]<=T){i++;g.lineTo(W/2+tk.pts[2*i]*s,H-tk.pts[2*i+1]*s);ion+=tk.ion[i-1]||1;k++;}
-   const [col,lw]=chColor(ion/Math.max(1,k));g.strokeStyle=col;g.lineWidth=lw;g.stroke();tk.drawn=i;}
+   const [col,lw]=chColor(ion/Math.max(1,k),tk);g.strokeStyle=col;g.lineWidth=lw;g.stroke();tk.drawn=i;}
   if(all){e.done=true;e.tDone=tNow;}}
  // fade: a layer holds while it is the newest, then fades out over the afterglow time once a newer collision has begun
  const newest=chLive[chLive.length-1];

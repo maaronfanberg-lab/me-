@@ -93,3 +93,6 @@ Fix:
 - Bubble chamber: each collision draws on its own layer, faded as a whole with globalAlpha and dropped at 0. Long exposure lays finished layers into a stored canvas at full strength.
 - Collider views: a rolling sweep zeroes any pixel at or below the residue level, one band of rows per frame, so the whole screen is swept every 30 frames (off in long exposure).
 New check (tools/smash/grey2.py): residue pixels left after every collision has faded, Helices (3D) view: before 200,873 → after 0; fps 60.5 both (dev machine only).
+
+## Revision 6 — "I'll know it when I see it" (taste)
+Added three films to choose from, existing films unchanged: Blue (saturated at the faint end, fades to black), Aurora (green–teal), Kandinsky (colour = particle type: e⁻ cobalt, e⁺ crimson, μ gold, π green, K/p violet; brightness = ionization). tools/smash/sheet.py renders all seven films from the same collision (seed 7) as a contact sheet for Alex to point at. 0 errors.
