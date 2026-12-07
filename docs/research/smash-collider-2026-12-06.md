@@ -102,3 +102,6 @@ Added three films to choose from, existing films unchanged: Blue (saturated at t
 - Passing beam tracks default 0 (were 6).
 - Tried and reverted: "faint fast tracks" (alpha by ionization). It dimmed the electron spirals too, because fast electrons are also minimum-ionizing.
 Contact sheet (tools/smash/sheet3.py): cuts of 60 / 150 / 400 MeV/c, and 150 with 60 % neon; 0 errors.
+
+## Revision 8 — "what's with all the plus signs… looks like a gimmick" (error: decoration)
+Removed the fiducial crosses and the seeded scatter of stray bubbles from the chamber background. The ground is now plain film colour. New rule for this app: nothing is drawn that doesn't come from the collision.
