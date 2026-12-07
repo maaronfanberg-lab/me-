@@ -105,3 +105,28 @@ Contact sheet (tools/smash/sheet3.py): cuts of 60 / 150 / 400 MeV/c, and 150 wit
 
 ## Revision 8 — "what's with all the plus signs… looks like a gimmick" (error: decoration)
 Removed the fiducial crosses and the seeded scatter of stray bubbles from the chamber background. The ground is now plain film colour. New rule for this app: nothing is drawn that doesn't come from the collision.
+
+## Revision 9 — "what might happen if the magnets were able to slowly rotate" + "lead or tungsten particles smashed"
+**Rotating magnet.**
+- Field direction b(t): Across (tips toward the beam), Along (tips sideways), Tumbling (angles a and 0.618a). Rate 0–30°/s. Each collision sees the field frozen at its moment.
+- 3-D Lorentz stepper: momentum turned about b by −3|B|q·ds/p (Rodrigues). Highland scattering as two deflections across the direction. Chamber depth ±1 m.
+- With the field straight in, the original 2-D stepper runs unchanged.
+- Under a tilted field the swirl cut uses total rigidity p/|q| (in-plane p no longer measures curling).
+
+**Nuclei.**
+- Beam: Lead nucleus (Z 82, A 208, per-nucleon energy; default 158 GeV, the SPS/NA49 energy). Target: Liquid, Tungsten plate (A 184, Z 74) or Lead plate.
+- Geometric Glauber: R = 1.12A^⅓ fm, P(b) ∝ b. AA participants from the disc overlap; hA: ν = σ_NN T_A(b), σ_NN 3.2 fm², ρ₀ 0.17 fm⁻³. Wounded-nucleon scaling ⟨n_ch⟩ = (N_part/2) n_pp(s_NN).
+- Projectile fragments with the Goldhaber spread σ⊥ = 90 MeV √(A_f(A−A_f)/(A−1)). Target evaporation (p, α) and grey knock-out protons.
+- Transport: dE/dx × z², Highland × |z|, δ-rate × z² (capped 0.8 per step for heavy ions). The swirl cut uses rigidity p/|z|. Straight nuclear tracks are hidden by default ("Nuclear tracks: Shown" brings them back); slow evaporation α/p stubs show.
+- Lead collisions take ~0.5 s to generate, so generation moved to a Web Worker: the next collision is computed while the current one draws; tracks are packed into four Float32Arrays with offsets; tracks that can never pass the swirl cut are dropped on arrival; ≤450 strokes and ≤10 ms per frame.
+Checks:
+| check | number | result |
+|---|---|---|
+| rotation off bit-identical to previous build | 0 of 1,819,104 coordinates differ | pass |
+| 3-D radius in vacuum | 1.0000–1.0003 × p/(3B), 12 circles | pass |
+| 3-D bending sense vs 2-D | 0.000 cm over 20 points | pass |
+| field along beam: momentum along B conserved | 8.4e-8 | pass (first test read 3 % — it used time from zero, not from each track's birth; fixed the test) |
+| lead dE/dx ∝ z² | 6726 (6724) | pass |
+| central Pb+Pb multiplicity | ≈990 charged at N_part 273 (NA49 ≈ 1500 at N_part ≈ 360) | pass, low side |
+| fps (normal CPU, dev machine) | pion 60, lead 58–59, worst frame ≤ 47 ms | n/a on phone |
+| 4× throttled on a 2-core machine | lead 16–20 fps; profiling showed drawing and the worker sharing two cores | n/a — device-dependent; not inferred |

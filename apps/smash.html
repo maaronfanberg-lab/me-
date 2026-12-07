@@ -201,18 +201,27 @@ const CHME=0.511;
 function chDEdx(beta,gamma,Mm,md){const b2=Math.max(1e-4,beta*beta),bg2=b2*gamma*gamma,r=CHME/Mm,tmax=2*CHME*bg2/(1+2*gamma*r+r*r);
  return Math.max(0,0.307075*md.ZA*md.rho/b2*(0.5*Math.log(Math.max(1.0001,2*CHME*bg2*tmax/(md.I*md.I)))-b2));}   // Bethe–Bloch, MeV/cm
 // species: mass MeV, cτ cm (PDG), charge
-const CHSP={e:{m:0.511,ct:0},mu:{m:105.66,ct:65860},pi:{m:139.57,ct:780.45},K:{m:493.68,ct:371.2},p:{m:938.27,ct:0},K0S:{m:497.61,ct:2.684,q:0},L:{m:1115.68,ct:7.89,q:0},gamma:{m:0,ct:0,q:0},pi0:{m:134.98,ct:0,q:0},n:{m:939.57,ct:0,q:0}};
+const CHSP={ion:{m:0,ct:0},e:{m:0.511,ct:0},mu:{m:105.66,ct:65860},pi:{m:139.57,ct:780.45},K:{m:493.68,ct:371.2},p:{m:938.27,ct:0},K0S:{m:497.61,ct:2.684,q:0},L:{m:1115.68,ct:7.89,q:0},gamma:{m:0,ct:0,q:0},pi0:{m:134.98,ct:0,q:0},n:{m:939.57,ct:0,q:0}};
 // three-vector in the chamber: px across the photo, py up the photo (beam), pz into the photo (along B)
 function chPart(sp,q,x,y,px,py,pz,t,gen){return{sp,q,x,y,px,py,pz,t,gen,pts:[x,y],ts:[t],ion:[],pp:[]};}   // pp: in-plane momentum per segment (MeV/c)
 function chDecay2(r,parent,m1,m2){const Mm=CHSP[parent.sp].m,p=Math.hypot(parent.px,parent.py,parent.pz),E=Math.hypot(p,Mm),V=[E/1000,parent.px/1000,parent.py/1000,parent.pz/1000];
  const d=twoBody(r,V,m1/1000,m2/1000);return d?d.map(v=>[v[1]*1000,v[2]*1000,v[3]*1000]):null;}
-function chamberEvent(P,idx){const r=rng(P.seed*7777+idx*104729+3),md=P.vacuum?{rho:1e-9,ZA:0.992,I:21.8e-6,X0:1e15,w:0}:chMedium(P.neon),   /* vacuum: test hook only (pure Lorentz motion) */B=P.Bch,parts=[],out=[],stats={ch:0,pairs:0,v0:0,delta:0,kinks:0,decays:0};
+/* a unit vector turned away from direction d by small angles (a, b) about two axes across it; exact=true uses (a,b) as polar×(cos,sin) */
+function chPerp(dx,dy,dz,a,b,exact){let ex=-dy,ey=dx,ez=0;let n=Math.hypot(ex,ey);if(n<1e-9){ex=1;ey=0;ez=0;n=1;}ex/=n;ey/=n;
+ const fx=dy*ez-dz*ey,fy=dz*ex-dx*ez,fz=dx*ey-dy*ex;
+ if(exact){const th=Math.hypot(a,b),c=Math.cos(th),s=Math.sin(th),u=th>0?a/th:1,v=th>0?b/th:0;return[dx*c+s*(u*ex+v*fx),dy*c+s*(u*ey+v*fy),dz*c+s*(u*ez+v*fz)];}
+ const x=dx+a*ex+b*fx,y=dy+a*ey+b*fy,z=dz+a*ez+b*fz,m=Math.hypot(x,y,z);return[x/m,y/m,z/m];}
+function chamberEvent(P,idx){const B3=P.Bdir&&Math.abs(P.Bdir[2]-1)>1e-9?P.Bdir:null;   /* field direction; exactly into the photo ⇒ the original 2-D stepper, bit for bit */
+ const r=rng(P.seed*7777+idx*104729+3),md=P.vacuum?{rho:1e-9,ZA:0.992,I:21.8e-6,X0:1e15,w:0}:chMedium(P.neon),   /* vacuum: test hook only (pure Lorentz motion) */B=P.Bch,parts=[],out=[],stats={ch:0,pairs:0,v0:0,delta:0,kinks:0,decays:0};
  const Hc=P.chH||300,y0=-20,vx=40*(r()-0.5),vy=Hc*(0.18+0.12*r()),Eb=P.ebeam*1000;
- const push=(sp,q,x,y,p3,t,gen)=>{if(parts.length+out.length<2500)parts.push(chPart(sp,q,x,y,p3[0],p3[1],p3[2],t,gen));};
+ let curZ=0;const CAP=(P.beam==='Lead nucleus'||(P.target&&P.target!=='Liquid'))?6000:2500,SCAP=CAP>2500?900000:250000;const push=(sp,q,x,y,p3,t,gen)=>{if(parts.length+out.length<CAP){const c=chPart(sp,q,x,y,p3[0],p3[1],p3[2],t,gen);if(B3)c.z=curZ;parts.push(c);}};
  // passing beam tracks (did not interact): straight, minimum-ionizing, a little spread
  for(let i=0;i<P.passing;i++){const x=(r()-0.5)*160,a=0.02*gauss(r);push(P.beam==='Neutrino'?'mu':'pi',-1,x,y0,[Eb*Math.sin(a),Eb*Math.cos(a),0],-200*r(),0);}
  // the interaction. Beam on a target nucleon: √s from E_beam; mean charged multiplicity ⟨n_ch⟩ = 0.88 + 0.44 ln s + 0.118 ln² s (pp fit, s in GeV²),
  // ×(1 + 0.6 w_Ne) for neon nuclei (A ≈ 20); hadrons flat in centre-of-mass rapidity, ⟨pT⟩ ≈ 0.35 GeV, boosted forward by y_cm.
+ let nchOut=0;
+ const plate=P.target&&P.target!=='Liquid',ionMode=P.beam==='Lead nucleus'||plate;
+ if(!ionMode){
  let Ehad=Eb,beamM=P.beam==='Proton'?938.27:139.57;
  if(P.beam==='Neutrino'){const yv=0.1+0.8*r(),Emu=(1-yv)*Eb,th=Math.sqrt(2*938.27*0.2*yv/Math.max(1,Emu))*(0.5+r()),ph=6.2832*r();
   push('mu',-1,vx,vy,[Emu*Math.sin(th)*Math.cos(ph),Emu*Math.cos(th),Emu*Math.sin(th)*Math.sin(ph)],0,1);Ehad=yv*Eb;beamM=139.57;}
@@ -226,39 +235,87 @@ function chamberEvent(P,idx){const r=rng(P.seed*7777+idx*104729+3),md=P.vacuum?{
  if(r()<0.6){push('p',1,vx,vy,[300*gauss(r),200*r(),300*gauss(r)],0,1);}   // slow recoil proton from the target: a short, thick track
  const n0=Math.round(nch/2);for(let i=0;i<n0;i++){push('pi0',0,vx,vy,hadron('pi0',134.98,0),0,1);}
  const nv=Math.max(0,Math.round(0.08*nch+0.6*r()-0.2));for(let i=0;i<nv;i++){const sp=r()<0.6?'K0S':'L';push(sp,0,vx,vy,hadron(sp,CHSP[sp].m,0),0,1);}
+ nchOut=nch;}
+ else{
+ /* nuclei. Geometric Glauber picture: R = 1.12 A^⅓ fm, impact parameter b with P(b) ∝ b. Nucleus–nucleus: participants from each side ∝ the
+    overlap area of the two discs; hadron–nucleus: ν = σ_NN·T_A(b), T_A = 2ρ₀√(R²−b²) (ρ₀ 0.17 fm⁻³, σ_NN 3.2 fm² at SPS).
+    Wounded-nucleon scaling: ⟨n_ch⟩ = (N_part/2)·n_pp(s_NN). Untouched projectile nucleons fly on as fragments with the Goldhaber transverse
+    spread σ⊥ = 90 MeV·√(A_f(A−A_f)/(A−1)); the struck target evaporates slow protons and α particles and knocks out faster ("grey") protons. */
+  const AP=P.beam==='Lead nucleus'?[208,82]:[1,1],AT=P.target==='Tungsten plate'?[184,74]:P.target==='Lead plate'?[208,82]:(md.w>0.05?[20,10]:[1,1]);
+  const Rr=A=>A>1?1.12*Math.cbrt(A):0.6,Rp=Rr(AP[0]),Rt=Rr(AT[0]);let b,ov=0;
+  const lens=(r1,r2,d)=>{if(d>=r1+r2)return 0;if(d<=Math.abs(r1-r2))return Math.PI*Math.min(r1,r2)**2;const a=r1*r1*Math.acos((d*d+r1*r1-r2*r2)/(2*d*r1))+r2*r2*Math.acos((d*d+r2*r2-r1*r1)/(2*d*r2))-0.5*Math.sqrt((-d+r1+r2)*(d+r1-r2)*(d-r1+r2)*(d+r1+r2));return a;};
+  for(let k=0;k<50&&ov<=0;k++){b=Math.sqrt(r())*(Rp+Rt);ov=lens(Rp,Rt,b);}
+  let np,nt;if(AP[0]>1){np=Math.max(1,Math.round(AP[0]*Math.min(1,ov/(Math.PI*Rp*Rp))));nt=Math.max(1,Math.round(AT[0]*Math.min(1,ov/(Math.PI*Rt*Rt))));}
+  else{np=1;nt=AT[0]>1?Math.max(1,Math.round(0.17*3.2*2*Math.sqrt(Math.max(0,Rt*Rt-b*b)))):1;}
+  const pN=Eb;let Ehad=Eb,beamM=938.27;
+  if(P.beam==='Lead nucleus'){const p0=AP[0]*pN;push('ion',82,vx,y0,[0,p0,0],-(vy-y0),0);const bt=parts[parts.length-1];bt.M=208*931.494;bt.A=208;bt.stopAt=vy;}
+  else if(P.beam==='Neutrino'){const yv=0.1+0.8*r(),Emu=(1-yv)*Eb,th=Math.sqrt(2*938.27*0.2*yv/Math.max(1,Emu))*(0.5+r()),ph=6.2832*r();
+   push('mu',-1,vx,vy,[Emu*Math.sin(th)*Math.cos(ph),Emu*Math.cos(th),Emu*Math.sin(th)*Math.sin(ph)],0,1);Ehad=yv*Eb;beamM=139.57;}
+  else{beamM=P.beam==='Proton'?938.27:139.57;push(P.beam==='Proton'?'p':'pi',P.beam==='Proton'?1:-1,vx,y0,[0,Eb,0],-(vy-y0),0);parts[parts.length-1].stopAt=vy;}
+  const s=(beamM/1000)**2+0.938**2+2*(Ehad/1000)*0.938,ls=Math.log(s),npp=0.88+0.44*ls+0.118*ls*ls,nch=Math.max(2,Math.round((np+nt)/2*npp*(0.8+0.4*r())));
+  const pb=Math.sqrt(Math.max(0,Ehad*Ehad-beamM*beamM))/1000,ycm=0.5*Math.log((Ehad/1000+0.938+pb)/(Ehad/1000+0.938-pb)),Ystar=Math.log(Math.sqrt(s)/0.45);
+  const hadron=(sp,m)=>{const pt=-0.175*Math.log(Math.max(1e-9,r()*r())),ys=(2*r()-1)*Math.max(0.3,Ystar-0.7),y=ys+ycm,ph=6.2832*r(),mt=Math.hypot(m/1000,pt);return[pt*Math.cos(ph)*1000,mt*Math.sinh(y)*1000,pt*Math.sin(ph)*1000];};
+  for(let i=0;i<nch;i++){const u=r(),sp=u<0.86?'pi':u<0.94?'K':'p',q=r()<0.53?1:-1;push(sp,q,vx,vy,hadron(sp,CHSP[sp].m),0,1);stats.ch++;}
+  for(let i=0;i<Math.round(nch/2);i++)push('pi0',0,vx,vy,hadron('pi0',134.98),0,1);
+  for(let i=0;i<Math.round(0.08*nch);i++){const sp=r()<0.6?'K0S':'L';push(sp,0,vx,vy,hadron(sp,CHSP[sp].m),0,1);}
+  // projectile fragments (lead beam): the spectator nucleons, as one large fragment, α particles and protons
+  if(AP[0]>1){let As=AP[0]-np,first=true;while(As>0){let Af;if(first&&As>=12){Af=Math.max(6,Math.round(As*(0.25+0.5*r())));}else if(As>=4&&r()<0.6)Af=4;else Af=1;first=false;As-=Af;
+    const Zf=Af===4?2:Af===1?(r()<AP[1]/AP[0]?1:0):Math.max(3,Math.round(Af*AP[1]/AP[0]));if(!Zf)continue;const sg=90*Math.sqrt(Af*(AP[0]-Af)/(AP[0]-1));
+    if(Zf===1)push('p',1,vx,vy,[sg*gauss(r),Af*pN,sg*gauss(r)],0,1);else{push('ion',Zf,vx,vy,[sg*gauss(r),Af*pN,sg*gauss(r)],0,1);const f=parts[parts.length-1];f.M=Af*931.494;f.A=Af;}stats.frag=(stats.frag||0)+1;}}
+  // target nucleus: evaporation (black) and knock-out (grey) tracks
+  if(AT[0]>1){const nb=Math.min(30,Math.round(0.08*(AT[0]-nt)*(1+nt/10))),ng=Math.min(40,Math.round(0.6*nt));
+   const iso=()=>{const c=2*r()-1,s=Math.sqrt(1-c*c),f=6.2832*r();return[s*Math.cos(f),c,s*Math.sin(f)];};
+   for(let i=0;i<nb;i++){const al=r()<0.25,T=al?4+(-10*Math.log(Math.max(1e-9,r()))):3+(-8*Math.log(Math.max(1e-9,r()))),m=al?3727.4:938.27,pp=Math.sqrt(T*T+2*T*m),d=iso();
+    if(al){push('ion',2,vx,vy,[pp*d[0],pp*d[1],pp*d[2]],0,1);const f=parts[parts.length-1];f.M=m;f.A=4;}else push('p',1,vx,vy,[pp*d[0],pp*d[1],pp*d[2]],0,1);}
+   for(let i=0;i<ng;i++){const T=30*Math.pow(400/30,r()),pp=Math.sqrt(T*T+2*T*938.27),c=-0.2+1.2*r(),s=Math.sqrt(1-c*c),f=6.2832*r();push('p',1,vx,vy,[pp*s*Math.cos(f),pp*c,pp*s*Math.sin(f)],0,1);}
+   stats.black=nb;stats.grey=ng;}
+  stats.npart=np+nt;stats.b=b;nchOut=nch;}
  // follow every particle; secondaries are pushed as they are born
  let steps=0;
- while(parts.length&&steps<250000){const a=parts.pop(),S=CHSP[a.sp],Mm=S.m;let alive=true;
+ while(parts.length&&steps<SCAP){const a=parts.pop(),S=CHSP[a.sp],Mm=a.M||S.m;let alive=true;if(B3)curZ=a.z||0;
   // neutral, prompt: π⁰ → γγ
   if(a.sp==='pi0'){const d=chDecay2(r,a,0,0);if(d)for(const v of d)push('gamma',0,a.x,a.y,v,a.t,a.gen+1);continue;}
-  while(alive&&steps++<250000){const p=Math.hypot(a.px,a.py,a.pz),E=Math.hypot(p,Mm),T=E-Mm,pin=Math.hypot(a.px,a.py)+1e-9;
-   if(a.sp!=='gamma'&&T<(a.sp==='e'?0.5:1.5)){   /* electrons below 0.5 MeV curl tighter than a pixel at this scale */
+  while(alive&&steps++<SCAP){const p=Math.hypot(a.px,a.py,a.pz),E=Math.hypot(p,Mm),T=E-Mm,pin=Math.hypot(a.px,a.py)+1e-9;
+   if(a.sp!=='gamma'&&T<(a.sp==='e'?0.5:a.A?0.5*a.A:1.5)){   /* electrons below 0.5 MeV curl tighter than a pixel at this scale */
     // at rest: π⁺ → μ⁺ν (μ 4.12 MeV), μ → eνν̄ (Michel x²(3−2x), 52.8 MeV); π⁻ is captured
     const th=6.2832*r(),c=Math.cos(th),sn=Math.sin(th);
     if(a.sp==='pi'&&a.q>0){const pm=Math.sqrt(4.12*4.12+2*4.12*105.66);push('mu',1,a.x,a.y,[pm*c,pm*sn,0],a.t,a.gen+1);stats.decays++;}
     else if(a.sp==='mu'){let x;do{x=r();}while(r()>x*x*(3-2*x));const Ee=Math.max(1,52.8*x),pe=Math.sqrt(Ee*Ee-0.261);push('e',a.q,a.x,a.y,[pe*c,pe*sn,0],a.t,a.gen+1);stats.decays++;}
     break;}
    if(a.stopAt!==undefined&&a.y>=a.stopAt){break;}
-   const kap=a.q?3*B*a.q/pin:0,ds=a.q?Math.max(0.05,Math.min(1.0,0.08/Math.max(1e-6,Math.abs(kap)))):2.0,ds3=ds*p/pin;
+   let ds3;
+   if(!B3){const kap=a.q?3*B*a.q/pin:0,ds=a.q?Math.max(0.05,Math.min(1.0,0.08/Math.max(1e-6,Math.abs(kap)))):2.0;ds3=ds*p/pin;
    // turn (Lorentz, B into the photo ⇒ positive charges turn clockwise), then Highland scattering in the plane
    let ang=-kap*ds;
-   if(a.q){const beta=p/E,X=ds3/md.X0,lg=1+0.038*Math.log(Math.max(1e-6,X/(beta*beta)));ang+=13.6/(beta*p)*Math.sqrt(X)*Math.max(0.3,lg)*gauss(r);}
+   if(a.q){const beta=p/E,X=ds3/md.X0,lg=1+0.038*Math.log(Math.max(1e-6,X/(beta*beta)));ang+=13.6*Math.abs(a.q)/(beta*p)*Math.sqrt(X)*Math.max(0.3,lg)*gauss(r);}
    const c=Math.cos(ang),sn=Math.sin(ang),nx=a.px*c-a.py*sn,ny=a.px*sn+a.py*c;a.px=nx;a.py=ny;
-   a.x+=a.px/pin*ds;a.y+=a.py/pin*ds;a.t+=ds3;
+   a.x+=a.px/pin*ds;a.y+=a.py/pin*ds;a.t+=ds3;}
+   else{/* tilted magnet: full 3-D Lorentz force. The momentum turns about the field direction b by −3|B|q·ds/p (Rodrigues);
+          Highland scattering as two independent small deflections across the direction; the photo shows the x–y projection */
+    const kap=a.q?3*B*a.q/p:0;ds3=a.q?Math.max(0.05,Math.min(1.0,0.08/Math.max(1e-6,Math.abs(kap)))):2.0;
+    if(a.q){const al=-kap*ds3,c=Math.cos(al),sn=Math.sin(al),bx=B3[0],by=B3[1],bz=B3[2],dp=bx*a.px+by*a.py+bz*a.pz,
+      cx_=by*a.pz-bz*a.py,cy_=bz*a.px-bx*a.pz,cz_=bx*a.py-by*a.px;
+     a.px=a.px*c+cx_*sn+bx*dp*(1-c);a.py=a.py*c+cy_*sn+by*dp*(1-c);a.pz=a.pz*c+cz_*sn+bz*dp*(1-c);
+     const beta=p/E,X=ds3/md.X0,lg=1+0.038*Math.log(Math.max(1e-6,X/(beta*beta))),th0=13.6*Math.abs(a.q)/(beta*p)*Math.sqrt(X)*Math.max(0.3,lg),f=chPerp(a.px/p,a.py/p,a.pz/p,th0*gauss(r),th0*gauss(r));
+     a.px=f[0]*p;a.py=f[1]*p;a.pz=f[2]*p;}
+    a.x+=a.px/p*ds3;a.y+=a.py/p*ds3;a.z=(a.z||0)+a.pz/p*ds3;a.t+=ds3;
+    if(Math.abs(a.z)>100){alive=false;break;}}   // leaves through a chamber window (depth ±1 m)
    if(Math.abs(a.x)>110||a.y<-40||a.y>Hc+40){alive=false;break;}
    let dE=0;
-   if(a.q){const beta=p/E,gamma=E/Mm,de=chDEdx(beta,gamma,Mm,md);dE=de*ds3;a.lastIon=de/(1.6*md.rho+0.27);   // relative to minimum ionizing
+   if(a.q){const beta=p/E,gamma=E/Mm,de=chDEdx(beta,gamma,Mm,md)*a.q*a.q;dE=de*ds3;a.lastIon=de/(1.6*md.rho+0.27);   // relative to minimum ionizing
     // knock-on (δ) electrons above 0.6 MeV: dN/dx = ½K(Z/A)ρ z²/β² (1/T_min − 1/T_max)
     const rr=CHME/Mm,tmax=Math.min(2*CHME*beta*beta*gamma*gamma/(1+2*gamma*rr+rr*rr),a.sp==='e'?T/2:T),tmin=0.6;
     if(tmax>tmin&&a.gen<4){const rate=0.5*0.307075*md.ZA*md.rho/(beta*beta)*(1/tmin-1/tmax)*ds3*P.deltas;
-     if(r()<rate){const Td=1/(1/tmin-r()*(1/tmin-1/tmax)),pd=Math.sqrt(Td*Td+2*Td*CHME),ct=Math.min(1,Math.sqrt(Td*(tmax+2*CHME)/(tmax*(Td+2*CHME)))),st=Math.sqrt(1-ct*ct)*(r()<0.5?-1:1);
-      const ux=a.px/pin,uy=a.py/pin;push('e',-1,a.x,a.y,[pd*(ux*ct-uy*st),pd*(ux*st+uy*ct),0],a.t,a.gen+1);dE+=Td;stats.delta++;}}
+     const rq=Math.abs(a.q)>1?Math.min(0.8,rate*a.q*a.q):rate;   /* ∝ z²; heavy ions capped at 0.8 per step (they would shed thousands) */
+     if(r()<rq){const Td=1/(1/tmin-r()*(1/tmin-1/tmax)),pd=Math.sqrt(Td*Td+2*Td*CHME),ct=Math.min(1,Math.sqrt(Td*(tmax+2*CHME)/(tmax*(Td+2*CHME)))),st=Math.sqrt(1-ct*ct)*(r()<0.5?-1:1);
+      if(B3){const ph=6.2832*r(),th=Math.acos(ct),d=chPerp(a.px/p,a.py/p,a.pz/p,th*Math.cos(ph),th*Math.sin(ph),true);push('e',-1,a.x,a.y,[pd*d[0],pd*d[1],pd*d[2]],a.t,a.gen+1);}
+      else{const ux=a.px/pin,uy=a.py/pin;push('e',-1,a.x,a.y,[pd*(ux*ct-uy*st),pd*(ux*st+uy*ct),0],a.t,a.gen+1);}dE+=Td;stats.delta++;}}
     // bremsstrahlung (e±): photons with dN/(dk dx) = (4/3)(1 − y + ¾y²)/(k X₀), y = k/E, above 1 MeV; they convert later
     if(a.sp==='e'&&E>6){const KM=3,nb=(4/3)*(Math.log(E/KM)-5/8)/md.X0*ds3;if(r()<nb){let k,y;do{k=KM*Math.pow(E/KM,r());y=k/E;}while(r()>1-y+0.75*y*y);   /* photons above 3 MeV (softer ones only make sub-pixel pairs) */
      const f=k/p;push('gamma',0,a.x,a.y,[a.px*f,a.py*f,a.pz*f],a.t,a.gen+1);dE+=k;}}}
    // photon conversion: mean free path (9/7) X₀; Bethe–Heitler sharing dσ/dx ∝ 1 − (4/3)x(1−x)
    if(a.sp==='gamma'){if(E>1.1&&r()<ds3*7/(9*md.X0)){let x;do{x=r();}while(r()>1-4/3*x*(1-x));const ux=a.px/p,uy=a.py/p,uz=a.pz/p,op=2*CHME/E;
-     for(const [q,fr,s2] of [[-1,x,1],[1,1-x,-1]]){const Ee=Math.max(0.6,fr*E-CHME),pe=Math.sqrt(Ee*Ee+2*Ee*CHME),cc=Math.cos(op*s2),ss=Math.sin(op*s2);push('e',q,a.x,a.y,[pe*(ux*cc-uy*ss),pe*(ux*ss+uy*cc),pe*uz],a.t,a.gen+1);}
+     for(const [q,fr,s2] of [[-1,x,1],[1,1-x,-1]]){const Ee=Math.max(0.6,fr*E-CHME),pe=Math.sqrt(Ee*Ee+2*Ee*CHME);if(B3){const d=chPerp(ux,uy,uz,op*s2,0,true);push('e',q,a.x,a.y,[pe*d[0],pe*d[1],pe*d[2]],a.t,a.gen+1);continue;}const cc=Math.cos(op*s2),ss=Math.sin(op*s2);push('e',q,a.x,a.y,[pe*(ux*cc-uy*ss),pe*(ux*ss+uy*cc),pe*uz],a.t,a.gen+1);}
      stats.pairs++;alive=false;}
     a.pts.push(a.x,a.y);a.ts.push(a.t);continue;}
    // decay in flight: probability ds₃ / (βγ cτ)
@@ -267,11 +324,11 @@ function chamberEvent(P,idx){const r=rng(P.seed*7777+idx*104729+3),md=P.vacuum?{
     else if(a.sp==='L'){if(r()<0.64){d=chDecay2(r,a,938.27,139.57);sp1='p';sp2='pi';q1=1;q2=-1;}else{d=chDecay2(r,a,939.57,134.98);sp1='n';sp2='pi0';q1=0;q2=0;}stats.v0++;}
     else if(a.sp==='pi'||a.sp==='K'){d=chDecay2(r,a,105.66,0);sp1='mu';sp2=null;q1=a.q;stats.kinks++;}
     if(d){if(sp1&&sp1!=='n')push(sp1,q1,a.x,a.y,d[0],a.t,a.gen+1);if(sp2)push(sp2,q2,a.x,a.y,d[1],a.t,a.gen+1);}
-    a.pts.push(a.x,a.y);a.ts.push(a.t);a.ion.push(a.lastIon||0);a.pp.push(pin);alive=false;break;}
+    a.pts.push(a.x,a.y);a.ts.push(a.t);a.ion.push(a.lastIon||0);a.pp.push((B3?p:pin)/Math.abs(a.q||1));alive=false;break;}
    if(dE>0){const En=Math.max(Mm+1e-6,E-dE),pn=Math.sqrt(En*En-Mm*Mm),k=pn/p;a.px*=k;a.py*=k;a.pz*=k;}
-   a.pts.push(a.x,a.y);a.ts.push(a.t);a.ion.push(a.lastIon||0);a.pp.push(pin);}
+   a.pts.push(a.x,a.y);a.ts.push(a.t);a.ion.push(a.lastIon||0);a.pp.push((B3?p:pin)/Math.abs(a.q||1));}
   if(a.q&&a.pts.length>=4)out.push(a);}
- return{tracks:out,stats,vx,vy,nch,beam:P.beam,E:P.ebeam,md};}
+ return{tracks:out,stats,vx,vy,nch:nchOut,beam:P.beam,E:P.ebeam,md};}
 /*ENGINE_END*/
 // ---------- app ----------
 const PARAMS=[
@@ -287,9 +344,10 @@ const PARAMS=[
  ['neon','Chamber: neon fraction of the liquid',0,1,0.05,0.3],
  ['deltas','Chamber: knock-on electrons ×',0,3,0.1,1],
  ['passing','Chamber: beam tracks passing through',0,20,1,0],
+ ['mrot','Chamber: magnet rotation (degrees per second)',0,30,0.5,0],
  ['pshow','Chamber: show only swirls — momentum below (MeV/c)',20,5000,10,150],
 ];
-const P={};for(const p of PARAMS)P[p[3]===undefined?0:p[0]]=p[5];P.proc='Everything';P.view='Bubble chamber';P.beam='Pion';P.film='Violet';P.theme='Paper';P.words='Caption';P.numbers=false;P.histOn=true;P.hist='Lepton pairs (Z)';P.expose=false;
+const P={};for(const p of PARAMS)P[p[3]===undefined?0:p[0]]=p[5];P.proc='Everything';P.view='Bubble chamber';P.beam='Pion';P.film='Violet';P.maxis='Across the beam';P.target='Liquid';P.theme='Paper';P.words='Caption';P.numbers=false;P.histOn=true;P.hist='Lepton pairs (Z)';P.expose=false;
 const HISTS={'Lepton pairs (Z)':{key:'mll',lo:60,hi:120,bins:60,mark:M.Z,unit:'m(ℓℓ)'},'Two photons (Higgs)':{key:'mgg',lo:100,hi:160,bins:30,mark:M.H,unit:'m(γγ)'},'Four leptons (Higgs)':{key:'m4l',lo:70,hi:180,bins:22,mark:M.H,unit:'m(4ℓ)'}};
 const bgc=document.getElementById('bgc'),bgx=bgc.getContext('2d'),cv=document.getElementById('c'),cx=cv.getContext('2d'),hc=document.getElementById('hist'),hx=hc.getContext('2d'),info=document.getElementById('info'),err=document.getElementById('err');
 window.addEventListener('error',e=>{err.style.display='block';err.textContent='Error: '+e.message;});
@@ -415,27 +473,55 @@ function chColorBase(ion,tk,F,u){
  if(F.bySp&&tk){const k=tk.sp==='e'?(tk.q<0?'e-':'e+'):tk.sp,s=F.bySp[k]||F.bySp.pi,w=Math.max(0,u-0.6)*0.9;return[`rgba(${s[0]+(255-s[0])*w|0},${s[1]+(255-s[1])*w|0},${s[2]+(255-s[2])*w|0},${Math.min(1,0.62+0.5*u)})`,(0.9+1.6*u)*DPR];}
  const c=F.c,i=u<0.5?0:1,f=u<0.5?u*2:(u-0.5)*2,a=c[i],b=c[i+1];
  const col=[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f];return[`rgba(${col[0]|0},${col[1]|0},${col[2]|0},${F.ink?0.3+0.55*u:Math.min(1,0.62+0.5*u)})`,(F.ink?0.7+1.5*u:0.9+1.6*u)*DPR];}
-const BEAMN={Pion:'a π⁻',Proton:'a proton',Neutrino:'a neutrino'};
-function launchCh(){const s=W/150;const ev=chamberEvent(Object.assign({},P,{chH:H/s}),evCount);evCount++;
+const BEAMN={Pion:'a π⁻',Proton:'a proton',Neutrino:'a neutrino','Lead nucleus':'a lead nucleus'};
+/* the magnet turns slowly; each collision (nanoseconds) sees the field frozen at that moment. Across: B tips from into-the-photo toward the beam;
+   Along: B tips sideways; Tumbling: two incommensurate angles (rate and 0.618×rate) so the direction wanders over the sphere */
+let magA=0;
+function fieldDir(){const a=magA*Math.PI/180;if(P.maxis==='Along the beam')return[Math.sin(a),0,Math.cos(a)];
+ if(P.maxis==='Tumbling'){const b=0.618*a;return[Math.sin(a)*Math.cos(b),Math.sin(a)*Math.sin(b),Math.cos(a)];}return[0,Math.sin(a),Math.cos(a)];}
+/* the next collision is computed in a background worker while the current one draws (a lead collision takes ~0.5 s on a laptop);
+   tracks come back as transferred Float32Arrays. If a worker can't start, it falls back to computing here. */
+let chW=null,chWfail=false,chReady=null,chAsked=null;
+function chKey(Q){return JSON.stringify([Q.seed,Q.neon,Q.Bch,Q.ebeam,Q.beam,Q.target,Q.passing,Q.deltas,Q.chH,Q.maxis,Q.mrot>0,Q.idx]);}   // field angle taken at request time
+function chWorker(){if(chW||chWfail)return chW;try{
+  const src=[rng,gauss,boost,vmass,twoBody,chMedium,chDEdx,chPart,chDecay2,chPerp,chamberEvent].map(f=>f.toString()).join('\n')+'\nconst CHME=0.511;const CHSP='+JSON.stringify(CHSP)+';\n'+
+   // all tracks packed into four arrays (+ offsets): one cheap transfer instead of tens of thousands of small ones
+   'onmessage=e=>{const Q=e.data,ev=chamberEvent(Q,Q.idx),K=ev.tracks;let np=0,nt=0;for(const k of K){np+=k.pts.length;nt+=k.ts.length;}'+
+   'const PT=new Float32Array(np),TS=new Float32Array(nt),IO=new Float32Array(nt),PP=new Float32Array(nt),meta=[];let a=0,b=0;'+
+   'for(const k of K){PT.set(k.pts,a);TS.set(k.ts,b);IO.set(k.ion,b);PP.set(k.pp,b);let mn=1e9;for(const v of k.pp)if(v<mn)mn=v;meta.push([k.sp,k.q,k.gen,a,k.pts.length,b,k.ts.length,mn]);a+=k.pts.length;b+=k.ts.length;}'+
+   'postMessage({key:Q.key,ev:{packed:{PT,TS,IO,PP,meta},stats:ev.stats,nch:ev.nch}},[PT.buffer,TS.buffer,IO.buffer,PP.buffer]);};';
+  chW=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));chW.onmessage=e=>{if(chAsked&&e.data.key===chAsked)chReady=e.data;chAsked=null;};chW.onerror=()=>{chWfail=true;chW=null;chAsked=null;};}catch(err){chWfail=true;chW=null;}return chW;}
+function chQuery(idx){const s=W/150,Q=Object.assign({},P,{chH:H/s,Bdir:fieldDir(),idx});Q.key=chKey(Q);return Q;}
+function chAsk(idx){const w=chWorker();if(!w)return;const Q=chQuery(idx);chAsked=Q.key;chReady=null;w.postMessage(Q);}
+function unpack(ev){const k=ev.packed,cut=P.pshow;ev.tracks=[];   /* views into the packed arrays; tracks that can never draw (always above the swirl cut) are dropped here */
+ for(const [sp,q,gen,a,na,b,nb,mn] of k.meta){if(mn>cut&&!(P.nuclear&&Math.abs(q)>1))continue;ev.tracks.push({sp,q,gen,pts:k.PT.subarray(a,a+na),ts:k.TS.subarray(b,b+nb),ion:k.IO.subarray(b,b+nb),pp:k.PP.subarray(b,b+nb)});}return ev;}
+function launchCh(){const Q=chQuery(evCount);let ev;
+ if(chReady&&chReady.key===Q.key){ev=unpack(chReady.ev);chReady=null;}
+ else if(chWorker()){if(!chAsked)chAsk(evCount);return false;}   // one request in flight at a time   // not ready yet: draw on, try again next frame
+ else ev=chamberEvent(Q,evCount);evCount++;
  for(const tk of ev.tracks)tk.drawn=0;chLive.push({t0:tNow,ev,done:false,a:1});if(!P.expose&&chLive.length>4)chLive.shift();
  const st=ev.stats,liq=P.neon<0.02?'liquid hydrogen':P.neon>0.98?'liquid neon':Math.round(P.neon*100)+'% neon–hydrogen';
  info.className='';info.style.display=P.words==='None'?'none':'';
- info.textContent=P.words==='Numbers'?`${BEAMN[P.beam]} at ${P.ebeam} GeV into ${liq} · ${st.ch} charged · ${st.pairs} e⁺e⁻ pairs · ${st.v0} V⁰ · ${st.kinks} kinks · ${st.delta} δ-rays`:`${BEAMN[P.beam]} at ${P.ebeam} GeV, into ${liq}`;}
+ const fa=P.mrot>0?` · field turned ${Math.round(magA)}°`:'';
+ const per=P.beam==='Lead nucleus'?' per nucleon':'',into=P.target&&P.target!=='Liquid'?'a '+P.target.toLowerCase().replace(' plate','')+' plate':liq;
+ const nuc=st.npart?` · ${st.npart} nucleons hit`:'';
+ info.textContent=(P.words==='Numbers'?`${BEAMN[P.beam]} at ${P.ebeam} GeV${per} into ${into}${nuc} · ${st.ch} charged · ${st.pairs} e⁺e⁻ pairs · ${st.v0} V⁰ · ${st.delta} δ-rays`:`${BEAMN[P.beam]} at ${P.ebeam} GeV${per}, into ${into}${nuc}`)+fa;
+ if(chWorker()&&!chAsked)chAsk(evCount);return true;}
 /* each collision draws on its own layer; the layer fades as a whole (globalAlpha) until it is gone, so a blue track stays blue down to nothing.
    (Fading by repeated destination-out left 8-bit residue that drifted to grey and never cleared.) Long exposure lays finished layers into chAcc at full strength. */
-let chAcc=null;
+let chAcc=null;const STROKES=450;
 function newLayer(){const c=document.createElement('canvas');c.width=W;c.height=H;return c;}
-function chFrame(dt){const F=FILM[P.film],s=W/150;
- if(tNow>=nextAt){launchCh();nextAt=tNow+60/P.rate;}
- const fb0=performance.now();   /* 10 ms drawing budget per frame */
+function chFrame(dt){const F=FILM[P.film],s=W/150;magA=(magA+P.mrot*dt)%360;
+ if(tNow>=nextAt){if(launchCh()!==false)nextAt=tNow+60/P.rate;}
+ const fb0=performance.now();let nStroke=0;   /* 10 ms of drawing commands and at most STROKES strokes per frame: the screen paints the strokes later in one lump, so time alone under-counts */
  for(const e of chLive){if(!e.cv||e.cv.width!==W||e.cv.height!==H){e.cv=newLayer();}if(e.done)continue;const g=e.cv.getContext('2d');
   g.globalCompositeOperation=F.comp;g.lineCap='round';g.lineJoin='round';const T=(tNow-e.t0)/P.slow*(H/s)*0.9;let all=true;
-  for(const tk of e.ev.tracks){const n=tk.ts.length;if(tk.drawn>=n-1)continue;all=false;if(performance.now()-fb0>10)break;let i=tk.drawn;if(tk.ts[i+1]>T)continue;
+  for(const tk of e.ev.tracks){const n=tk.ts.length;if(tk.drawn>=n-1)continue;all=false;if(nStroke>=STROKES||performance.now()-fb0>10)break;let i=tk.drawn;if(tk.ts[i+1]>T)continue;
    /* only the swirls: a segment draws when its momentum is below the cut (r = p/3B ≲ a few cm), otherwise the pen lifts —
       the straight forward trunk disappears, and a fast particle shows up only where it has slowed into its spiral */
    g.beginPath();g.moveTo(W/2+tk.pts[2*i]*s,H-tk.pts[2*i+1]*s);let ion=0,k=0;const cut=P.pshow;
-   while(i<n-1&&tk.ts[i+1]<=T){i++;const X=W/2+tk.pts[2*i]*s,Y=H-tk.pts[2*i+1]*s;if((tk.pp[i-1]||0)<=cut){g.lineTo(X,Y);ion+=tk.ion[i-1]||1;k++;}else g.moveTo(X,Y);}
-   const [col,lw]=chColor(ion/Math.max(1,k),tk);g.strokeStyle=col;g.lineWidth=lw;g.stroke();tk.drawn=i;}
+   while(i<n-1&&tk.ts[i+1]<=T){i++;const X=W/2+tk.pts[2*i]*s,Y=H-tk.pts[2*i+1]*s;if((tk.pp[i-1]||0)<=cut||(P.nuclear&&Math.abs(tk.q)>1)){g.lineTo(X,Y);ion+=tk.ion[i-1]||1;k++;}else g.moveTo(X,Y);}
+   nStroke++;const [col,lw]=chColor(ion/Math.max(1,k),tk);g.strokeStyle=col;g.lineWidth=Math.abs(tk.q)>1?lw*(1+0.45*Math.log10(tk.q*tk.q)):lw;   /* nuclear tracks thicken with z² */g.stroke();tk.drawn=i;}
   if(all){e.done=true;e.tDone=tNow;}}
  // fade: a layer holds while it is the newest, then fades out over the afterglow time once a newer collision has begun
  const newest=chLive[chLive.length-1];
@@ -458,8 +544,11 @@ function chips(label,opts,get,set,views){const b=document.createElement('div');b
  ui.appendChild(b);scope(b,views||ALL);syncs.push(()=>bs.forEach(([o,x])=>x.classList.toggle('on',get()===o)));}
 const resetView=()=>{cx.clearRect(0,0,W,H);for(const e of live)e.done=true;chLive=[];chAcc=null;nextAt=tNow;drawDetector();drawHist();};
 chips('View',['Bubble chamber','Helices (3D)','Across the beam','Along the beam'],()=>P.view,v=>{P.view=v;if(v==='Helices (3D)'&&P.theme!=='Night'){P.theme='Night';TH=THEMES.Night;}resetView();});
-chips('Beam',['Pion','Proton','Neutrino'],()=>P.beam,v=>{P.beam=v;nextAt=tNow;},CH);
+chips('Beam',['Pion','Proton','Neutrino','Lead nucleus'],()=>P.beam,v=>{if(v==='Lead nucleus'&&P.beam!==v)P.ebeam=158;P.beam=v;nextAt=tNow;},CH);
+chips('Target',['Liquid','Tungsten plate','Lead plate'],()=>P.target,v=>{P.target=v;nextAt=tNow;},CH);
+chips('Nuclear tracks',['Hidden','Shown'],()=>P.nuclear?'Shown':'Hidden',v=>{P.nuclear=v==='Shown';},CH);
 chips('Film',Object.keys(FILM),()=>P.film,v=>{P.film=v;resetView();},CH);
+chips('Magnet turns',['Across the beam','Along the beam','Tumbling'],()=>P.maxis,v=>{P.maxis=v;nextAt=tNow;},CH);
 chips('Collisions',Object.keys(MIX),()=>P.proc,v=>{P.proc=v;nextAt=tNow;},CO);
 chips('Ground',['Paper','Night'],()=>P.theme,v=>{P.theme=v;TH=THEMES[v];resetView();},CO);
 chips('Histogram',Object.keys(HISTS),()=>P.hist,v=>{P.hist=v;drawHist();},CO);
@@ -467,7 +556,7 @@ chips('Histogram shown',['Yes','No'],()=>P.histOn?'Yes':'No',v=>{P.histOn=v==='Y
 chips('Words',['Caption','Numbers','None'],()=>P.words,v=>{P.words=v;P.numbers=v==='Numbers';info.style.display=v==='None'?'none':'';showInfo(live[live.length-1]);});
 chips('Exposure',['Afterglow','Long exposure'],()=>P.expose?'Long exposure':'Afterglow',v=>{P.expose=v==='Long exposure';if(!P.expose)chAcc=null;});
 const ROWSET={};
-const PSCOPE={rate:ALL,slow:ALL,fade:ALL,seed:ALL,B:CO,pu:CO,sqrts:CO,ebeam:CH,Bch:CH,neon:CH,deltas:CH,passing:CH,pshow:CH};
+const PSCOPE={rate:ALL,slow:ALL,fade:ALL,seed:ALL,B:CO,pu:CO,sqrts:CO,ebeam:CH,Bch:CH,neon:CH,deltas:CH,passing:CH,pshow:CH,mrot:CH};
 for(const [id,name,mn,mx,st] of PARAMS){const row=document.createElement('div');row.className='row';const span=mx-mn,s1=Math.max(st,Math.round(span/24/st)*st),s10=Math.max(st,Math.round(span/6/st)*st);
  const nm=document.createElement('div');nm.className='nm';nm.textContent=name.replace(/^Chamber: (.)/,(m,c)=>c.toUpperCase());const val=document.createElement('div');val.className='val';
  const set=v=>{P[id]=Math.min(mx,Math.max(mn,Math.round(v/st)*st));sync();};
@@ -497,6 +586,6 @@ document.getElementById('gear').onclick=()=>{mini.classList.remove('show');wrap.
 document.getElementById('hide').onclick=()=>{wrap.classList.remove('open');clearTimeout(idleT);};
 document.getElementById('smashb').onclick=()=>{nextAt=tNow;};
 window.addEventListener('resize',()=>{size();cx.clearRect(0,0,W,H);for(const e of live)e.done=true;});
-window.__smash={P,get live(){return live},get evCount(){return evCount},hists,stats,launch};
+window.__smash={setMag(v){magA=v},get magA(){return magA},P,get live(){return live},get evCount(){return evCount},hists,stats,launch};
 size();sync();drawHist();requestAnimationFrame(frame);
 </script></body></html>
