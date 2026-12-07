@@ -96,3 +96,9 @@ New check (tools/smash/grey2.py): residue pixels left after every collision has 
 
 ## Revision 6 — "I'll know it when I see it" (taste)
 Added three films to choose from, existing films unchanged: Blue (saturated at the faint end, fades to black), Aurora (green–teal), Kandinsky (colour = particle type: e⁻ cobalt, e⁺ crimson, μ gold, π green, K/p violet; brightness = ionization). tools/smash/sheet.py renders all seven films from the same collision (seed 7) as a contact sheet for Alex to point at. 0 errors.
+
+## Revision 7 — "the lines in the middle ruin the image… just a ton of different swirls from the particles" (taste)
+- Momentum cut (`pshow`, default 150 MeV/c): a track segment draws only while its in-plane momentum is below the cut (r = p/3B ≤ 14 cm at 3.5 T); above it the pen lifts. The straight forward trunk disappears, and fast particles appear only where they have slowed into spirals. This is the physics' own variable, not decoration.
+- Passing beam tracks default 0 (were 6).
+- Tried and reverted: "faint fast tracks" (alpha by ionization). It dimmed the electron spirals too, because fast electrons are also minimum-ionizing.
+Contact sheet (tools/smash/sheet3.py): cuts of 60 / 150 / 400 MeV/c, and 150 with 60 % neon; 0 errors.

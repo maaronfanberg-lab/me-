@@ -203,7 +203,7 @@ function chDEdx(beta,gamma,Mm,md){const b2=Math.max(1e-4,beta*beta),bg2=b2*gamma
 // species: mass MeV, cτ cm (PDG), charge
 const CHSP={e:{m:0.511,ct:0},mu:{m:105.66,ct:65860},pi:{m:139.57,ct:780.45},K:{m:493.68,ct:371.2},p:{m:938.27,ct:0},K0S:{m:497.61,ct:2.684,q:0},L:{m:1115.68,ct:7.89,q:0},gamma:{m:0,ct:0,q:0},pi0:{m:134.98,ct:0,q:0},n:{m:939.57,ct:0,q:0}};
 // three-vector in the chamber: px across the photo, py up the photo (beam), pz into the photo (along B)
-function chPart(sp,q,x,y,px,py,pz,t,gen){return{sp,q,x,y,px,py,pz,t,gen,pts:[x,y],ts:[t],ion:[]};}
+function chPart(sp,q,x,y,px,py,pz,t,gen){return{sp,q,x,y,px,py,pz,t,gen,pts:[x,y],ts:[t],ion:[],pp:[]};}   // pp: in-plane momentum per segment (MeV/c)
 function chDecay2(r,parent,m1,m2){const Mm=CHSP[parent.sp].m,p=Math.hypot(parent.px,parent.py,parent.pz),E=Math.hypot(p,Mm),V=[E/1000,parent.px/1000,parent.py/1000,parent.pz/1000];
  const d=twoBody(r,V,m1/1000,m2/1000);return d?d.map(v=>[v[1]*1000,v[2]*1000,v[3]*1000]):null;}
 function chamberEvent(P,idx){const r=rng(P.seed*7777+idx*104729+3),md=P.vacuum?{rho:1e-9,ZA:0.992,I:21.8e-6,X0:1e15,w:0}:chMedium(P.neon),   /* vacuum: test hook only (pure Lorentz motion) */B=P.Bch,parts=[],out=[],stats={ch:0,pairs:0,v0:0,delta:0,kinks:0,decays:0};
@@ -267,9 +267,9 @@ function chamberEvent(P,idx){const r=rng(P.seed*7777+idx*104729+3),md=P.vacuum?{
     else if(a.sp==='L'){if(r()<0.64){d=chDecay2(r,a,938.27,139.57);sp1='p';sp2='pi';q1=1;q2=-1;}else{d=chDecay2(r,a,939.57,134.98);sp1='n';sp2='pi0';q1=0;q2=0;}stats.v0++;}
     else if(a.sp==='pi'||a.sp==='K'){d=chDecay2(r,a,105.66,0);sp1='mu';sp2=null;q1=a.q;stats.kinks++;}
     if(d){if(sp1&&sp1!=='n')push(sp1,q1,a.x,a.y,d[0],a.t,a.gen+1);if(sp2)push(sp2,q2,a.x,a.y,d[1],a.t,a.gen+1);}
-    a.pts.push(a.x,a.y);a.ts.push(a.t);a.ion.push(a.lastIon||0);alive=false;break;}
+    a.pts.push(a.x,a.y);a.ts.push(a.t);a.ion.push(a.lastIon||0);a.pp.push(pin);alive=false;break;}
    if(dE>0){const En=Math.max(Mm+1e-6,E-dE),pn=Math.sqrt(En*En-Mm*Mm),k=pn/p;a.px*=k;a.py*=k;a.pz*=k;}
-   a.pts.push(a.x,a.y);a.ts.push(a.t);a.ion.push(a.lastIon||0);}
+   a.pts.push(a.x,a.y);a.ts.push(a.t);a.ion.push(a.lastIon||0);a.pp.push(pin);}
   if(a.q&&a.pts.length>=4)out.push(a);}
  return{tracks:out,stats,vx,vy,nch,beam:P.beam,E:P.ebeam,md};}
 /*ENGINE_END*/
@@ -286,7 +286,8 @@ const PARAMS=[
  ['Bch','Chamber: magnetic field (tesla)',0.5,5,0.1,3.5],
  ['neon','Chamber: neon fraction of the liquid',0,1,0.05,0.3],
  ['deltas','Chamber: knock-on electrons ×',0,3,0.1,1],
- ['passing','Chamber: beam tracks passing through',0,20,1,6],
+ ['passing','Chamber: beam tracks passing through',0,20,1,0],
+ ['pshow','Chamber: show only swirls — momentum below (MeV/c)',20,5000,10,150],
 ];
 const P={};for(const p of PARAMS)P[p[3]===undefined?0:p[0]]=p[5];P.proc='Everything';P.view='Bubble chamber';P.beam='Pion';P.film='Violet';P.theme='Paper';P.words='Caption';P.numbers=false;P.histOn=true;P.hist='Lepton pairs (Z)';P.expose=false;
 const HISTS={'Lepton pairs (Z)':{key:'mll',lo:60,hi:120,bins:60,mark:M.Z,unit:'m(ℓℓ)'},'Two photons (Higgs)':{key:'mgg',lo:100,hi:160,bins:30,mark:M.H,unit:'m(γγ)'},'Four leptons (Higgs)':{key:'m4l',lo:70,hi:180,bins:22,mark:M.H,unit:'m(4ℓ)'}};
@@ -411,7 +412,8 @@ const FILM={
  Ink:{bg:'#efe8dc',fid:'rgba(60,45,30,0.16)',comp:'source-over',c:[[60,52,60],[40,34,44],[20,16,22]],ink:1}};
 const HX={neg:'rgba(255,60,60,0.75)',pos:'rgba(70,255,110,0.7)',hard:'rgba(80,110,255,0.9)'};
 let chLive=[];
-function chColor(ion,tk){const F=FILM[P.film],u=Math.max(0,Math.min(1,Math.log(Math.max(1,ion))/Math.log(8)));
+function chColor(ion,tk){const F=FILM[P.film],u=Math.max(0,Math.min(1,Math.log(Math.max(1,ion))/Math.log(8)));return chColorBase(ion,tk,F,u);}
+function chColorBase(ion,tk,F,u){
  if(F.bySp&&tk){const k=tk.sp==='e'?(tk.q<0?'e-':'e+'):tk.sp,s=F.bySp[k]||F.bySp.pi,w=Math.max(0,u-0.6)*0.9;return[`rgba(${s[0]+(255-s[0])*w|0},${s[1]+(255-s[1])*w|0},${s[2]+(255-s[2])*w|0},${Math.min(1,0.62+0.5*u)})`,(0.9+1.6*u)*DPR];}
  const c=F.c,i=u<0.5?0:1,f=u<0.5?u*2:(u-0.5)*2,a=c[i],b=c[i+1];
  const col=[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f];return[`rgba(${col[0]|0},${col[1]|0},${col[2]|0},${F.ink?0.3+0.55*u:Math.min(1,0.62+0.5*u)})`,(F.ink?0.7+1.5*u:0.9+1.6*u)*DPR];}
@@ -431,8 +433,10 @@ function chFrame(dt){const F=FILM[P.film],s=W/150;
  for(const e of chLive){if(!e.cv||e.cv.width!==W||e.cv.height!==H){e.cv=newLayer();}if(e.done)continue;const g=e.cv.getContext('2d');
   g.globalCompositeOperation=F.comp;g.lineCap='round';g.lineJoin='round';const T=(tNow-e.t0)/P.slow*(H/s)*0.9;let all=true;
   for(const tk of e.ev.tracks){const n=tk.ts.length;if(tk.drawn>=n-1)continue;all=false;if(performance.now()-fb0>10)break;let i=tk.drawn;if(tk.ts[i+1]>T)continue;
-   g.beginPath();g.moveTo(W/2+tk.pts[2*i]*s,H-tk.pts[2*i+1]*s);let ion=0,k=0;
-   while(i<n-1&&tk.ts[i+1]<=T){i++;g.lineTo(W/2+tk.pts[2*i]*s,H-tk.pts[2*i+1]*s);ion+=tk.ion[i-1]||1;k++;}
+   /* only the swirls: a segment draws when its momentum is below the cut (r = p/3B ≲ a few cm), otherwise the pen lifts —
+      the straight forward trunk disappears, and a fast particle shows up only where it has slowed into its spiral */
+   g.beginPath();g.moveTo(W/2+tk.pts[2*i]*s,H-tk.pts[2*i+1]*s);let ion=0,k=0;const cut=P.pshow;
+   while(i<n-1&&tk.ts[i+1]<=T){i++;const X=W/2+tk.pts[2*i]*s,Y=H-tk.pts[2*i+1]*s;if((tk.pp[i-1]||0)<=cut){g.lineTo(X,Y);ion+=tk.ion[i-1]||1;k++;}else g.moveTo(X,Y);}
    const [col,lw]=chColor(ion/Math.max(1,k),tk);g.strokeStyle=col;g.lineWidth=lw;g.stroke();tk.drawn=i;}
   if(all){e.done=true;e.tDone=tNow;}}
  // fade: a layer holds while it is the newest, then fades out over the afterglow time once a newer collision has begun
@@ -465,7 +469,7 @@ chips('Histogram shown',['Yes','No'],()=>P.histOn?'Yes':'No',v=>{P.histOn=v==='Y
 chips('Words',['Caption','Numbers','None'],()=>P.words,v=>{P.words=v;P.numbers=v==='Numbers';info.style.display=v==='None'?'none':'';showInfo(live[live.length-1]);});
 chips('Exposure',['Afterglow','Long exposure'],()=>P.expose?'Long exposure':'Afterglow',v=>{P.expose=v==='Long exposure';if(!P.expose)chAcc=null;});
 const ROWSET={};
-const PSCOPE={rate:ALL,slow:ALL,fade:ALL,seed:ALL,B:CO,pu:CO,sqrts:CO,ebeam:CH,Bch:CH,neon:CH,deltas:CH,passing:CH};
+const PSCOPE={rate:ALL,slow:ALL,fade:ALL,seed:ALL,B:CO,pu:CO,sqrts:CO,ebeam:CH,Bch:CH,neon:CH,deltas:CH,passing:CH,pshow:CH};
 for(const [id,name,mn,mx,st] of PARAMS){const row=document.createElement('div');row.className='row';const span=mx-mn,s1=Math.max(st,Math.round(span/24/st)*st),s10=Math.max(st,Math.round(span/6/st)*st);
  const nm=document.createElement('div');nm.className='nm';nm.textContent=name.replace(/^Chamber: (.)/,(m,c)=>c.toUpperCase());const val=document.createElement('div');val.className='val';
  const set=v=>{P[id]=Math.min(mx,Math.max(mn,Math.round(v/st)*st));sync();};
