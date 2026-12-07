@@ -544,6 +544,13 @@ function chips(label,opts,get,set,views){const b=document.createElement('div');b
  ui.appendChild(b);scope(b,views||ALL);syncs.push(()=>bs.forEach(([o,x])=>x.classList.toggle('on',get()===o)));}
 const resetView=()=>{cx.clearRect(0,0,W,H);for(const e of live)e.done=true;chLive=[];chAcc=null;nextAt=tNow;drawDetector();drawHist();};
 chips('View',['Bubble chamber','Helices (3D)','Across the beam','Along the beam'],()=>P.view,v=>{P.view=v;if(v==='Helices (3D)'&&P.theme!=='Night'){P.theme='Night';TH=THEMES.Night;}resetView();});
+/* one-tap looks for the chamber: each sets several controls at once (the controls stay adjustable afterwards) */
+const LOOKS={'Clear swirls':{beam:'Pion',target:'Liquid',deltas:0.35,pshow:100,mrot:0,ebeam:100,rate:12,fade:1.5},
+ 'Full storm':{beam:'Lead nucleus',target:'Lead plate',ebeam:158,deltas:1,pshow:400,mrot:8,rate:30,fade:2},
+ 'Original':{beam:'Pion',target:'Liquid',ebeam:200,deltas:1,pshow:150,mrot:0,rate:30,fade:2,neon:0.3,Bch:3.5,passing:0}};
+{const b=document.createElement('div');b.className='bar';b.innerHTML='<div class="lab">Quick looks</div>';
+ for(const k in LOOKS){const x=document.createElement('button');x.textContent=k;x.onclick=()=>{Object.assign(P,LOOKS[k]);if(k!=='Full storm')magA=0;resetView();sync();};b.appendChild(x);}
+ ui.appendChild(b);scope(b,CH);}
 chips('Beam',['Pion','Proton','Neutrino','Lead nucleus'],()=>P.beam,v=>{if(v==='Lead nucleus'&&P.beam!==v)P.ebeam=158;P.beam=v;nextAt=tNow;},CH);
 chips('Target',['Liquid','Tungsten plate','Lead plate'],()=>P.target,v=>{P.target=v;nextAt=tNow;},CH);
 chips('Nuclear tracks',['Hidden','Shown'],()=>P.nuclear?'Shown':'Hidden',v=>{P.nuclear=v==='Shown';},CH);

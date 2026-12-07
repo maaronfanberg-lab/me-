@@ -130,3 +130,10 @@ Checks:
 | central Pb+Pb multiplicity | ≈990 charged at N_part 273 (NA49 ≈ 1500 at N_part ≈ 360) | pass, low side |
 | fps (normal CPU, dev machine) | pion 60, lead 58–59, worst frame ≤ 47 ms | n/a on phone |
 | 4× throttled on a 2-core machine | lead 16–20 fps; profiling showed drawing and the worker sharing two cores | n/a — device-dependent; not inferred |
+
+## Revision 10 — "can you just give me a button to do that?" (taste)
+"Quick looks" row at the top of the chamber settings; each button sets several controls at once, and they stay adjustable:
+- Clear swirls: pion, liquid, δ × 0.35, cut 100 MeV/c, no rotation, 100 GeV, 12/min, afterglow 1.5 s. The first try (50 GeV, cut 70) was too sparse.
+- Full storm: lead on a lead plate, 158 GeV/n, cut 400, rotation 8°/s.
+- Original: the defaults.
+Check (tools/smash/looks.py): each button lands its values; 0 errors.
