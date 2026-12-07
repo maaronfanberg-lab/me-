@@ -10,3 +10,8 @@
 - Default brightness 1.4 → 2.6 (range raised to 5).
 
 **Result (tools/smash/fl2_contrast.py, 20 s, 375×667 @2x):** luminance p10/p50/p90 = 7/28/70, with 44 % of pixels dark (was 2 %). Neighbouring eddies separate by colour. 0 errors. All sliders unchanged and still available.
+
+## Revision 3 — on top of the ChatGPT-side renderer (ab080f9f, 21:35)
+"Very dark even with brightness up" was measured on that version: luminance p10/p50/p90 = 1/7/17, 97 % dark. Its exposure 1.85·(1−e^−x) flattens out, so Brightness stopped working, and its 0.6-px strokes fall below a device pixel on a phone. My earlier revision 2 above was never pushed: it conflicted with that commit and was set aside.
+Change (their layered renderer and bounded trails kept): exposure = (0.5 + 0.9·Brightness)·(short-trail term); stroke width = max(1, canvas px per CSS px × 0.5); default Brightness 3 (range to 6).
+Result: Brightness 0.8 → 4/17/35; 2 → 5/23/47; 3 (default) → 19/60/106, 14 % dark; 4 → 12/53/98, 20 % dark. 0 errors.
