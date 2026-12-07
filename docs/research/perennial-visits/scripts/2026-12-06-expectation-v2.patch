@@ -1,0 +1,53 @@
+--- a/experiments/perennial/engine.py
++++ b/experiments/perennial/engine.py
+@@ -15,6 +15,10 @@
+ MIN_RADIUS = 1e-8    # below this double precision cannot certify a bud
+ N_BOUNDARY = 32      # boundary samples per bud
+ N_COEFF = 6          # stored Taylor coefficients of c(lambda)
++# Expectation model v2 (visit 2026-12-06): from this bud id on, a bud is expected at the
++# running mean of buds sharing its own fraction AND its parent's fraction. Earlier buds keep
++# v1 (q, p, depth). Set to the first id of the next ungrown day: 96 * (day - 1) + 1.
++V2_FIRST_ID = None
+ 
+ class NoConvergence(Exception):
+     pass
+@@ -177,7 +181,7 @@
+                 "predicted": 0.5, "surprise": 0.0, "expected": 0.0, "residual": 0.0,
+                 "coeffs": [[0.5, 0.0], [-0.25, 0.0]] + [[0.0, 0.0]] * 4, "resid": 0.0}
+         self.buds.append(seed)
+-        self.classes = {}
++        self.classes, self.classes2 = {}, {}
+         self.cursors, self.children, self.best, self.active = {}, {}, {}, set()
+         self._admit(seed)
+         self.best[0] = 1.0  # the seed always gets the first turn
+@@ -192,10 +196,17 @@
+     def _class(bud):
+         return bud["q"], min(bud["p"], bud["q"] - bud["p"]), min(bud["depth"], 8)
+ 
++    def _class2(self, bud):
++        par = self.buds[bud["parent"]]
++        return bud["q"], min(bud["p"], bud["q"] - bud["p"]), par["q"], min(par["p"], par["q"] - par["p"])
++
+     def _learn(self, bud):
+         """Fold a finished bud into the class means and its parent's score."""
+         n, total = self.classes.get(self._class(bud), (0, 0.0))
+         self.classes[self._class(bud)] = (n + 1, total + bud["surprise"])
++        if bud["parent"] is not None:
++            n, total = self.classes2.get(self._class2(bud), (0, 0.0))
++            self.classes2[self._class2(bud)] = (n + 1, total + bud["surprise"])
+         parent = bud["parent"]
+         self.best[parent] = max(self.best[parent], abs(bud["residual"]))
+ 
+@@ -240,7 +251,11 @@
+                     self.active.discard(i)  # later fractions are longer and smaller
+                 continue
+             bud["id"] = len(self.buds)
+-            n, total = self.classes.get(self._class(bud), (0, 0.0))
++            if V2_FIRST_ID is not None and bud["id"] >= V2_FIRST_ID:
++                n, total = self.classes2.get(self._class2(bud), (0, 0.0))
++                bud["model"] = 2
++            else:
++                n, total = self.classes.get(self._class(bud), (0, 0.0))
+             bud["expected"] = total / n if n else 0.0
+             bud["residual"] = bud["surprise"] - bud["expected"]
+             self.buds.append(bud)
