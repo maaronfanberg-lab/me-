@@ -60,7 +60,7 @@ function ctmi(T, tmin, topt, tmax){
 function awFactor(aw, awMin){ return Math.max(0, Math.min(1, (aw - awMin) / (0.99 - awMin))); }
 function o2Factor(hPa){ const K = 10, p = 0.2095 * hPa, pr = 0.2095 * 1013.25; return Math.min(1, (p / (K + p)) / (pr / (K + pr))); }
 
-const S = {tempF:72, humidity:99, pressure:1013, light:2, agar:0.3, dishMM:30480, grid:1024, speed:1, airborne:true};
+const S = {tempF:72, humidity:99, pressure:1013, light:2, agar:0.3, dishMM:30480, grid:1024, speed:1, airborne:false};
 const DISHES = [[90,'9 cm'],[304.8,'1 ft'],[3048,'10 ft'],[30480,'100 ft']];
 const LIGHTS = ['Dark','Lit','Day / night'];
 const AGARS = [[0,'Water agar'],[0.3,'Lean'],[1.0,'Nutrient'],[1.5,'Rich']];
@@ -463,7 +463,6 @@ function seedScene(){
   rngState = 7;
   for (let i = 0; i < 30; i++){ const [x, y] = randInDish(0.42); addFood(macro, x, y); }
   addInoc(macro, 0.5, 0.5, 0);
-  [[0.25,0],[0.25,1.6],[0.25,3.2],[0.25,4.7]].forEach(([r, a], i) => addInoc(macro, 0.5 + r*Math.cos(a), 0.5 + r*Math.sin(a), i + 1));
 }
 
 // ================= simulation step =================
@@ -649,7 +648,7 @@ function frame(t){
     hudT = t;
     const d = Math.floor(hours / 24), h = Math.floor(hours % 24), mi = Math.floor((hours * 60) % 60);
     const op = optics();
-    hud.textContent = `Day ${d} · ${String(h).padStart(2,'0')}:${String(mi).padStart(2,'0')} ${globalLight() ? '☀' : '☾'} · ${S.tempF}°F · ×${op.M < 10 ? op.M.toFixed(1) : Math.round(op.M)} · ${fmtLen(L.cellUm)}/cell${pendingDetail ? ' · resolving…' : ''}`;
+    hud.textContent = `Day ${d} · ${String(h).padStart(2,'0')}:${String(mi).padStart(2,'0')} ${globalLight() ? '☀' : '☾'} · ${S.tempF}°F · ×${op.M < 10 ? +op.M.toPrecision(2) : Math.round(op.M)} · ${fmtLen(L.cellUm)}/cell${pendingDetail ? ' · resolving…' : ''}`;
     const micro = op.dof < 3000;
     focusEl.classList.toggle('show', micro);
     if (micro) fv.textContent = `Focus ${fmtLen(focusUm)} · DOF ${fmtLen(op.dof)}`;
