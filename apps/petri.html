@@ -27,6 +27,13 @@
   .val{min-width:92px;text-align:center;font-variant-numeric:tabular-nums;font-size:13px;color:#cfe}
   .acts{display:flex;gap:8px;margin:10px 0 4px}
   .act{flex:1;height:40px;font-size:14px}
+  #setup{position:fixed;inset:0;z-index:6;background:#0c0d0ff2;display:none;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+  #setup.open{display:block}
+  .sh{max-width:420px;margin:0 auto;padding:calc(20px + env(safe-area-inset-top)) 16px calc(30px + env(safe-area-inset-bottom))}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chips button{height:42px;padding:0 14px;border-radius:21px;border:1px solid #ffffff2a;background:#ffffff10;color:#fff;font-size:14px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+  .chips button.on{background:#e8c23a44;border-color:#e8c23a}
+  .go{width:100%;margin-top:22px;height:48px;font-size:16px;background:#e8c23a33;border-color:#e8c23a}
   #err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;font-size:15px;padding:30px;text-align:center}
 </style>
 </head>
@@ -38,6 +45,14 @@
 <button id="gear" aria-label="Settings">⚙</button>
 <div id="panel"></div>
 <div id="err"></div>
+<div id="setup"><div class="sh">
+  <div class="h">Agar</div><div class="chips" id="sAgar"></div>
+  <div class="h">Organisms</div><div class="chips" id="sOrg"></div>
+  <div class="h">Food source</div><div class="chips" id="sFood"></div>
+  <div class="h">Light</div><div class="chips" id="sLight"></div>
+  <div class="h">Dish</div><div class="chips" id="sDish"></div>
+  <button class="act go" id="sGo">Start</button>
+</div></div>
 <script>
 'use strict';
 // ================= biology (real units) =================
@@ -65,7 +80,15 @@ const DISHES = [[90,'9 cm'],[304.8,'1 ft'],[3048,'10 ft'],[30480,'100 ft']];
 const LIGHTS = ['Dark','Lit','Day / night'];
 const AGARS = [[0,'Water agar'],[0.3,'Lean'],[1.0,'Nutrient'],[1.5,'Rich']];
 const SPEEDS = [0.25,0.5,1,2,4,8,16,32,64];
-const OAT_RICH = 4.0;
+const FOODS = {
+  oats:  {name:'Oats',  rich:4, mm:5,  col:[0.90,0.82,0.64]},
+  bread: {name:'Bread', rich:5, mm:12, col:[0.93,0.86,0.68]},
+  apple: {name:'Apple', rich:6, mm:10, col:[0.96,0.93,0.74]},
+  sugar: {name:'Sugar', rich:8, mm:3,  col:[0.98,0.98,0.96]},
+};
+const ORGS = [['0','Slime mold'],['1','Penicillium'],['2','Aspergillus'],['3','Rhizopus'],['4','Trichoderma']];
+const setup = {food:'oats', orgs:new Set()};
+const foodDef = () => FOODS[setup.food] || FOODS.oats;
 const WARM_STEPS = 200, WARM_PER_FRAME = 25;
 
 // ================= GL =================
@@ -262,7 +285,7 @@ void main(){ vec2 q=uOff+vUv*uScale; vec4 f=texture(uPF,q), m=texture(uPM,q), s=
 // ---- display → colour + height(µm) ----
 const dispProg = prog(QUAD_VS, HEAD + COMMON + `
 uniform sampler2D uField,uMold,uSpore; uniform vec2 uRes,uQ0; uniform float uQPx,uN,uExtUm,uProfile,uLampOnly;
-uniform vec4 uDiam,uDot,uSporeH; uniform vec3 uSp0,uSp1,uSp2,uSp3;
+uniform vec4 uDiam,uDot,uSporeH; uniform vec3 uSp0,uSp1,uSp2,uSp3,uFoodCol;
 layout(location=0) out vec4 oC; layout(location=1) out vec4 oH;
 float hn(vec2 q){ return fract(sin(dot(q,vec2(127.1,311.7)))*43758.5453); }
 float vn(vec2 q){ vec2 i=floor(q), f=fract(q); f=f*f*(3.0-2.0*f);
@@ -311,7 +334,7 @@ void main(){
   vec3 col=mix(vec3(0.86,0.80,0.63),vec3(0.74,0.56,0.29),clamp(f.r/1.5,0.0,1.0));
   col*=0.97+0.03*vn(q*uN*0.05);
   float oat=smoothstep(0.05,0.4,f.a);
-  col=mix(col,vec3(0.90,0.82,0.64)*(0.82+0.3*vn(q*uN*1.5)),oat); if(oat>0.5) hTop=1000.0;
+  col=mix(col,uFoodCol*(0.82+0.3*vn(q*uN*1.5)),oat); if(oat>0.5) hTop=1000.0;
   float pb=1.0-exp(-0.6*f.b);
   vec3 pc=mix(vec3(1.0,0.88,0.20),vec3(0.86,0.58,0.04),smoothstep(1.5,6.0,f.b));
   col=mix(col,pc,pb); if(pb>0.4) hTop=max(hTop,40.0*sqrt(f.b));
@@ -453,7 +476,7 @@ function sizeR(mm, minCells, L){ return Math.max(mm / S.dishMM / L.extent, minCe
 // ================= events =================
 let lamps = [];
 function toLevel(L, x, y){ return [(x - L.origin[0]) / L.extent, (y - L.origin[1]) / L.extent]; }
-function addFood(L, x, y){ const [u, v] = toLevel(L, x, y); L.food.push([u, v, sizeR(5, 2.5, L)]); }
+function addFood(L, x, y){ const [u, v] = toLevel(L, x, y); L.food.push([u, v, sizeR(foodDef().mm, 2.5, L)]); }
 function addInoc(L, x, y, sp){ const [u, v] = toLevel(L, x, y); L.inoc.push({v:[u, v, sp === 0 ? sizeR(30, 6, L) : sizeR(3, 2, L), sp], left: 20}); }
 function addLamp(x, y){ lamps.push([x, y, 0.07]); if (lamps.length > 4) lamps.shift(); }
 let rngState = 7;
@@ -461,8 +484,6 @@ function rng(){ rngState = (rngState + 0x6D2B79F5) | 0; let t = rngState; t = Ma
 function randInDish(rmax){ const r = Math.sqrt(rng()) * rmax, t = rng() * Math.PI * 2; return [0.5 + r * Math.cos(t), 0.5 + r * Math.sin(t)]; }
 function seedScene(){
   rngState = 7;
-  for (let i = 0; i < 30; i++){ const [x, y] = randInDish(0.42); addFood(macro, x, y); }
-  addInoc(macro, 0.5, 0.5, 0);
 }
 
 // ================= simulation step =================
@@ -531,7 +552,7 @@ function step(L, ef, warm){
     gl.uniform1f(u.uBodyGain, 0.08); gl.uniform1f(u.uBodyDecay, 0.004);
     gl.uniform1f(u.uEatP, warm ? 0 : 0.002); gl.uniform1f(u.uEatM, warm ? 0 : 0.02); gl.uniform1f(u.uProfile, L.profile ? 1 : 0);
     gl.uniform1f(u.uNutD, Math.min(0.2, 2.16 * dt / (cmm ** 2)));
-    gl.uniform1f(u.uOatEmit, 3.0); gl.uniform1f(u.uRich, S.agar); gl.uniform1f(u.uOatRich, OAT_RICH);
+    gl.uniform1f(u.uOatEmit, 3.0); gl.uniform1f(u.uRich, S.agar); gl.uniform1f(u.uOatRich, foodDef().rich);
     gl.uniform4fv(u.uThick, L.profile ? [0,0,0,0] : mSpeed.map(v => v * 0.05));
     gl.uniform4fv(u.uSporeR, (warm ? [0,0,0,0] : mSpeed.map(v => v * 0.03)));
     gl.uniform4fv(u.uLightS, MOLDS.map(m => m.lightSpore));
@@ -609,7 +630,7 @@ function renderView(){
   gl.uniform1f(u.uExtUm, L.extent * S.dishMM * 1000); gl.uniform1f(u.uProfile, L.profile ? 1 : 0);
   gl.uniform4fv(u.uDiam, MOLDS.map(m => m.diamUm)); gl.uniform4fv(u.uDot, MOLDS.map(m => m.dotUm)); gl.uniform4fv(u.uSporeH, MOLDS.map(m => m.sporeH));
   gl.uniform3fv(u.uSp0, MOLDS[0].spore); gl.uniform3fv(u.uSp1, MOLDS[1].spore); gl.uniform3fv(u.uSp2, MOLDS[2].spore); gl.uniform3fv(u.uSp3, MOLDS[3].spore);
-  gl.uniform1f(u.uLampOnly, 1); setLight(dispProg); quad();
+  gl.uniform3fv(u.uFoodCol, foodDef().col); gl.uniform1f(u.uLampOnly, 1); setLight(dispProg); quad();
   if (autoFocus){
     const hs = []; const r = Math.min(canvas.width, canvas.height) * 0.2;
     for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) hs.push(readHeight(canvas.width / 2 + i * r / 2, canvas.height / 2 + j * r / 2));
@@ -713,7 +734,11 @@ const TOOLS = [['move','Move'],['oats','Oats'],['0','Slime mold'],['1','Penicill
 const toolsEl = document.getElementById('tools');
 function buildTools(){
   toolsEl.innerHTML = '';
-  for (const [id, label] of TOOLS){
+  const list = [['move','Move']];
+  if (setup.food !== 'none') list.push(['oats', FOODS[setup.food].name]);
+  for (const o of ORGS) if (setup.orgs.has(o[0])) list.push(o);
+  list.push(['lamp','Lamp']);
+  for (const [id, label] of list){
     const b = document.createElement('button'); b.textContent = label; if (tool === id) b.className = 'on';
     b.addEventListener('click', () => { tool = id; buildTools(); }); toolsEl.appendChild(b);
   }
@@ -753,7 +778,7 @@ function buildPanel(){
   }
   const acts = document.createElement('div'); acts.className = 'acts';
   const mk = (t, f) => { const b = document.createElement('button'); b.className = 'act'; b.textContent = t; b.addEventListener('click', f); acts.appendChild(b); };
-  mk('New dish', () => { lamps = []; cam.x = cam.y = 0.5; cam.z = 1; buildWorld(); });
+  mk('New dish', () => { closePanel(); openSetup(); });
   mk('Clear lamps', () => { lamps = []; });
   mk('Save image', saveImage);
   panel.appendChild(acts);
@@ -767,7 +792,25 @@ function saveImage(){
   const a = document.createElement('a'); a.href = url; a.download = 'petri.png'; document.body.appendChild(a); a.click(); a.remove();
 }
 
-buildTools(); buildPanel(); buildWorld();
+const setupEl = document.getElementById('setup');
+function chips(el, items, isOn, onTap){
+  el.innerHTML = '';
+  for (const [v, label] of items){ const b = document.createElement('button'); b.textContent = label; if (isOn(v)) b.className = 'on';
+    b.addEventListener('click', () => { onTap(v); chips(el, items, isOn, onTap); }); el.appendChild(b); }
+}
+function openSetup(){
+  chips(document.getElementById('sAgar'), AGARS, v => S.agar === v, v => S.agar = v);
+  chips(document.getElementById('sOrg'), ORGS, v => setup.orgs.has(v), v => setup.orgs.has(v) ? setup.orgs.delete(v) : setup.orgs.add(v));
+  chips(document.getElementById('sFood'), [...Object.entries(FOODS).map(([k, f]) => [k, f.name]), ['none','None']], v => setup.food === v, v => setup.food = v);
+  chips(document.getElementById('sLight'), LIGHTS.map((l, i) => [i, l]), v => S.light === v, v => S.light = v);
+  chips(document.getElementById('sDish'), DISHES.map(d => [d[0], d[1]]), v => S.dishMM === v, v => S.dishMM = v);
+  setupEl.classList.add('open');
+}
+document.getElementById('sGo').addEventListener('click', () => {
+  setupEl.classList.remove('open'); lamps = []; cam.x = cam.y = 0.5; cam.z = 1; tool = 'move';
+  buildWorld(); buildTools(); buildPanel();
+});
+buildTools(); buildPanel(); buildWorld(); openSetup();
 window.__petri = {S, cam, optics, levels:() => ({macro, detail, pendingDetail}), get focus(){ return focusUm; }, set focus(v){ focusUm = v; },
   run(n){ const ef = envFactors(); for (let i = 0; i < n; i++){ manageLevels(ef); step(finest(), ef, false); } renderView(); },
   settle(){ const ef = envFactors(); let k = 0; do { manageLevels(ef); k++; } while ((pendingDetail || needsDetail()) && k < 400); renderView(); },
