@@ -80,10 +80,11 @@ canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border
 
   <div class="card" id="outCard"><div class="hd"><span class="name">Output and patch</span></div><div class="bd" id="outBody"></div></div>
 </main>
-<script src="atelier-dsp.js?v=1"></script>
+<script src="atelier-dsp.js?v=3"></script>
+<script src="atelier-patches.js?v=2"></script>
 <script>
 'use strict';
-const D = window.AtelierDSP, DEF = D.DEF;
+// D and DEF come from atelier-patches.js
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const NAMES = { band: 'Band', time: 'Time', pitch: 'Pitch', comb: 'Comb', gen: 'Gen', gain: 'Gain', play: 'Play', viz: 'Viz', agitation: 'Agitation', control: 'Control', peak: 'Peak' };
@@ -93,9 +94,8 @@ const RAND_CAP = { feedback: 0.85 };
 const API = 'https://api.audius.co/v1', APP = 'AtelierIris';
 
 // ---------------- state ----------------
-let S = null; // { patch, snaps:{id:[8]}, locks:{}, morph, ramt, sel:{id:unitIdx}, collapsed:{}, nid }
-function freshState() { return { patch: { lanes: 2, seed: (Math.random() * 1e9) | 0, gen: newGen(), out: { guard: 1, xover: 120, limit: 1, gain: 0, pan: [], lev: [] }, procs: [], mods: [], wires: [] }, snaps: {}, locks: {}, morph: 2, ramt: 0.3, sel: {}, collapsed: {}, nid: 1, uid: 1 }; }
-const newGen = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+let loadWarned = false;
+var S = null; // { patch, snaps:{id:[8]}, locks:{}, morph, ramt, sel:{id:unitIdx}, collapsed:{}, nid }
 // every patch replacement goes through here: stops morphs, repairs missing fields, gives the engine a fresh start
 function adopt(ns) { if (!ns || !ns.patch || !Array.isArray(ns.patch.procs) || !Array.isArray(ns.patch.mods) || !Array.isArray(ns.patch.wires)) throw new Error('not a patch');
   morphs = []; clearInterval(morphTimer); morphTimer = 0; saveMode = {};
@@ -107,11 +107,6 @@ function adopt(ns) { if (!ns || !ns.patch || !Array.isArray(ns.patch.procs) || !
   for (const m of ns.patch.mods) m.g = m.g || {};
   const ids = new Set([...ns.patch.procs, ...ns.patch.mods].map(x => x.id)); ns.patch.wires = ns.patch.wires.filter(w => w && ids.has(w.src) && ids.has(w.dst));
   ns.patch.gen = newGen(); S = ns; sendPatch(); render(); }
-function nid(p) { return p + (S.nid++); }
-function defaults(type) { const d = DEF[type], g = {}; for (const k in d.glob) g[k] = d.glob[k].def; return g; }
-function unitDefaults(type) { const d = DEF[type], u = { uid: S.uid++ }; for (const k in d.unit) u[k] = d.unit[k].def; return u; }
-function newProc(type, units) { return { id: nid(type[0]), type, bypass: false, g: defaults(type), units: units || [], flags: { pairs: 1 }, lanes: 255 }; }
-function newMod(type) { return { id: nid('m'), type, g: defaults(type), polyadic: true }; }
 const byId = id => S.patch.procs.find(p => p.id === id) || S.patch.mods.find(m => m.id === id);
 const fmt = (d, v) => { if (v === -Infinity) return '−∞'; if (v === Infinity) return '∞'; if (d.map === 'bool') return v ? 'On' : 'Off';
   if (d.u === '%') return Math.round(v * 100) + '%'; const a = Math.abs(v); const s = a >= 1000 ? (v / 1000).toFixed(a >= 10000 ? 1 : 2) + 'k' : a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a >= 0.01 ? v.toFixed(3) : v.toPrecision(2);
@@ -124,7 +119,7 @@ async function ensureAudio() {
   if (ctx) { await ctx.resume(); return true; }
   try {
     ctx = new AudioContext({ latencyHint: 'playback' });
-    await ctx.audioWorklet.addModule('atelier-dsp.js?v=1'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=1');
+    await ctx.audioWorklet.addModule('atelier-dsp.js?v=3'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=3');
     node = new AudioWorkletNode(ctx, 'atelier-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
     inGain = ctx.createGain(); inGain.connect(node);
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.75;
@@ -339,7 +334,8 @@ function renderOut() { const b = $('outBody'); b.innerHTML = ''; const o = S.pat
   btn(f, 'New empty', () => { if (confirm('Start an empty patch?')) adopt(freshState()); }); b.appendChild(ta); }
 
 // ---------------- drawing ----------------
-function onTele(t) { tele = t; $('lat').textContent = (t.lat / (ctx ? ctx.sampleRate : 48000) * 1000).toFixed(1) + ' ms' + (t.lim < 0.98 ? ' · limiting' : '');
+function onTele(t) { tele = t; const ld = Math.round((t.load || 0) * 100); $('lat').textContent = (t.lat / (ctx ? ctx.sampleRate : 48000) * 1000).toFixed(1) + ' ms · load ' + ld + '%' + (t.lim < 0.98 ? ' · limiting' : '');
+  $('lat').className = 'status' + ((t.load || 0) > 0.7 ? ' warn' : ''); if ((t.load || 0) > 0.85 && !loadWarned) { loadWarned = true; status('Processing load is ' + ld + '% — this patch may stutter on this device. Fewer lanes or units will help.', true); } if ((t.load || 0) < 0.6) loadWarned = false;
   $('outMeter').style.width = Math.min(100, t.pk / 0.891 * 100) + '%'; $('outMeter').style.background = t.pk > 0.88 ? 'var(--warn)' : 'var(--acc2)';
   for (const id in t.play) { const el = document.querySelector(`[data-playlen="${id}"]`); if (el) el.textContent = t.play[id].len.toFixed(1) + ' s recorded (max 60)' + (t.play[id].rec ? ' · recording' : ''); } }
 function sizeCanvas(cv) { const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1; if (cv.width !== Math.round(r.width * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); } const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); return [g, r.width, r.height]; }
@@ -372,46 +368,6 @@ function draw() {
   // live modulated values on rows
   requestAnimationFrame(draw); }
 const countBits = (m, C) => { let n = 0; for (let c = 0; c < C; c++) if ((m >> c) & 1) n++; return n; };
-
-// ---------------- factory patches ----------------
-const U = (type, o) => Object.assign(unitDefaults(type), o);
-const nv = (type, key, v, unit) => D.unmapV(unit ? DEF[type].unit[key] : DEF[type].glob[key], v);
-function base(lanes) { const s = freshState(); s.patch.lanes = lanes; s.patch.seed = 20261209; return s; }
-const FACTORY = {
-  'Bass-safe space (4 lanes)': () => { S = base(4); const p = S.patch;
-    const b = newProc('band', [U('band', { pitch: nv('band', 'pitch', 440, 1), width: nv('band', 'width', 2 * 12 * Math.log2(1800 / 440), 1) }), U('band', { pitch: nv('band', 'pitch', 20000, 1), width: nv('band', 'width', 2 * 12 * Math.log2(20000 / 1800), 1) })]); b.g.slope = nv('band', 'slope', 4);
-    b.units[0].width = nv('band', 'width', 2 * 12 * Math.log2(1800 / 20) , 1); b.units[0].pitch = nv('band', 'pitch', 20, 1);
-    const t = newProc('time', [0.31, 0.83, 9.7, 14.3].map(ms => U('time', { delay: nv('time', 'delay', ms, 1), gain: nv('time', 'gain', 0, 1) }))); t.g.mix = 1; t.g.fade = 0;
-    const ag = newMod('agitation'); ag.g.freq = nv('agitation', 'freq', 0.08); ag.g.amp = 0.06; const v = newProc('viz');
-    p.procs.push(b, t, v); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: t.id, key: 'delay', unit: true, depth: 0.5 }); p.out.pan = [-0.55, 0.55, -1, 1]; return S; },
-  'Granular air on highs (4 lanes)': () => { S = base(4); const p = S.patch;
-    const b = newProc('band', [U('band', { pitch: nv('band', 'pitch', 20, 1), width: nv('band', 'width', 2 * 12 * Math.log2(3000 / 20), 1) }), U('band', { pitch: nv('band', 'pitch', 20000, 1), width: nv('band', 'width', 2 * 12 * Math.log2(20000 / 3000), 1) })]); b.g.slope = nv('band', 'slope', 5);
-    const pt = newProc('pitch', [U('pitch', { delay: nv('pitch', 'delay', 140, 1), pitch: nv('pitch', 'pitch', 0, 1) }), U('pitch', { delay: nv('pitch', 'delay', 260, 1), pitch: nv('pitch', 'pitch', 12, 1), gain: nv('pitch', 'gain', -9, 1) })]);
-    pt.lanes = 0b1100; pt.g.feedback = 0.55; pt.g.window = nv('pitch', 'window', 90); pt.g.detect = 0.25; pt.g.rotate = 0.6; pt.g.mix = 0.45;
-    const t = newProc('time', [U('time', { delay: nv('time', 'delay', 0.001, 1) }), U('time', { delay: nv('time', 'delay', 0.6, 1) })]); t.lanes = 0b0011; t.g.mix = 1; t.g.fade = 0; t.units.forEach(u => u.gain = nv('time', 'gain', 0, 1));
-    const ag = newMod('agitation'); ag.g.freq = nv('agitation', 'freq', 0.15); ag.g.amp = 0.2;
-    p.procs.push(b, t, pt, newProc('viz')); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: pt.id, key: 'delay', unit: true, depth: 0.4 }); p.out.pan = [-0.6, 0.6, -1, 1]; return S; },
-  'Resonant halo': () => { S = base(2); const p = S.patch;
-    const c = newProc('comb', [110, 165, 220, 277.18].map(f => U('comb', { pitch: nv('comb', 'pitch', f, 1), decay: nv('comb', 'decay', 4, 1), gain: nv('comb', 'gain', -18, 1) }))); c.g.damp = 0.4; c.g.warp = 0.12; c.g.mix = 0.25; c.g.spread = 1;
-    const ag = newMod('agitation'); ag.g.freq = nv('agitation', 'freq', 0.05); ag.g.amp = 0.03;
-    p.procs.push(c, newProc('viz')); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: c.id, key: 'transpose', unit: false, depth: 1 }); return S; },
-  'Precedence lab (0.001 ms steps)': () => { S = base(2); const p = S.patch;
-    const t = newProc('time', [U('time', { delay: nv('time', 'delay', 0.001, 1), gain: nv('time', 'gain', 0, 1) }), U('time', { delay: nv('time', 'delay', 0.5, 1), gain: nv('time', 'gain', 0, 1) })]); t.g.mix = 1; t.g.fade = 0;
-    p.procs.push(t, newProc('viz')); return S; },
-  'Kick from Peak + Gen (no input needed)': () => { S = base(2); const p = S.patch;
-    const g = newProc('gen', [U('gen', { pitch: nv('gen', 'pitch', 50, 1), gain: 0 })]); g.g.mix = 1; g.g.duck = 0.5; g.g.gain = nv('gen', 'gain', -6); g.g.ratio = nv('gen', 'ratio', 1);
-    const pa = newMod('peak'), pp = newMod('peak'); for (const m of [pa, pp]) { m.g.trigger = 0; m.g.infinite = 1; m.g.slant = 0; m.g.ease = 1; m.g.time = nv('peak', 'time', 0.5); } pp.g.time = nv('peak', 'time', 0.5); pp.g.amp = 0.4; pp.g.ease = 0.75;
-    p.procs.push(g); g.g.duck = nv('gen', 'duck', 0); p.mods.push(pa, pp);
-    p.wires.push({ id: nid('w'), src: pa.id, dst: g.id, key: 'gain', unit: true, depth: 0.8 }, { id: nid('w'), src: pp.id, dst: g.id, key: 'ratio', unit: false, depth: 0.5 }); return S; },
-  'Evolving drone (multiscale agitation)': () => { S = base(4); const p = S.patch;
-    const g = newProc('gen', [55, 82.5, 110, 165, 220, 330].map(f => U('gen', { pitch: nv('gen', 'pitch', f, 1), gain: nv('gen', 'gain', -12, 1) }))); g.g.mix = 1; g.g.duck = nv('gen', 'duck', 0); g.g.triG = 0.4; g.g.sineT = 0.2;
-    const c = newProc('comb', [U('comb', { pitch: nv('comb', 'pitch', 55, 1), decay: nv('comb', 'decay', 6, 1), gain: nv('comb', 'gain', -20, 1) })]); c.g.mix = 0.3; c.g.spread = 1;
-    const slow = newMod('agitation'), mid = newMod('agitation'), fast = newMod('agitation');
-    slow.g.freq = nv('agitation', 'freq', 0.1); slow.g.amp = 0.6; mid.g.freq = nv('agitation', 'freq', 1); mid.g.amp = 0.3; fast.g.freq = nv('agitation', 'freq', 10); fast.g.amp = 0.05;
-    p.procs.push(g, c, newProc('viz')); p.mods.push(slow, mid, fast);
-    for (const m of [slow, mid, fast]) p.wires.push({ id: nid('w'), src: m.id, dst: g.id, key: 'sineT', unit: false, depth: 0.6 }, { id: nid('w'), src: m.id, dst: g.id, key: 'gain', unit: true, depth: 0.25 }); return S; },
-  'Clean start (Viz only)': () => { S = base(2); S.patch.procs.push(newProc('viz')); return S; },
-};
 
 // ---------------- persistence + boot ----------------
 let saveT = 0; function save() { try { localStorage.setItem('atelier-iris-current', JSON.stringify(S)); } catch (e) {} } function saveSoon() { clearTimeout(saveT); saveT = setTimeout(save, 400); }

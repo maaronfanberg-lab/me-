@@ -3,7 +3,7 @@ class AtelierProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.eng = new globalThis.AtelierDSP.Engine(sampleRate);
-    this.tick = 0; this.zero = new Float32Array(128);
+    this.tick = 0; this.zero = new Float32Array(128); this.busy = 0; this.load = 0; this.peakLoad = 0; this.win = 0;
     this.port.onmessage = e => {
       const m = e.data, eng = this.eng;
       if (m.t === 'patch') eng.setPatch(m.patch);
@@ -20,12 +20,14 @@ class AtelierProcessor extends AudioWorkletProcessor {
   process(inputs, outputs) {
     const inp = inputs[0], out = outputs[0];
     const L = inp && inp[0] ? inp[0] : this.zero, R = inp && inp[1] ? inp[1] : L;
-    this.eng.process(L, R, out[0], out[1] || out[0]);
+    // on-device DSP load: Date.now() has 1 ms steps, but summed over many blocks its expected value equals real time spent
+    const t0 = Date.now(); this.eng.process(L, R, out[0], out[1] || out[0]); this.busy += Date.now() - t0; this.win++;
+    if (this.win >= 375) { const l = this.busy / (this.win * 128 / sampleRate * 1000); this.load = l; this.peakLoad = Math.max(this.peakLoad * 0.9, l); this.busy = 0; this.win = 0; }
     if (++this.tick % 24 === 0) { // ~15 Hz telemetry
       const eng = this.eng, viz = {}; for (const p of eng.procs) if (p.type === 'viz' && !p.spec.bypass) viz[p.id] = p.report();
       const play = {}; for (const p of eng.procs) if (p.type === 'play') play[p.id] = { len: p.len / sampleRate, rec: p.recording };
       let pk = 0; for (let n = 0; n < 128; n++) pk = Math.max(pk, Math.abs(out[0][n]), Math.abs((out[1] || out[0])[n]));
-      this.port.postMessage({ t: 'tele', viz, play, mods: eng.modDisplay(), lat: eng.latency(), pk, cyc: eng.cyclic, lim: eng.limG });
+      this.port.postMessage({ t: 'tele', viz, play, mods: eng.modDisplay(), lat: eng.latency(), pk, cyc: eng.cyclic, lim: eng.limG, load: this.load, peakLoad: this.peakLoad });
     }
     return true;
   }

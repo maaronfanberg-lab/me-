@@ -185,4 +185,9 @@ const silence = n => new Float32Array(n);
 // R10 Viz on a lane subset reports only its own lanes
 { const e = eng(patch({ lanes: 4, procs: [{ id: 'v', type: 'viz', bypass: false, g: {}, units: [], lanes: 0b0110 }] })); run(e, rngArr(SR / 4, 1), rngArr(SR / 4, 2)); const rep = e.procs[0].report();
   report('Viz on lanes 2–3 reports 2 lanes', rep.rms.length + ' lanes, ids ' + JSON.stringify(rep.lanes), rep.rms.length === 2); }
+// R11 staggered Band frames: all 4 lane pairs at 8 lanes keep identical latency (impulse lands on the same sample in every lane)
+{ const e = eng(patch({ lanes: 8, procs: [Object.assign(band([{ pitch: 0, width: 1, gain: n('band', 'gain', 0, 1) }], { slope: n('band', 'slope', 2), spread: 1 }), { lanes: 255 })] }));
+  const N = SR / 2, imp = silence(N); imp[3000] = 1; const at = []; const bl = new Float32Array(B), ol = new Float32Array(B), or = new Float32Array(B), lanePk = Array.from({ length: 8 }, () => [0, 0]);
+  for (let i = 0; i + B <= N; i += B) { bl.set(imp.subarray(i, i + B)); e.process(bl, bl, ol, or); for (let c = 0; c < 8; c++) for (let k = 0; k < B; k++) { const v = Math.abs(e.lanes[c][k]); if (v > lanePk[c][0]) lanePk[c] = [v, i + k]; } }
+  const pos = lanePk.map(q => q[1] - 3000); report('8 lanes: every lane pair has the same Band latency', 'latencies ' + [...new Set(pos)].join(','), new Set(pos).size === 1 && pos[0] === 2047); }
 { const failed3 = results.filter(r => !r.pass); console.log(`\nFINAL ${results.length - failed3.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = failed3.length ? 1 : 0; }

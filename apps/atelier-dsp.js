@@ -140,42 +140,40 @@ class Band extends Proc {
     this.norm = 2 * this.H / N; // sum of sqrt-hann^2 at 75% overlap = N/(2H)
     this.re = new Float64Array(N); this.im = new Float64Array(N); this.resp = []; this.lanes = []; this.cnt = 0;
     this.lg = new Float64Array(N / 2 + 1); for (let k = 0; k <= N / 2; k++) this.lg[k] = Math.log2(Math.max(k, 0.5) * eng.sr / N); }
-  ensure(C) { while (this.lanes.length < C) this.lanes.push({ inR: new Float64Array(this.N), acc: new Float64Array(this.N), outQ: new Float64Array(this.H), mask: new Float64Array(this.N / 2 + 1), dry: new Float64Array(4096) }); }
+  ensure(C) { while (this.lanes.length < C) this.lanes.push({ inR: new Float64Array(this.N), acc: new Float64Array(this.N), outQ: new Float64Array(this.H), mask: new Float64Array(this.N / 2 + 1), dry: new Float64Array(4096), dpos: 0, pos: 0, cnt: 0 }); }
   shape(i, Hk) { const N = this.N, fc = this.u('pitch', i) * Math.pow(2, this.g('transpose', i) / 12), w = this.u('width', i), s = this.g('slope', i), b = this.g('bump', i);
     const half = Math.abs(w) / 2, lfc = Math.log2(fc), bw = Math.max(s, 0.5);
     for (let k = 0; k <= N / 2; k++) { const d = 12 * Math.abs(this.lg[k] - lfc), x = half - d; let p;
       if (s < 0.02) p = x >= 0 ? 1 : 0; else p = x >= s / 2 ? 1 : x <= -s / 2 ? 0 : 0.5 + 0.5 * Math.sin(Math.PI * x / s);
       if (w < 0) p = 1 - p; let bell = 0; if (b > 0 && Math.abs(x) < bw) { const c = Math.cos(Math.PI * x / (2 * bw)); bell = b * c * c; }
       Hk[k] = p + bell; } }
-  frame(C) { const U = this.units(), N = this.N, A = this.eng.assignOf(this, !!this.spec.flags.pairs);
+  // masks for all lanes (computed at most once per block)
+  masks(C) { if (this.maskAt === this.blk) return; this.maskAt = this.blk; const U = this.units(), N = this.N, A = this.eng.assignOf(this, !!this.spec.flags.pairs);
     while (this.resp.length < U) this.resp.push(new Float64Array(N / 2 + 1));
     const gains = []; for (let i = 0; i < U; i++) { this.shape(i, this.resp[i]); gains.push(dbToLin(this.u('gain', i)) * dbToLin(this.g('gain', i))); }
-    for (let c = 0; c < C; c++) { const m = this.lanes[c].mask; m.fill(0); for (let i = 0; i < U; i++) { const sp = this.g('spread', i), a = A[i][c] ? 1 : sp; if (a <= 0) continue; const w = a * gains[i], r = this.resp[i]; for (let k = 0; k <= N / 2; k++) m[k] += w * r[k]; } }
-    // two real lanes per complex FFT
-    for (let c = 0; c < C; c += 2) { const L0 = this.lanes[c], L1 = this.lanes[c + 1], re = this.re, im = this.im, win = this.win, p = (this.pos) ;
-      for (let n = 0; n < N; n++) { const idx = (p + n) & (N - 1); re[n] = L0.inR[idx] * win[n]; im[n] = L1 ? L1.inR[idx] * win[n] : 0; }
-      this.fft.run(re, im, false);
-      const m0 = L0.mask, m1 = L1 ? L1.mask : m0;
-      for (let k = 0; k <= N / 2; k++) { const kk = (N - k) & (N - 1); const xr = re[k], xi = im[k], yr = re[kk], yi = im[kk];
-        // separate: A = (X[k] + conj X[N-k])/2, B = (X[k] - conj X[N-k])/(2i)
-        const ar = (xr + yr) / 2, ai = (xi - yi) / 2, br = (xi + yi) / 2, bi = -(xr - yr) / 2;
-        const Ar = ar * m0[k], Ai = ai * m0[k], Br = br * m1[k], Bi = bi * m1[k];
-        // Y = A + iB at k, and its mirror
-        re[k] = Ar - Bi; im[k] = Ai + Br; if (kk !== k) { re[kk] = Ar + Bi; im[kk] = -Ai + Br; } }
-      this.fft.run(re, im, true);
-      for (const [L, arr] of [[L0, re], [L1, im]]) { if (!L) continue; const acc = L.acc; for (let n = 0; n < N; n++) acc[n] += arr[n] * win[n] * this.norm;
-        for (let n = 0; n < this.H; n++) L.outQ[n] = acc[n]; acc.copyWithin(0, this.H); acc.fill(0, N - this.H); } } }
-  process(lanes, C) { this.ensure(C); const N = this.N, H = this.H; const [m0, mi] = this.rp('mix', this.g('mix'));
-    if (this.pos === undefined) this.pos = 0;
-    for (let n = 0; n < BLOCK; n++) {
-      for (let c = 0; c < C; c++) { const L = this.lanes[c]; L.inR[(this.pos + N - 0) & (N - 1)] = lanes[c][n]; }
-      this.pos = (this.pos + 1) & (N - 1);
-      if (++this.cnt >= H) { this.cnt = 0; this.frame(C); }
-      for (let c = 0; c < C; c++) { const L = this.lanes[c], x = lanes[c][n]; const wet = L.outQ[this.cnt];
-        // dry delayed by exactly the FFT latency so Mix never comb-filters
-        const di = (this.dpos || 0); L.dry[di] = x; const dry = L.dry[(di - this.latency + 4096 * 4) & 4095];
-        const mix = m0 + mi * n; lanes[c][n] = mix >= 1 ? wet : (1 - mix) * dry + mix * wet; }
-      this.dpos = ((this.dpos || 0) + 1) & 4095; } }
+    for (let c = 0; c < C; c++) { const m = this.lanes[c].mask; m.fill(0); for (let i = 0; i < U; i++) { const sp = this.g('spread', i), a = A[i][c] ? 1 : sp; if (a <= 0) continue; const w = a * gains[i], r = this.resp[i]; for (let k = 0; k <= N / 2; k++) m[k] += w * r[k]; } } }
+  // one FFT frame for the lane pair starting at c (two real lanes packed in one complex FFT)
+  framePair(c) { const N = this.N, L0 = this.lanes[c], L1 = this.lanes[c + 1], re = this.re, im = this.im, win = this.win;
+    for (let n = 0; n < N; n++) { const idx = (L0.pos + n) & (N - 1); re[n] = L0.inR[idx] * win[n]; im[n] = L1 ? L1.inR[idx] * win[n] : 0; }
+    this.fft.run(re, im, false);
+    const m0 = L0.mask, m1 = L1 ? L1.mask : m0;
+    for (let k = 0; k <= N / 2; k++) { const kk = (N - k) & (N - 1); const xr = re[k], xi = im[k], yr = re[kk], yi = im[kk];
+      const ar = (xr + yr) / 2, ai = (xi - yi) / 2, br = (xi + yi) / 2, bi = -(xr - yr) / 2;
+      const Ar = ar * m0[k], Ai = ai * m0[k], Br = br * m1[k], Bi = bi * m1[k];
+      re[k] = Ar - Bi; im[k] = Ai + Br; if (kk !== k) { re[kk] = Ar + Bi; im[kk] = -Ai + Br; } }
+    this.fft.run(re, im, true);
+    for (const [L, arr] of [[L0, re], [L1, im]]) { if (!L) continue; const acc = L.acc; for (let n = 0; n < N; n++) acc[n] += arr[n] * win[n] * this.norm;
+      for (let n = 0; n < this.H; n++) L.outQ[n] = acc[n]; acc.copyWithin(0, this.H); acc.fill(0, N - this.H); } }
+  process(lanes, C) { this.ensure(C); const N = this.N, H = this.H; const [m0, mi] = this.rp('mix', this.g('mix')); this.blk = (this.blk || 0) + 1;
+    // lane pair j runs its frame on block j of every 4-block hop, so FFT work is spread evenly across blocks
+    if (!this.cnt0) { this.cnt0 = true; for (let c = 0; c < C; c += 2) { const L = this.lanes[c]; L.cnt = (H - ((c >> 1) % (H / BLOCK)) * BLOCK) % H; L.pos = 0; if (this.lanes[c + 1]) { this.lanes[c + 1].pos = 0; } } }
+    for (let c = 0; c < C; c += 2) { const L0 = this.lanes[c], L1 = this.lanes[c + 1];
+      for (let n = 0; n < BLOCK; n++) {
+        L0.inR[L0.pos] = lanes[c][n]; if (L1) L1.inR[L0.pos] = lanes[c + 1][n]; L0.pos = (L0.pos + 1) & (N - 1);
+        if (++L0.cnt >= H) { L0.cnt = 0; this.masks(C); this.framePair(c); }
+        for (const [L, ci] of [[L0, c], [L1, c + 1]]) { if (!L) continue; const x = lanes[ci][n], wet = L.outQ[L0.cnt];
+          L.dry[L.dpos] = x; const dry = L.dry[(L.dpos - this.latency + 4096 * 4) & 4095]; L.dpos = (L.dpos + 1) & 4095;
+          const mix = m0 + mi * n; lanes[ci][n] = mix >= 1 ? wet : (1 - mix) * dry + mix * wet; } } } }
 }
 
 // ===== TIME: shared buffer per lane, up to 32 granular taps, summed feedback =====
@@ -185,7 +183,7 @@ class Time extends Proc {
     while (this.L.length < C) this.L.push({ buf: new Float32Array(size), fb: 0, dc: 0, dcx: 0, dry: new Float64Array(8) }); }
   process(lanes, C) { const U = this.units(), sr = this.eng.sr, mask = this.mask, A = this.eng.assignOf(this, false);
     const fbAmt = this.g('feedback'), rot = this.g('rotate'), bp = this.g('bandpass'), fadeMs = this.g('fade'), fadeS = Math.max(1, fadeMs * sr / 1000), useFade = fadeMs > 0.05;
-    const maxD = mask - 8, q = 0.5 + bp * bp * 40, bpw = Math.min(1, bp * 3);
+    const maxD = mask - 8, q = 0.5 + bp * bp * 40, bpw = bp; // filtering amount and resonance both spread over the whole control
     let gsum = 0; const tp = this.tp || (this.tp = []); tp.length = 0;
     for (let i = 0; i < U; i++) { const T = this.ust(i, () => ({ dA: -1, dB: -1, x: 1, svf: [] }));
       const D = clamp(this.u('delay', i) * this.g('scale', i) * sr / 1000 + 2, 2, maxD);

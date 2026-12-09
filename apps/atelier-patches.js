@@ -1,0 +1,52 @@
+// ATELIER (Iris build) — patch builders and factory patches. Shared by atelier.html and the offline audit.
+// Uses the global S (current state) like the UI does.
+'use strict';
+var D = (typeof window !== 'undefined' && window.AtelierDSP) || (typeof require !== 'undefined' ? require('./atelier-dsp.js') : globalThis.AtelierDSP), DEF = D.DEF;
+const newGen = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+function freshState() { return { patch: { lanes: 2, seed: (Math.random() * 1e9) | 0, gen: newGen(), out: { guard: 1, xover: 120, limit: 1, gain: 0, pan: [], lev: [] }, procs: [], mods: [], wires: [] }, snaps: {}, locks: {}, morph: 2, ramt: 0.3, sel: {}, collapsed: {}, nid: 1, uid: 1 }; }
+function nid(p) { return p + (S.nid++); }
+function defaults(type) { const d = DEF[type], g = {}; for (const k in d.glob) g[k] = d.glob[k].def; return g; }
+function unitDefaults(type) { const d = DEF[type], u = { uid: S.uid++ }; for (const k in d.unit) u[k] = d.unit[k].def; return u; }
+function newProc(type, units) { return { id: nid(type[0]), type, bypass: false, g: defaults(type), units: units || [], flags: { pairs: 1 }, lanes: 255 }; }
+function newMod(type) { return { id: nid('m'), type, g: defaults(type), polyadic: true }; }
+// ---------------- factory patches ----------------
+const U = (type, o) => Object.assign(unitDefaults(type), o);
+const nv = (type, key, v, unit) => D.unmapV(unit ? DEF[type].unit[key] : DEF[type].glob[key], v);
+function base(lanes) { const s = freshState(); s.patch.lanes = lanes; s.patch.seed = 20261209; return s; }
+const FACTORY = {
+  'Bass-safe space (4 lanes)': () => { S = base(4); const p = S.patch;
+    const b = newProc('band', [U('band', { pitch: nv('band', 'pitch', 440, 1), width: nv('band', 'width', 2 * 12 * Math.log2(1800 / 440), 1) }), U('band', { pitch: nv('band', 'pitch', 20000, 1), width: nv('band', 'width', 2 * 12 * Math.log2(20000 / 1800), 1) })]); b.g.slope = nv('band', 'slope', 4);
+    b.units[0].width = nv('band', 'width', 2 * 12 * Math.log2(1800 / 20) , 1); b.units[0].pitch = nv('band', 'pitch', 20, 1);
+    const t = newProc('time', [0.31, 0.83, 9.7, 14.3].map(ms => U('time', { delay: nv('time', 'delay', ms, 1), gain: nv('time', 'gain', 0, 1) }))); t.g.mix = 1; t.g.fade = 0;
+    const ag = newMod('agitation'); ag.g.freq = nv('agitation', 'freq', 0.08); ag.g.amp = 0.06; const v = newProc('viz');
+    p.procs.push(b, t, v); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: t.id, key: 'delay', unit: true, depth: 0.5 }); p.out.pan = [-0.55, 0.55, -1, 1]; return S; },
+  'Granular air on highs (4 lanes)': () => { S = base(4); const p = S.patch;
+    const b = newProc('band', [U('band', { pitch: nv('band', 'pitch', 20, 1), width: nv('band', 'width', 2 * 12 * Math.log2(3000 / 20), 1) }), U('band', { pitch: nv('band', 'pitch', 20000, 1), width: nv('band', 'width', 2 * 12 * Math.log2(20000 / 3000), 1) })]); b.g.slope = nv('band', 'slope', 5);
+    const pt = newProc('pitch', [U('pitch', { delay: nv('pitch', 'delay', 140, 1), pitch: nv('pitch', 'pitch', 0, 1) }), U('pitch', { delay: nv('pitch', 'delay', 260, 1), pitch: nv('pitch', 'pitch', 12, 1), gain: nv('pitch', 'gain', -9, 1) })]);
+    pt.lanes = 0b1100; pt.g.feedback = 0.55; pt.g.window = nv('pitch', 'window', 90); pt.g.detect = 0.25; pt.g.rotate = 0.6; pt.g.mix = 0.45;
+    const t = newProc('time', [U('time', { delay: nv('time', 'delay', 0.001, 1) }), U('time', { delay: nv('time', 'delay', 0.6, 1) })]); t.lanes = 0b0011; t.g.mix = 1; t.g.fade = 0; t.units.forEach(u => u.gain = nv('time', 'gain', 0, 1));
+    const ag = newMod('agitation'); ag.g.freq = nv('agitation', 'freq', 0.15); ag.g.amp = 0.2;
+    p.procs.push(b, t, pt, newProc('viz')); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: pt.id, key: 'delay', unit: true, depth: 0.4 }); p.out.pan = [-0.6, 0.6, -1, 1]; return S; },
+  'Resonant halo': () => { S = base(2); const p = S.patch;
+    const c = newProc('comb', [110, 165, 220, 277.18].map(f => U('comb', { pitch: nv('comb', 'pitch', f, 1), decay: nv('comb', 'decay', 4, 1), gain: nv('comb', 'gain', -18, 1) }))); c.g.damp = 0.4; c.g.warp = 0.12; c.g.mix = 0.25; c.g.spread = 1;
+    const ag = newMod('agitation'); ag.g.freq = nv('agitation', 'freq', 0.05); ag.g.amp = 0.03;
+    p.procs.push(c, newProc('viz')); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: c.id, key: 'transpose', unit: false, depth: 1 }); return S; },
+  'Precedence lab (0.001 ms steps)': () => { S = base(2); const p = S.patch;
+    const t = newProc('time', [U('time', { delay: nv('time', 'delay', 0.001, 1), gain: nv('time', 'gain', 0, 1) }), U('time', { delay: nv('time', 'delay', 0.5, 1), gain: nv('time', 'gain', 0, 1) })]); t.g.mix = 1; t.g.fade = 0;
+    p.procs.push(t, newProc('viz')); return S; },
+  'Kick from Peak + Gen (no input needed)': () => { S = base(2); const p = S.patch;
+    const g = newProc('gen', [U('gen', { pitch: nv('gen', 'pitch', 50, 1), gain: 0 })]); g.g.mix = 1; g.g.duck = 0.5; g.g.gain = nv('gen', 'gain', -6); g.g.ratio = nv('gen', 'ratio', 1);
+    const pa = newMod('peak'), pp = newMod('peak'); for (const m of [pa, pp]) { m.g.trigger = 0; m.g.infinite = 1; m.g.slant = 0; m.g.ease = 1; m.g.time = nv('peak', 'time', 0.5); } pp.g.time = nv('peak', 'time', 0.5); pp.g.amp = 0.4; pp.g.ease = 0.75;
+    p.procs.push(g); g.g.duck = nv('gen', 'duck', 0); p.mods.push(pa, pp);
+    p.wires.push({ id: nid('w'), src: pa.id, dst: g.id, key: 'gain', unit: true, depth: 0.8 }, { id: nid('w'), src: pp.id, dst: g.id, key: 'ratio', unit: false, depth: 0.5 }); return S; },
+  'Evolving drone (multiscale agitation)': () => { S = base(4); const p = S.patch;
+    const g = newProc('gen', [55, 82.5, 110, 165, 220, 330].map(f => U('gen', { pitch: nv('gen', 'pitch', f, 1), gain: nv('gen', 'gain', -12, 1) }))); g.g.mix = 1; g.g.duck = nv('gen', 'duck', 0); g.g.triG = 0.4; g.g.sineT = 0.2;
+    const c = newProc('comb', [U('comb', { pitch: nv('comb', 'pitch', 55, 1), decay: nv('comb', 'decay', 6, 1), gain: nv('comb', 'gain', -20, 1) })]); c.g.mix = 0.3; c.g.spread = 1;
+    const slow = newMod('agitation'), mid = newMod('agitation'), fast = newMod('agitation');
+    slow.g.freq = nv('agitation', 'freq', 0.1); slow.g.amp = 0.6; mid.g.freq = nv('agitation', 'freq', 1); mid.g.amp = 0.3; fast.g.freq = nv('agitation', 'freq', 10); fast.g.amp = 0.05;
+    p.procs.push(g, c, newProc('viz')); p.mods.push(slow, mid, fast);
+    for (const m of [slow, mid, fast]) p.wires.push({ id: nid('w'), src: m.id, dst: g.id, key: 'sineT', unit: false, depth: 0.6 }, { id: nid('w'), src: m.id, dst: g.id, key: 'gain', unit: true, depth: 0.25 }); return S; },
+  'Clean start (Viz only)': () => { S = base(2); S.patch.procs.push(newProc('viz')); return S; },
+};
+
+if (typeof module !== 'undefined' && module.exports) module.exports = { FACTORY, freshState, newProc, newMod, unitDefaults, newGen, setS: v => { globalThis.S = v; }, getS: () => globalThis.S };

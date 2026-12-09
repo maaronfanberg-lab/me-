@@ -52,5 +52,14 @@ per-unit state keyed by stable unit ids; Agitation timing recomputed every block
 per-block linear ramps on gains, mix and Comb loop length; limiter attack settles inside the lookahead with a final clamp; Gain distance buffer always written; Pitch feedback soft-clipped; Viz reports its own lanes; UI resets morphs and ids on patch replacement, validates imports, Fire triggers on tap only.
 Known remaining limits: modulator instances follow unit order, so removing a middle unit shifts which random state drives which unit; Pitch's granular wet path is not latency-compensated (inherent to delay-based shifting); phone CPU unmeasured.
 
+## Test campaign (stage 2, same day)
+Run `node apps/atelier-test.js` (52 checks) and `node apps/atelier-audit.js` (results in `apps/atelier-audit-results.json`).
+- Synthetic song (kick, bass line, stereo chords, hats) through all 7 factory patches: bass level within 0.09 dB on the music patches, bass L−R −49 to −53 dB (mono), mono-sum change ≤ 0.1 dB, no limiting except the kick demo, HF click energy ≤ −77.8 dBFS.
+- Every processor control at 0 and 100 % vs default: 83/83 audible (≥ 0.5 dB spectral change or difference signal within 30 dB). Every modulator parameter changes its signal: 23/23.
+- 60 random chains (2–5 modules, all three modulators, modulator→modulator, lane subsets, 2/4/8 lanes): no NaN/Inf, peak ≤ 0.891.
+- Browser (headless Chrome, phone viewport): 118/118 controls change value and reach the engine; 277 wires (every modulator × target × parameter) leave the engine running; swipes starting on buttons or cursor areas scroll the page and change nothing.
+Fixes from this stage: Band FFT frames staggered per lane pair (8-lane p99 block time 1.10 → 0.45 ms on the dev machine, latency unchanged, verified per lane); Time Bandpass now spreads filtering over its whole range (was saturated at 33 %); on-device load meter added (worklet times itself; warning above 85 %).
+Limit: Chrome CPU throttling does not slow the audio thread, so phone CPU still cannot be simulated; the in-app load meter measures it on the device.
+
 ## Post-change result
 Pending the owner's listening test on iPhone through Audius.
