@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0c0f">
+<title>Atelier</title>
+<style>
+:root { --bg:#0b0c0f; --card:#14161b; --line:#262a33; --ink:#e6e3dc; --quiet:#8d8a84; --acc:#c9a35b; --acc2:#6fa3c7; --warn:#d0705a; --on:#2c3a2e; }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; padding:env(safe-area-inset-top) 0 40px; }
+header { position:sticky; top:0; z-index:5; background:rgba(11,12,15,.94); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); padding:8px 12px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+header h1 { font-size:17px; font-weight:600; margin:0 6px 0 0; letter-spacing:.04em; }
+main { max-width:760px; margin:0 auto; padding:10px; }
+button, select, input { font:inherit; color:var(--ink); }
+button { background:#1c1f26; border:1px solid var(--line); border-radius:9px; padding:7px 11px; min-height:36px; touch-action:manipulation; }
+button.on { background:var(--on); border-color:#4b6b4f; }
+button.acc { border-color:var(--acc); color:var(--acc); }
+button.small { min-height:30px; padding:4px 8px; font-size:13px; }
+button:disabled { opacity:.4; }
+select, input[type=text], input[type=search], textarea { background:#101217; border:1px solid var(--line); border-radius:9px; padding:7px 9px; min-height:36px; }
+textarea { width:100%; min-height:120px; font:12px ui-monospace, monospace; color:var(--ink); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:14px; margin:10px 0; overflow:hidden; }
+.card > .hd { display:flex; align-items:center; gap:6px; padding:9px 10px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+.card > .hd .name { font-weight:600; letter-spacing:.03em; margin-right:auto; }
+.card > .hd .name small { color:var(--quiet); font-weight:400; margin-left:6px; }
+.card > .bd { padding:8px 10px 10px; }
+.card.collapsed > .bd { display:none; }
+.row { display:grid; grid-template-columns: 1fr 40px 96px 40px 34px; gap:6px; align-items:center; padding:3px 0; }
+.row .lab { color:var(--quiet); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.row .val { text-align:center; font-variant-numeric:tabular-nums; font-size:14px; background:#101217; border:1px solid var(--line); border-radius:8px; padding:6px 2px; min-height:36px; display:flex; align-items:center; justify-content:center; position:relative; }
+.row .val i { position:absolute; left:0; bottom:0; height:2px; background:var(--acc2); }
+.row .val.mod { border-color:#3a5568; }
+.row button { padding:0; }
+.row .lock { font-size:12px; color:var(--quiet); }
+.row .lock.on { color:var(--acc); border-color:var(--acc); background:#221d12; }
+.sect { color:var(--quiet); font-size:12px; text-transform:uppercase; letter-spacing:.08em; margin:10px 0 4px; }
+.flex { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+canvas.xy { width:100%; height:170px; display:block; background:#0e1014; border:1px solid var(--line); border-radius:10px; touch-action:pan-y; }
+canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border:1px solid var(--line); border-radius:10px; }
+.snaps { display:grid; grid-template-columns: repeat(8, 1fr) auto auto; gap:4px; margin-top:8px; }
+.snaps button { padding:0; min-height:34px; }
+.snaps button.has { border-color:#4b5a6b; }
+.snaps button.cur { outline:1px solid var(--acc); }
+.tracks button { display:block; width:100%; text-align:left; margin:4px 0; }
+.tracks small { color:var(--quiet); }
+.status { color:var(--quiet); font-size:13px; margin:6px 0; min-height:18px; }
+.status.warn { color:var(--warn); }
+.wire { display:grid; grid-template-columns: 1fr 34px 64px 34px 34px; gap:5px; align-items:center; padding:3px 0; font-size:13px; }
+.wire .val { text-align:center; background:#101217; border:1px solid var(--line); border-radius:8px; padding:5px 0; }
+.addbar { display:flex; gap:6px; flex-wrap:wrap; margin:8px 0; }
+.meter { height:6px; background:#1b1e24; border-radius:3px; overflow:hidden; flex:1; min-width:60px; }
+.meter i { display:block; height:100%; background:var(--acc2); width:0; }
+.lanechk button { min-width:38px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ATELIER</h1>
+  <button id="go" class="acc">Start audio</button>
+  <button id="ab">Processing on</button>
+  <button id="stepBtn" class="small">Step: fine</button>
+  <div class="meter" title="output peak"><i id="outMeter"></i></div>
+  <span id="lat" class="status" style="margin:0"></span>
+</header>
+<main>
+  <div class="card" id="srcCard"><div class="hd"><span class="name">Source</span>
+    <button class="small" data-src="audius">Audius</button><button class="small" data-src="file">File</button><button class="small" data-src="mic">Mic</button><button class="small" data-src="noise">Pink noise</button><button class="small" data-src="none">None</button></div>
+    <div class="bd">
+      <div id="audiusBox"><div class="flex"><input id="q" type="search" placeholder="Search Audius or paste a track link" style="flex:1;min-width:180px"><button id="find">Find</button><button id="playBtn">Play</button></div>
+        <div class="tracks" id="tracks"></div></div>
+      <input id="file" type="file" accept="audio/*" style="display:none">
+      <div class="status" id="status"></div>
+    </div></div>
+
+  <div id="rack"></div>
+  <div class="addbar" id="addProc"></div>
+  <div id="modRack"></div>
+  <div class="addbar" id="addMod"></div>
+
+  <div class="card" id="outCard"><div class="hd"><span class="name">Output and patch</span></div><div class="bd" id="outBody"></div></div>
+</main>
+<script src="atelier-dsp.js?v=1"></script>
+<script>
+'use strict';
+const D = window.AtelierDSP, DEF = D.DEF;
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const NAMES = { band: 'Band', time: 'Time', pitch: 'Pitch', comb: 'Comb', gen: 'Gen', gain: 'Gain', play: 'Play', viz: 'Viz', agitation: 'Agitation', control: 'Control', peak: 'Peak' };
+const AXES = { band: ['pitch', 'gain', 'width'], time: ['delay', 'gain', 'cutoff'], pitch: ['delay', 'pitch', 'gain'], comb: ['pitch', 'decay', 'gain'], gen: ['pitch', 'gain'], play: ['start', 'pitch', 'gain'] };
+const LABEL = { sineG: 'Sine gain', sineT: 'Sine PM', triG: 'Tri gain', triT: 'Saw→tri', rectG: 'Rect gain', rectT: 'Pulse width', noiseG: 'Noise gain', noiseT: 'Noise LP→BP', dscale: 'Decay scale', all: 'All play (invert)', amp: 'Amplitude', freq: 'Frequency' };
+const RAND_CAP = { feedback: 0.85 };
+const API = 'https://api.audius.co/v1', APP = 'AtelierIris';
+
+// ---------------- state ----------------
+let S = null; // { patch, snaps:{id:[8]}, locks:{}, morph, ramt, sel:{id:unitIdx}, collapsed:{}, nid }
+function freshState() { return { patch: { lanes: 2, seed: (Math.random() * 1e9) | 0, gen: newGen(), out: { guard: 1, xover: 120, limit: 1, gain: 0, pan: [], lev: [] }, procs: [], mods: [], wires: [] }, snaps: {}, locks: {}, morph: 2, ramt: 0.3, sel: {}, collapsed: {}, nid: 1, uid: 1 }; }
+const newGen = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+// every patch replacement goes through here: stops morphs, repairs missing fields, gives the engine a fresh start
+function adopt(ns) { if (!ns || !ns.patch || !Array.isArray(ns.patch.procs) || !Array.isArray(ns.patch.mods) || !Array.isArray(ns.patch.wires)) throw new Error('not a patch');
+  morphs = []; clearInterval(morphTimer); morphTimer = 0; saveMode = {};
+  const d = freshState(); for (const k of ['snaps', 'locks', 'sel', 'collapsed']) if (!ns[k] || typeof ns[k] !== 'object') ns[k] = {};
+  if (!(ns.morph >= 0)) ns.morph = d.morph; if (!(ns.ramt >= 0)) ns.ramt = d.ramt; if (!ns.nid) ns.nid = 1000; if (!ns.uid) ns.uid = 1;
+  ns.patch.out = Object.assign(d.patch.out, ns.patch.out || {}); if (![2, 4, 8].includes(ns.patch.lanes)) ns.patch.lanes = 2; if (!(ns.patch.seed >= 0)) ns.patch.seed = d.patch.seed;
+  ns.patch.procs = ns.patch.procs.filter(p => p && DEF[p.type] && !DEF[p.type].mod); ns.patch.mods = ns.patch.mods.filter(m => m && DEF[m.type] && DEF[m.type].mod);
+  for (const p of ns.patch.procs) { p.g = p.g || {}; p.units = Array.isArray(p.units) ? p.units : []; p.flags = p.flags || { pairs: 1 }; if (p.lanes === undefined) p.lanes = 255; for (const u of p.units) if (u.uid === undefined) u.uid = ns.uid++; }
+  for (const m of ns.patch.mods) m.g = m.g || {};
+  const ids = new Set([...ns.patch.procs, ...ns.patch.mods].map(x => x.id)); ns.patch.wires = ns.patch.wires.filter(w => w && ids.has(w.src) && ids.has(w.dst));
+  ns.patch.gen = newGen(); S = ns; sendPatch(); render(); }
+function nid(p) { return p + (S.nid++); }
+function defaults(type) { const d = DEF[type], g = {}; for (const k in d.glob) g[k] = d.glob[k].def; return g; }
+function unitDefaults(type) { const d = DEF[type], u = { uid: S.uid++ }; for (const k in d.unit) u[k] = d.unit[k].def; return u; }
+function newProc(type, units) { return { id: nid(type[0]), type, bypass: false, g: defaults(type), units: units || [], flags: { pairs: 1 }, lanes: 255 }; }
+function newMod(type) { return { id: nid('m'), type, g: defaults(type), polyadic: true }; }
+const byId = id => S.patch.procs.find(p => p.id === id) || S.patch.mods.find(m => m.id === id);
+const fmt = (d, v) => { if (v === -Infinity) return '−∞'; if (v === Infinity) return '∞'; if (d.map === 'bool') return v ? 'On' : 'Off';
+  if (d.u === '%') return Math.round(v * 100) + '%'; const a = Math.abs(v); const s = a >= 1000 ? (v / 1000).toFixed(a >= 10000 ? 1 : 2) + 'k' : a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a >= 0.01 ? v.toFixed(3) : v.toPrecision(2);
+  return s + (d.u ? ' ' + d.u : ''); };
+const nToV = (d, n) => { let v = D.mapN(d, n); if (d.ninf && n <= 0) v = -Infinity; if (d.inf && n >= 0.98) v = Infinity; return v; };
+
+// ---------------- audio ----------------
+let ctx = null, node = null, audio = null, mediaSrc = null, curSrc = null, analyser = null, inGain = null, tracks = [], tele = null, bypassAll = false, srcKind = 'audius';
+async function ensureAudio() {
+  if (ctx) { await ctx.resume(); return true; }
+  try {
+    ctx = new AudioContext({ latencyHint: 'playback' });
+    await ctx.audioWorklet.addModule('atelier-dsp.js?v=1'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=1');
+    node = new AudioWorkletNode(ctx, 'atelier-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+    inGain = ctx.createGain(); inGain.connect(node);
+    analyser = ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.75;
+    node.connect(analyser); analyser.connect(ctx.destination);
+    node.port.onmessage = e => { if (e.data.t === 'tele') onTele(e.data); };
+    audio = new Audio(); audio.crossOrigin = 'anonymous'; audio.playsInline = true; audio.preload = 'auto';
+    mediaSrc = ctx.createMediaElementSource(audio);
+    audio.addEventListener('ended', () => { $('playBtn').textContent = 'Play'; });
+    sendPatch(); await ctx.resume(); $('go').textContent = 'Audio on'; $('go').classList.add('on');
+    connectSource(srcKind); return true;
+  } catch (e) { status('Audio could not start: ' + e.message, true); return false; }
+}
+function engineView() { // what the worklet receives (A/B bypass sends a pass-through patch)
+  const p = JSON.parse(JSON.stringify(S.patch));
+  if (bypassAll) { p.procs.forEach(x => x.bypass = true); p.out.guard = 0; p.out.limit = 0; p.out.gain = 0; }
+  return p; }
+function sendPatch() { if (node) node.port.postMessage({ t: 'patch', patch: engineView() }); save(); }
+function sendSet(id, key, unit, n) { if (node && !bypassAll) node.port.postMessage({ t: 'set', id, key, unit, n }); saveSoon(); }
+function sendOut() { if (node && !bypassAll) node.port.postMessage({ t: 'out', out: S.patch.out }); save(); }
+let noiseBuf = null, micStream = null;
+function disconnectSrc() { try { if (curSrc && curSrc !== mediaSrc) { curSrc.stop && curSrc.stop(); } curSrc && curSrc.disconnect(); } catch (e) {} curSrc = null; }
+async function connectSource(kind) {
+  srcKind = kind; document.querySelectorAll('[data-src]').forEach(b => b.classList.toggle('on', b.dataset.src === kind)); $('audiusBox').style.display = kind === 'audius' ? '' : 'none';
+  if (!ctx) return; disconnectSrc(); if (kind !== 'audius' && kind !== 'file' && audio) audio.pause();
+  if (kind === 'audius' || kind === 'file') { mediaSrc.connect(inGain); curSrc = mediaSrc; }
+  if (kind === 'noise') { if (!noiseBuf) { const n = ctx.sampleRate * 8; noiseBuf = ctx.createBuffer(2, n, ctx.sampleRate); for (let ch = 0; ch < 2; ch++) { const d = noiseBuf.getChannelData(ch); let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0; const r = D.mulberry(ch + 7);
+      for (let i = 0; i < n; i++) { const w = r() * 2 - 1; b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852; b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898; d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.06; b6 = w * 0.115926; } } }
+    const s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true; s.connect(inGain); s.start(); curSrc = s; }
+  if (kind === 'mic') { try { if (!micStream) micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); const s = ctx.createMediaStreamSource(micStream); s.connect(inGain); curSrc = s; status('Mic live. Keep the volume low if speakers are near the mic.'); } catch (e) { status('Mic unavailable: ' + e.message, true); } }
+  if (kind === 'file') $('file').click();
+}
+$('file').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; await ensureAudio(); audio.src = URL.createObjectURL(f); try { await audio.play(); $('playBtn').textContent = 'Pause'; status('Playing ' + f.name); } catch (err) { status(err.message, true); } });
+document.querySelectorAll('[data-src]').forEach(b => b.addEventListener('click', async () => { await ensureAudio(); connectSource(b.dataset.src); }));
+$('go').addEventListener('click', ensureAudio);
+$('ab').addEventListener('click', () => { bypassAll = !bypassAll; $('ab').textContent = bypassAll ? 'Processing off' : 'Processing on'; $('ab').classList.toggle('on', !bypassAll); if (node) node.port.postMessage({ t: 'patch', patch: engineView() }); });
+$('ab').classList.add('on');
+let fine = true; $('stepBtn').addEventListener('click', () => { fine = !fine; $('stepBtn').textContent = 'Step: ' + (fine ? 'fine' : 'coarse'); });
+function status(t, warn) { $('status').textContent = t; $('status').className = 'status' + (warn ? ' warn' : ''); }
+
+async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }
+$('find').addEventListener('click', async () => { const q = $('q').value.trim(); status('Loading…');
+  try { let list; if (/^https?:\/\//.test(q)) { const d = (await getJSON(`${API}/resolve?url=${encodeURIComponent(q)}&app_name=${APP}`)).data; list = d ? [d] : []; }
+    else if (q) list = (await getJSON(`${API}/tracks/search?query=${encodeURIComponent(q)}&limit=30&app_name=${APP}`)).data; else list = (await getJSON(`${API}/tracks/trending?limit=30&app_name=${APP}`)).data;
+    tracks = (list || []).filter(t => t && t.id && t.is_streamable !== false && !t.stream_conditions); const box = $('tracks'); box.innerHTML = '';
+    tracks.forEach(t => { const b = document.createElement('button'); b.type = 'button'; b.innerHTML = `${esc(t.title)}<br><small>${esc(t.user && t.user.name)}</small>`; b.addEventListener('click', () => startTrack(t)); box.appendChild(b); });
+    status(tracks.length ? 'Tap a track.' : 'No playable tracks found.', !tracks.length); } catch (e) { status('Audius did not answer: ' + e.message, true); } });
+async function startTrack(t) { if (!(await ensureAudio())) return; if (srcKind !== 'audius') connectSource('audius'); audio.src = `${API}/tracks/${t.id}/stream?app_name=${APP}`;
+  try { await audio.play(); $('playBtn').textContent = 'Pause'; status('Playing: ' + t.title); } catch (e) { status('Playback failed: ' + e.message, true); } }
+$('playBtn').addEventListener('click', async () => { if (!audio || !audio.src) { status('Pick a track first.', true); return; } await ensureAudio(); if (!audio.paused) { audio.pause(); $('playBtn').textContent = 'Play'; } else { await audio.play(); $('playBtn').textContent = 'Pause'; } });
+
+// ---------------- stepper control (tap / hold, never drag) ----------------
+function repeatBtn(btn, fn) { let t1 = 0, t2 = 0, fired = false; const stop = () => { clearTimeout(t1); clearInterval(t2); };
+  btn.addEventListener('pointerdown', () => { fired = false; stop(); t1 = setTimeout(() => { fired = true; t2 = setInterval(fn, 70); }, 450); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => btn.addEventListener(ev, stop));
+  btn.addEventListener('click', () => { if (!fired) fn(); fired = false; }); }
+function makeRow(label, d, getN, setN, opts = {}) {
+  const r = document.createElement('div'); r.className = 'row';
+  r.innerHTML = `<span class="lab">${esc(label)}</span><button type="button" aria-label="${esc(label)} down">−</button><span class="val"><span></span><i></i></span><button type="button" aria-label="${esc(label)} up">+</button><button type="button" class="lock" aria-label="lock">L</button>`;
+  const [dn, , up, lk] = [r.children[1], r.children[2], r.children[3], r.children[4]]; const val = r.children[2];
+  const show = () => { const n = getN(); val.firstChild.textContent = fmt(d, nToV(d, n)); val.lastChild.style.width = (n * 100) + '%'; };
+  const step = s => { if (d.map === 'bool') { setN(getN() >= 0.5 ? 0 : 1); show(); return; } let n = getN(); const st = d.map === 'int' ? 1 / (d.max - d.min) : (fine ? 0.01 : 0.05); n = Math.min(1, Math.max(0, Math.round((n + s * st) * 1e4) / 1e4)); setN(n); show(); };
+  if (d.map === 'bool') { dn.style.visibility = 'hidden'; up.textContent = 'Flip'; up.style.gridColumn = 'span 1'; }
+  repeatBtn(dn, () => step(-1)); repeatBtn(up, () => step(1));
+  val.addEventListener('click', () => { if (d.map === 'bool') { step(1); return; } const cur = nToV(d, getN()); const s = prompt(`${label} (${d.u || ''}) — range ${fmt(d, nToV(d, 0))} to ${fmt(d, nToV(d, 1))}`, isFinite(cur) ? (d.u === '%' ? Math.round(cur * 100) : +cur.toPrecision(5)) : '');
+    if (s === null || s.trim() === '') return; let v = parseFloat(s); if (!isFinite(v)) { if (/inf/i.test(s)) v = s.includes('-') || s.includes('−') ? -Infinity : Infinity; else return; } if (d.u === '%') v /= 100; setN(D.unmapV(d, v === Infinity ? d.max : v)); show(); });
+  if (opts.lockKey) { const on = () => lk.classList.toggle('on', !!S.locks[opts.lockKey]); on(); lk.addEventListener('click', () => { S.locks[opts.lockKey] = !S.locks[opts.lockKey]; on(); save(); }); } else lk.style.visibility = 'hidden';
+  r.show = show; show(); if (opts.modKey) r.dataset.mod = opts.modKey; return r; }
+
+// ---------------- rack rendering ----------------
+const rows = {}; // id -> array of rows (for refresh)
+function render() { renderRack(); renderMods(); renderOut(); }
+function addBar() {
+  const a = $('addProc'); a.innerHTML = ''; ['band', 'time', 'pitch', 'comb', 'gen', 'gain', 'play', 'viz'].forEach(t => { const b = document.createElement('button'); b.className = 'small'; b.textContent = '+ ' + NAMES[t];
+    b.addEventListener('click', () => { const p = newProc(t, DEF[t].max ? [unitDefaults(t)] : []); S.patch.procs.push(p); sendPatch(); render(); }); a.appendChild(b); });
+  const m = $('addMod'); m.innerHTML = ''; ['agitation', 'control', 'peak'].forEach(t => { const b = document.createElement('button'); b.className = 'small'; b.textContent = '+ ' + NAMES[t];
+    b.addEventListener('click', () => { S.patch.mods.push(newMod(t)); sendPatch(); render(); }); m.appendChild(b); }); }
+function laneLabel(c) { return (c & 1 ? 'R' : 'L') + ((c >> 1) + 1); }
+function renderRack() { const rack = $('rack'); rack.innerHTML = '';
+  S.patch.procs.forEach((p, idx) => { const d = DEF[p.type]; const card = document.createElement('div'); card.className = 'card' + (S.collapsed[p.id] ? ' collapsed' : ''); rows[p.id] = [];
+    const hd = document.createElement('div'); hd.className = 'hd';
+    hd.innerHTML = `<span class="name">${NAMES[p.type]}<small>${d.max ? p.units.length + '/' + d.max : ''}</small></span>`;
+    const mk = (t, fn, cls) => { const b = document.createElement('button'); b.className = 'small' + (cls ? ' ' + cls : ''); b.textContent = t; b.addEventListener('click', fn); hd.appendChild(b); return b; };
+    const bp = mk(p.bypass ? 'Off' : 'On', () => { p.bypass = !p.bypass; sendPatch(); render(); }, p.bypass ? '' : 'on');
+    mk('↑', () => { if (idx > 0) { [S.patch.procs[idx - 1], S.patch.procs[idx]] = [S.patch.procs[idx], S.patch.procs[idx - 1]]; sendPatch(); render(); } }).disabled = idx === 0;
+    mk('↓', () => { if (idx < S.patch.procs.length - 1) { [S.patch.procs[idx + 1], S.patch.procs[idx]] = [S.patch.procs[idx], S.patch.procs[idx + 1]]; sendPatch(); render(); } }).disabled = idx === S.patch.procs.length - 1;
+    mk(S.collapsed[p.id] ? 'Show' : 'Hide', () => { S.collapsed[p.id] = !S.collapsed[p.id]; render(); });
+    mk('×', () => { if (!confirm('Remove ' + NAMES[p.type] + '?')) return; S.patch.procs.splice(idx, 1); S.patch.wires = S.patch.wires.filter(w => w.dst !== p.id); sendPatch(); render(); });
+    card.appendChild(hd); const bd = document.createElement('div'); bd.className = 'bd'; card.appendChild(bd);
+    if (p.type === 'viz') { const cv = document.createElement('canvas'); cv.className = 'viz'; cv.dataset.viz = p.id; bd.appendChild(cv); const sp = document.createElement('canvas'); sp.className = 'viz'; sp.dataset.spec = '1'; sp.style.marginTop = '6px'; bd.appendChild(sp); }
+    if (d.max) { // cursor area
+      const cv = document.createElement('canvas'); cv.className = 'xy'; cv.dataset.xy = p.id; bd.appendChild(cv);
+      cv.addEventListener('click', e => { const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = 1 - (e.clientY - r.top) / r.height, ax = AXES[p.type];
+        let best = -1, bd2 = 0.0036; p.units.forEach((u, i) => { const dx = u[ax[0]] - x, dy = u[ax[1]] - y; const q = dx * dx + dy * dy; if (q < bd2) { bd2 = q; best = i; } });
+        if (best >= 0) { S.sel[p.id] = best; renderRack(); return; }
+        if (p.units.length >= d.max) { status(NAMES[p.type] + ' is full (' + d.max + ').', true); return; }
+        const u = unitDefaults(p.type); u[ax[0]] = Math.round(x * 1000) / 1000; u[ax[1]] = Math.round(y * 1000) / 1000; p.units.push(u); S.sel[p.id] = p.units.length - 1; sendPatch(); renderRack(); });
+      const sel = S.sel[p.id]; const tools = document.createElement('div'); tools.className = 'flex'; tools.style.margin = '6px 0';
+      const btn = (t, fn) => { const b = document.createElement('button'); b.className = 'small'; b.textContent = t; b.addEventListener('click', fn); tools.appendChild(b); return b; };
+      btn('◀ unit', () => { if (!p.units.length) return; S.sel[p.id] = ((sel ?? 0) - 1 + p.units.length) % p.units.length; renderRack(); });
+      const lab = document.createElement('span'); lab.className = 'status'; lab.style.margin = '0 4px'; lab.textContent = p.units.length ? `unit ${(sel ?? 0) + 1} of ${p.units.length}` : 'tap the area to add a unit'; tools.appendChild(lab);
+      btn('unit ▶', () => { if (!p.units.length) return; S.sel[p.id] = ((sel ?? 0) + 1) % p.units.length; renderRack(); });
+      btn('+ unit', () => { if (p.units.length >= d.max) return; const u = unitDefaults(p.type); const ax = AXES[p.type]; u[ax[0]] = Math.random(); p.units.push(u); S.sel[p.id] = p.units.length - 1; sendPatch(); renderRack(); });
+      btn('− unit', () => { if (!p.units.length) return; const i = Math.min(sel ?? 0, p.units.length - 1); p.units.splice(i, 1); S.sel[p.id] = Math.max(0, i - 1); sendPatch(); renderRack(); });
+      if (['band', 'gen', 'comb', 'pitch', 'play'].includes(p.type)) btn('Quantize', () => { quantize(p); sendPatch(); renderRack(); });
+      if (['time', 'pitch', 'comb'].includes(p.type)) btn('Clear', () => node && node.port.postMessage({ t: 'clear', id: p.id }));
+      bd.appendChild(tools);
+      if (p.units.length) { const i = Math.min(sel ?? 0, p.units.length - 1); for (const k in d.unit) { const r = makeRow(k[0].toUpperCase() + k.slice(1), d.unit[k], () => p.units[i][k] ?? d.unit[k].def, n => { p.units[i][k] = n; sendSet(p.id, k, i, n); }, { lockKey: p.id + '|' + k + '|u', modKey: p.id + '|' + k + '|1' }); bd.appendChild(r); rows[p.id].push(r); } }
+    }
+    if (p.type === 'play') { const f = document.createElement('div'); f.className = 'flex'; f.style.margin = '6px 0'; const rb = document.createElement('button'); rb.className = 'small'; rb.textContent = 'Record input'; rb.dataset.rec = p.id;
+      rb.addEventListener('click', () => { const on = rb.textContent.startsWith('Record'); node && node.port.postMessage({ t: 'rec', id: p.id, on }); rb.textContent = on ? 'Stop recording' : 'Record input'; rb.classList.toggle('on', on); });
+      const st = document.createElement('span'); st.className = 'status'; st.dataset.playlen = p.id; st.textContent = '0.0 s recorded (max 60)'; f.append(rb, st); bd.appendChild(f); }
+    if (Object.keys(d.glob).length) { const s = document.createElement('div'); s.className = 'sect'; s.textContent = 'Global'; bd.appendChild(s);
+      for (const k in d.glob) { const r = makeRow(LABEL[k] || (k[0].toUpperCase() + k.slice(1)), d.glob[k], () => p.g[k] ?? d.glob[k].def, n => { p.g[k] = n; sendSet(p.id, k, -1, n); }, { lockKey: p.id + '|' + k + '|g', modKey: p.id + '|' + k + '|0' }); bd.appendChild(r); rows[p.id].push(r); } }
+    // lanes this processor acts on (Iris addition)
+    if (S.patch.lanes > 2 || p.lanes !== 255) { const s = document.createElement('div'); s.className = 'sect'; s.textContent = 'Acts on lanes'; bd.appendChild(s); const f = document.createElement('div'); f.className = 'flex lanechk';
+      for (let c = 0; c < S.patch.lanes; c++) { const b = document.createElement('button'); b.className = 'small' + ((p.lanes >> c) & 1 ? ' on' : ''); b.textContent = laneLabel(c);
+        b.addEventListener('click', () => { let m = p.lanes ^ (1 << c); if (!(m & ((1 << S.patch.lanes) - 1))) return; p.lanes = m; sendPatch(); renderRack(); }); f.appendChild(b); }
+      if (p.type === 'band') { const b = document.createElement('button'); b.className = 'small' + (p.flags.pairs ? ' on' : ''); b.textContent = 'Bands to L/R pairs'; b.addEventListener('click', () => { p.flags.pairs = p.flags.pairs ? 0 : 1; sendPatch(); renderRack(); }); f.appendChild(b); }
+      bd.appendChild(f); }
+    if (p.type !== 'viz') bd.appendChild(snapRow(p));
+    rack.appendChild(card); }); }
+function quantize(p) { for (const u of p.units) { if (p.type === 'pitch' || p.type === 'play') { const d = DEF[p.type].unit.pitch; const v = D.mapN(d, u.pitch); if (!(d.ninf && u.pitch <= 0)) u.pitch = D.unmapV(d, Math.round(v)); }
+  else { const d = DEF[p.type].unit.pitch, v = D.mapN(d, u.pitch); u.pitch = D.unmapV(d, 440 * Math.pow(2, Math.round(12 * Math.log2(v / 440)) / 12)); } } }
+
+// ---------------- snapshots, morph, randomizer ----------------
+let saveMode = {};
+function snapRow(p) { const box = document.createElement('div'); box.className = 'snaps'; const sn = S.snaps[p.id] || (S.snaps[p.id] = Array(8).fill(null));
+  for (let i = 0; i < 8; i++) { const b = document.createElement('button'); b.textContent = i + 1; b.className = (sn[i] ? 'has' : '') + (p.cur === i ? ' cur' : '');
+    b.addEventListener('click', () => { if (saveMode[p.id]) { sn[i] = takeSnap(p); saveMode[p.id] = false; p.cur = i; save(); renderRack(); return; } if (sn[i]) { p.cur = i; recall(p, sn[i]); renderRack(); } }); box.appendChild(b); }
+  const sv = document.createElement('button'); sv.className = 'small' + (saveMode[p.id] ? ' acc' : ''); sv.textContent = saveMode[p.id] ? 'Tap slot' : 'Save'; sv.addEventListener('click', () => { saveMode[p.id] = !saveMode[p.id]; renderRack(); });
+  const dc = document.createElement('button'); dc.className = 'small'; dc.textContent = 'Dice'; dc.addEventListener('click', () => randomize([p])); box.append(sv, dc); return box; }
+function locked(p, k, scope) { return !!S.locks[p.id + '|' + k + '|' + scope]; }
+function takeSnap(p) { const s = { g: {}, units: p.units.map(u => Object.assign({}, u)) }; for (const k in p.g) if (!locked(p, k, 'g')) s.g[k] = p.g[k];
+  s.units.forEach(u => { for (const k in u) if (locked(p, k, 'u')) delete u[k]; }); return s; }
+let morphs = [];
+function recall(p, s) { // unit count follows the snapshot; values morph per parameter
+  const tgtUnits = s.units.length; if (DEF[p.type].max && tgtUnits !== p.units.length) { while (p.units.length > tgtUnits) p.units.pop(); while (p.units.length < tgtUnits) p.units.push(Object.assign(unitDefaults(p.type), s.units[p.units.length])); sendPatch(); }
+  const targets = []; for (const k in s.g) if (!locked(p, k, 'g')) targets.push([p, k, -1, s.g[k]]);
+  s.units.forEach((u, i) => { for (const k in u) if (DEF[p.type].unit[k] && !locked(p, k, 'u')) targets.push([p, k, i, u[k]]); });
+  const seen = new Set(); for (const u of p.units) { if (u.uid === undefined || seen.has(u.uid)) u.uid = S.uid++; seen.add(u.uid); } startMorph(targets); }
+function startMorph(targets) { const T = S.morph * 1000, t0 = performance.now(); const items = targets.map(([p, k, i, to]) => ({ p, k, i, to, from: i < 0 ? (p.g[k] ?? DEF[p.type].glob[k].def) : (p.units[i][k] ?? DEF[p.type].unit[k].def), isB: (i < 0 ? DEF[p.type].glob[k] : DEF[p.type].unit[k]).map === 'bool' }));
+  const keys = new Set(items.map(x => x.p.id + x.k + x.i)); morphs = morphs.filter(m => { m.items = m.items.filter(x => !keys.has(x.p.id + x.k + x.i)); return m.items.length; }); morphs.push({ items, t0, T }); if (!morphTimer) morphTimer = setInterval(morphTick, 33); }
+let morphTimer = 0;
+function morphTick() { const now = performance.now();
+  for (const m of morphs) { const u = m.T <= 0 ? 1 : Math.min(1, (now - m.t0) / m.T); for (const x of m.items) { const v = x.isB ? (u >= 0.5 ? x.to : x.from) : x.from + (x.to - x.from) * u; if (x.i < 0) x.p.g[x.k] = v; else if (x.p.units[x.i]) x.p.units[x.i][x.k] = v; else continue; sendSet(x.p.id, x.k, x.i, v); } m.done = u >= 1; }
+  morphs = morphs.filter(m => !m.done); refreshRows(); if (!morphs.length) { clearInterval(morphTimer); morphTimer = 0; save(); } }
+function randomize(list) { const targets = []; const a = S.ramt;
+  for (const p of list) { const d = DEF[p.type] || DEF[p.type]; for (const k in d.glob) { if (locked(p, k, 'g') || k === 'running' || k === 'trigger') continue; const cur = p.g[k] ?? d.glob[k].def; let to = cur + a * (Math.random() - cur); if (RAND_CAP[k]) to = Math.min(to, RAND_CAP[k]); targets.push([p, k, -1, d.glob[k].map === 'bool' ? (Math.random() < a * 0.5 ? 1 - Math.round(cur) : cur) : to]); }
+    (p.units || []).forEach((u, i) => { for (const k in d.unit) { if (locked(p, k, 'u') || d.unit[k].map === 'bool') continue; const cur = u[k] ?? d.unit[k].def; targets.push([p, k, i, cur + a * (Math.random() - cur)]); } }); }
+  startMorph(targets); }
+function refreshRows() { for (const id in rows) rows[id].forEach(r => r.show()); }
+
+// ---------------- modulators ----------------
+function paramList(target) { const t = byId(target); if (!t) return []; const d = DEF[t.type], out = [];
+  for (const k in d.glob) out.push({ key: k, unit: false, label: (LABEL[k] || k) + (d.glob[k].inst ? ' (per unit)' : '') });
+  for (const k in (d.unit || {})) out.push({ key: k, unit: true, label: 'each unit: ' + k }); return out; }
+function wouldCycle(src, dst) { // modulator src -> modulator dst creates a loop if dst already reaches src
+  const reach = new Set([dst]); let grew = true; while (grew) { grew = false; for (const w of S.patch.wires) if (reach.has(w.src) && !reach.has(w.dst) && S.patch.mods.find(m => m.id === w.dst)) { reach.add(w.dst); grew = true; } } return reach.has(src) || src === dst; }
+function renderMods() { const box = $('modRack'); box.innerHTML = '';
+  S.patch.mods.forEach((m, idx) => { const d = DEF[m.type]; const card = document.createElement('div'); card.className = 'card' + (S.collapsed[m.id] ? ' collapsed' : ''); rows[m.id] = [];
+    const hd = document.createElement('div'); hd.className = 'hd'; hd.innerHTML = `<span class="name">${NAMES[m.type]}<small>${m.id}</small></span>`;
+    const mk = (t, fn, cls) => { const b = document.createElement('button'); b.className = 'small' + (cls ? ' ' + cls : ''); b.textContent = t; b.addEventListener('click', fn); hd.appendChild(b); return b; };
+    mk(m.polyadic !== false ? 'Polyadic' : 'Unison', () => { m.polyadic = m.polyadic === false; sendPatch(); renderMods(); }, m.polyadic !== false ? 'on' : '');
+    if (m.type === 'peak') { const set = v => node && node.port.postMessage({ t: 'trig', id: m.id, down: v });
+      const f = document.createElement('button'); f.className = 'small acc'; f.textContent = 'Fire'; f.addEventListener('click', () => { if (m.held) return; set(true); setTimeout(() => set(false), 80); }); hd.appendChild(f);
+      const h = document.createElement('button'); h.className = 'small' + (m.held ? ' on' : ''); h.textContent = 'Hold'; h.addEventListener('click', () => { m.held = !m.held; set(!!m.held); renderMods(); }); hd.appendChild(h); }
+    mk(S.collapsed[m.id] ? 'Show' : 'Hide', () => { S.collapsed[m.id] = !S.collapsed[m.id]; renderMods(); });
+    mk('×', () => { if (!confirm('Remove modulator?')) return; S.patch.mods.splice(idx, 1); S.patch.wires = S.patch.wires.filter(w => w.src !== m.id && w.dst !== m.id); sendPatch(); render(); });
+    card.appendChild(hd); const bd = document.createElement('div'); bd.className = 'bd'; card.appendChild(bd);
+    for (const k in d.glob) { if (k === 'trigger') continue; const r = makeRow(LABEL[k] || (k[0].toUpperCase() + k.slice(1)), d.glob[k], () => m.g[k] ?? d.glob[k].def, n => { m.g[k] = n; sendSet(m.id, k, -1, n); }, { lockKey: m.id + '|' + k + '|g', modKey: m.id + '|' + k + '|0' }); bd.appendChild(r); rows[m.id].push(r); }
+    const s = document.createElement('div'); s.className = 'sect'; s.textContent = 'Wires'; bd.appendChild(s);
+    S.patch.wires.filter(w => w.src === m.id).forEach(w => { const t = byId(w.dst); const row = document.createElement('div'); row.className = 'wire';
+      row.innerHTML = `<span>→ ${esc(t ? NAMES[t.type] + ' ' + (t.id) : '?')} · ${esc(w.unit ? 'each unit ' + w.key : (LABEL[w.key] || w.key))}</span><button type="button">−</button><span class="val">${Math.round(w.depth * 100)}%</span><button type="button">+</button><button type="button">×</button>`;
+      const [ , dn, v, up, x] = row.children; const upd = () => { v.textContent = Math.round(w.depth * 100) + '%'; };
+      repeatBtn(dn, () => { w.depth = Math.max(-2, Math.round((w.depth - (fine ? 0.01 : 0.05)) * 100) / 100); upd(); sendPatchSoon(); }); repeatBtn(up, () => { w.depth = Math.min(2, Math.round((w.depth + (fine ? 0.01 : 0.05)) * 100) / 100); upd(); sendPatchSoon(); });
+      x.addEventListener('click', () => { S.patch.wires = S.patch.wires.filter(q => q !== w); sendPatch(); renderMods(); }); bd.appendChild(row); });
+    // add-wire picker (native selects; no dragging)
+    const f = document.createElement('div'); f.className = 'flex'; f.style.marginTop = '6px'; const st = document.createElement('select'), sp = document.createElement('select'), go = document.createElement('button'); go.className = 'small'; go.textContent = 'Add wire';
+    st.innerHTML = '<option value="">Target…</option>' + S.patch.procs.filter(p => p.type !== 'viz').map(p => `<option value="${p.id}">${NAMES[p.type]} ${p.id}</option>`).join('') + S.patch.mods.filter(o => o.id !== m.id && !wouldCycle(m.id, o.id)).map(o => `<option value="${o.id}">${NAMES[o.type]} ${o.id}</option>`).join('');
+    const fill = () => { sp.innerHTML = paramList(st.value).map((q, i) => `<option value="${i}">${esc(q.label)}</option>`).join(''); }; st.addEventListener('change', fill);
+    go.addEventListener('click', () => { if (!st.value) return; const q = paramList(st.value)[+sp.value]; if (!q) return; S.patch.wires.push({ id: nid('w'), src: m.id, dst: st.value, key: q.key, unit: q.unit, depth: 0.5 }); sendPatch(); renderMods(); });
+    f.append(st, sp, go); bd.appendChild(f); box.appendChild(card); }); }
+let patchTimer = 0; function sendPatchSoon() { clearTimeout(patchTimer); patchTimer = setTimeout(sendPatch, 120); }
+
+// ---------------- output / patch panel ----------------
+const OUTD = { xover: { min: 40, max: 250, def: 0.5, map: 'log', u: 'Hz' }, gain: { min: -24, max: 12, def: 2 / 3, map: 'lin', u: 'dB' }, morph: { min: 0, max: 300, def: 0.1, map: 'sq', u: 's' }, ramt: { min: 0, max: 1, def: 0.3, map: 'lin', u: '%' }, pan: { min: -1, max: 1, def: 0.5, map: 'lin', u: '' }, lev: { min: -60, max: 6, def: 60 / 66, map: 'db', u: 'dB' } };
+function renderOut() { const b = $('outBody'); b.innerHTML = ''; const o = S.patch.out;
+  const sect = t => { const s = document.createElement('div'); s.className = 'sect'; s.textContent = t; b.appendChild(s); };
+  const flex = () => { const f = document.createElement('div'); f.className = 'flex'; b.appendChild(f); return f; };
+  const btn = (f, t, fn, on) => { const x = document.createElement('button'); x.className = 'small' + (on ? ' on' : ''); x.textContent = t; x.addEventListener('click', fn); f.appendChild(x); return x; };
+  sect('Lanes'); let f = flex(); [2, 4, 8].forEach(n => btn(f, n + ' lanes', () => { S.patch.lanes = n; o.pan = []; o.lev = []; S.patch.procs.forEach(p => p.lanes = 255); sendPatch(); render(); }, S.patch.lanes === n));
+  sect('Bass and safety'); f = flex(); btn(f, 'Bass mono below crossover', () => { o.guard = o.guard ? 0 : 1; sendOut(); renderOut(); }, !!o.guard); btn(f, 'Limiter −1 dBFS', () => { o.limit = o.limit ? 0 : 1; sendOut(); renderOut(); }, !!o.limit);
+  b.appendChild(makeRow('Crossover', OUTD.xover, () => D.unmapV(OUTD.xover, o.xover), n => { o.xover = Math.round(D.mapN(OUTD.xover, n)); sendOut(); }));
+  b.appendChild(makeRow('Output gain', OUTD.gain, () => D.unmapV(OUTD.gain, o.gain), n => { o.gain = Math.round(D.mapN(OUTD.gain, n) * 10) / 10; sendOut(); }));
+  sect('Lane placement in stereo'); f = flex();
+  const C = S.patch.lanes, setPan = arr => { o.pan = arr; sendOut(); renderOut(); };
+  btn(f, 'Home', () => setPan([])); btn(f, 'Spread', () => setPan(Array.from({ length: C }, (_, c) => { const k = c >> 1, K = C / 2; const pos = K === 1 ? 1 : 0.35 + 0.65 * k / (K - 1); return (c & 1 ? 1 : -1) * pos; })));
+  btn(f, 'Crossed', () => setPan(Array.from({ length: C }, (_, c) => { const k = c >> 1; return ((c & 1) ^ (k & 1) ? 1 : -1) * (k === 0 ? 0.8 : 1); })));
+  for (let c = 0; c < C; c++) { b.appendChild(makeRow('Lane ' + laneLabel(c) + ' pan', OUTD.pan, () => D.unmapV(OUTD.pan, o.pan[c] === undefined ? (c & 1 ? 1 : -1) : o.pan[c]), n => { for (let k = 0; k < C; k++) if (o.pan[k] === undefined) o.pan[k] = (k & 1 ? 1 : -1); o.pan[c] = Math.round(D.mapN(OUTD.pan, n) * 100) / 100; sendOut(); }));
+    b.appendChild(makeRow('Lane ' + laneLabel(c) + ' level', OUTD.lev, () => D.unmapV(OUTD.lev, o.lev[c] === undefined ? 0 : 20 * Math.log10(Math.max(1e-6, o.lev[c]))), n => { const v = D.mapN(OUTD.lev, n); o.lev[c] = v === -Infinity ? 0 : Math.pow(10, v / 20); sendOut(); })); }
+  const sc = document.createElement('canvas'); sc.className = 'viz'; sc.dataset.spec = 'out'; sc.style.marginTop = '8px'; b.appendChild(sc);
+  sect('Morph and randomize'); b.appendChild(makeRow('Morph time', OUTD.morph, () => D.unmapV(OUTD.morph, S.morph), n => { S.morph = D.mapN(OUTD.morph, n); save(); }));
+  b.appendChild(makeRow('Random amount', OUTD.ramt, () => S.ramt, n => { S.ramt = n; save(); }));
+  f = flex(); btn(f, 'Randomize whole patch', () => randomize([...S.patch.procs.filter(p => p.type !== 'viz'), ...S.patch.mods])); btn(f, 'New seed', () => { S.patch.seed = (Math.random() * 1e9) | 0; sendPatch(); renderOut(); });
+  const sd = document.createElement('span'); sd.className = 'status'; sd.textContent = 'seed ' + S.patch.seed; f.appendChild(sd);
+  sect('Patches'); f = flex(); const sel = document.createElement('select'); sel.innerHTML = '<option value="">Factory patch…</option>' + Object.keys(FACTORY).map(k => `<option>${esc(k)}</option>`).join(''); f.appendChild(sel);
+  btn(f, 'Load', () => { if (sel.value && confirm('Replace the current patch?')) adopt(FACTORY[sel.value]()); });
+  f = flex(); for (let i = 1; i <= 4; i++) { btn(f, 'Save ' + i, () => { try { localStorage.setItem('atelier-iris-slot' + i, JSON.stringify(S)); status('Saved to slot ' + i); } catch (e) { status('Could not save: ' + e.message, true); } });
+    btn(f, 'Load ' + i, () => { try { const t = localStorage.getItem('atelier-iris-slot' + i); if (!t) { status('Slot ' + i + ' is empty.', true); return; } adopt(JSON.parse(t)); } catch (e) { status('Could not load: ' + e.message, true); } }); }
+  f = flex(); const ta = document.createElement('textarea'); ta.style.display = 'none';
+  btn(f, 'Export', () => { ta.style.display = ''; ta.value = JSON.stringify(S); ta.select(); }); btn(f, 'Import', () => { if (ta.style.display === 'none') { ta.style.display = ''; ta.value = ''; ta.placeholder = 'Paste patch text, then tap Import again'; return; } try { adopt(JSON.parse(ta.value)); status('Patch imported.'); } catch (e) { status('That text is not a patch.', true); } });
+  btn(f, 'New empty', () => { if (confirm('Start an empty patch?')) adopt(freshState()); }); b.appendChild(ta); }
+
+// ---------------- drawing ----------------
+function onTele(t) { tele = t; $('lat').textContent = (t.lat / (ctx ? ctx.sampleRate : 48000) * 1000).toFixed(1) + ' ms' + (t.lim < 0.98 ? ' · limiting' : '');
+  $('outMeter').style.width = Math.min(100, t.pk / 0.891 * 100) + '%'; $('outMeter').style.background = t.pk > 0.88 ? 'var(--warn)' : 'var(--acc2)';
+  for (const id in t.play) { const el = document.querySelector(`[data-playlen="${id}"]`); if (el) el.textContent = t.play[id].len.toFixed(1) + ' s recorded (max 60)' + (t.play[id].rec ? ' · recording' : ''); } }
+function sizeCanvas(cv) { const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1; if (cv.width !== Math.round(r.width * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); } const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); return [g, r.width, r.height]; }
+function effN(p, key, unitIdx, base) { // nominal + live modulation, as the engine computes it
+  if (!tele) return base; let s = 0; for (const w of S.patch.wires) { if (w.dst !== p.id || w.key !== key || !!w.unit !== (unitIdx >= 0)) continue; const v = tele.mods[w.id]; if (!v) continue; const m = byId(w.src); s += w.depth * (v[Math.min(Math.max(unitIdx, 0), v.length - 1)] || 0) * (DEF[m.type].bip ? 0.5 : 1); }
+  return Math.min(1, Math.max(0, base + s)); }
+const LANEC = ['#d9b45f', '#6fa3c7', '#c97a5a', '#7fbf8a', '#b58ad1', '#d1d17a', '#5fc4c0', '#d17aa8'];
+function draw() {
+  document.querySelectorAll('canvas[data-xy]').forEach(cv => { const p = byId(cv.dataset.xy); if (!p) return; const [g, W, H] = sizeCanvas(cv); g.clearRect(0, 0, W, H); const ax = AXES[p.type], d = DEF[p.type];
+    g.strokeStyle = '#1d2128'; g.lineWidth = 1; for (let i = 1; i < 8; i++) { g.beginPath(); g.moveTo(i * W / 8, 0); g.lineTo(i * W / 8, H); g.stroke(); } for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(0, i * H / 4); g.lineTo(W, i * H / 4); g.stroke(); }
+    g.fillStyle = '#5c5a56'; g.font = '11px -apple-system, sans-serif'; g.fillText(ax[0] + ' →', 6, H - 6); g.fillText('↑ ' + ax[1], 6, 14);
+    const A = D.assign(p.units.length, Math.max(1, countBits(p.lanes, S.patch.lanes)), p.type === 'band' && p.flags.pairs);
+    p.units.forEach((u, i) => { const x0 = u[ax[0]] ?? d.unit[ax[0]].def, y0 = u[ax[1]] ?? d.unit[ax[1]].def; const x = effN(p, ax[0], i, x0), y = effN(p, ax[1], i, y0); const z = ax[2] ? (u[ax[2]] ?? d.unit[ax[2]].def) : 0.5;
+      const lane = A[i] ? A[i].indexOf(1) : 0; const col = A[i] && A[i].every(v => v) ? '#e6e3dc' : LANEC[Math.max(0, lane) % 8];
+      g.globalAlpha = 0.18; g.fillStyle = col; g.beginPath(); g.arc(x * W, (1 - y) * H, 6 + z * 18, 0, 7); g.fill(); g.globalAlpha = 1;
+      if (Math.abs(x - x0) + Math.abs(y - y0) > 0.002) { g.fillStyle = '#5c5a56'; g.beginPath(); g.arc(x0 * W, (1 - y0) * H, 3, 0, 7); g.fill(); }
+      g.fillStyle = col; g.beginPath(); g.arc(x * W, (1 - y) * H, S.sel[p.id] === i ? 7 : 5, 0, 7); g.fill(); if (S.sel[p.id] === i) { g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.stroke(); } }); });
+  document.querySelectorAll('canvas[data-viz]').forEach(cv => { const [g, W, H] = sizeCanvas(cv); g.clearRect(0, 0, W, H); const v = tele && tele.viz[cv.dataset.viz]; if (!v) { g.fillStyle = '#5c5a56'; g.fillText('waiting for audio', 10, 20); return; }
+    const C = v.rms.length; const bw = Math.min(26, (W * 0.35) / C);
+    for (let c = 0; c < C; c++) { const db = x => Math.max(0, 1 + 20 * Math.log10(x + 1e-9) / 60); const x = 10 + c * (bw + 4); g.fillStyle = '#1b1e24'; g.fillRect(x, 10, bw, H - 20); g.fillStyle = LANEC[c]; g.globalAlpha = 0.5; g.fillRect(x, 10 + (H - 20) * (1 - db(v.rms[c])), bw, (H - 20) * db(v.rms[c])); g.globalAlpha = 1; g.fillRect(x, 10 + (H - 20) * (1 - db(v.pk[c])), bw, 2); if (v.clip[c]) { g.fillStyle = '#d0705a'; g.fillRect(x, 4, bw, 4); } }
+    // correlation: lanes on a circle; each dot pulled toward correlated lanes, pushed from anti-correlated ones
+    const cx = W * 0.7, cy = H / 2, R = Math.min(H, W * 0.5) * 0.36; const pos = []; for (let c = 0; c < C; c++) { const a = -Math.PI / 2 + c * 2 * Math.PI / C; pos.push([cx + R * Math.cos(a), cy + R * Math.sin(a)]); }
+    g.strokeStyle = '#2a2e36'; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.stroke();
+    for (let c = 0; c < C; c++) { let dx = 0, dy = 0; for (let e = 0; e < C; e++) if (e !== c) { dx += v.rho[c][e] * (pos[e][0] - pos[c][0]) / C; dy += v.rho[c][e] * (pos[e][1] - pos[c][1]) / C; }
+      g.fillStyle = LANEC[c]; g.fillRect(pos[c][0] - 4, pos[c][1] - 4, 8, 8); g.fillStyle = '#e6e3dc'; g.beginPath(); g.arc(pos[c][0] + dx, pos[c][1] + dy, 2 + 10 * Math.min(1, v.rms[c] * 3), 0, 7); g.fill(); } });
+  document.querySelectorAll('canvas[data-spec]').forEach(cv => { const [g, W, H] = sizeCanvas(cv); g.clearRect(0, 0, W, H); if (!analyser) return; const N = analyser.frequencyBinCount, a = new Float32Array(N); analyser.getFloatFrequencyData(a); const sr = ctx.sampleRate;
+    g.strokeStyle = '#1d2128'; [100, 1000, 10000].forEach(f => { const x = Math.log(f / 20) / Math.log(1000) * W; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); });
+    g.strokeStyle = '#c9a35b'; g.beginPath(); for (let px = 0; px < W; px++) { const f = 20 * Math.pow(1000, px / W), k = Math.min(N - 1, Math.round(f / sr * 2 * N)); const y = H * (1 - (a[k] + 100) / 90); px ? g.lineTo(px, y) : g.moveTo(px, y); } g.stroke();
+    if (S.patch.out.guard) { const x = Math.log(S.patch.out.xover / 20) / Math.log(1000) * W; g.strokeStyle = '#6fa3c7'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); g.setLineDash([]); } });
+  // live modulated values on rows
+  requestAnimationFrame(draw); }
+const countBits = (m, C) => { let n = 0; for (let c = 0; c < C; c++) if ((m >> c) & 1) n++; return n; };
+
+// ---------------- factory patches ----------------
+const U = (type, o) => Object.assign(unitDefaults(type), o);
+const nv = (type, key, v, unit) => D.unmapV(unit ? DEF[type].unit[key] : DEF[type].glob[key], v);
+function base(lanes) { const s = freshState(); s.patch.lanes = lanes; s.patch.seed = 20261209; return s; }
+const FACTORY = {
+  'Bass-safe space (4 lanes)': () => { S = base(4); const p = S.patch;
+    const b = newProc('band', [U('band', { pitch: nv('band', 'pitch', 440, 1), width: nv('band', 'width', 2 * 12 * Math.log2(1800 / 440), 1) }), U('band', { pitch: nv('band', 'pitch', 20000, 1), width: nv('band', 'width', 2 * 12 * Math.log2(20000 / 1800), 1) })]); b.g.slope = nv('band', 'slope', 4);
+    b.units[0].width = nv('band', 'width', 2 * 12 * Math.log2(1800 / 20) , 1); b.units[0].pitch = nv('band', 'pitch', 20, 1);
+    const t = newProc('time', [0.31, 0.83, 9.7, 14.3].map(ms => U('time', { delay: nv('time', 'delay', ms, 1), gain: nv('time', 'gain', 0, 1) }))); t.g.mix = 1; t.g.fade = 0;
+    const ag = newMod('agitation'); ag.g.freq = nv('agitation', 'freq', 0.08); ag.g.amp = 0.06; const v = newProc('viz');
+    p.procs.push(b, t, v); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: t.id, key: 'delay', unit: true, depth: 0.5 }); p.out.pan = [-0.55, 0.55, -1, 1]; return S; },
+  'Granular air on highs (4 lanes)': () => { S = base(4); const p = S.patch;
+    const b = newProc('band', [U('band', { pitch: nv('band', 'pitch', 20, 1), width: nv('band', 'width', 2 * 12 * Math.log2(3000 / 20), 1) }), U('band', { pitch: nv('band', 'pitch', 20000, 1), width: nv('band', 'width', 2 * 12 * Math.log2(20000 / 3000), 1) })]); b.g.slope = nv('band', 'slope', 5);
+    const pt = newProc('pitch', [U('pitch', { delay: nv('pitch', 'delay', 140, 1), pitch: nv('pitch', 'pitch', 0, 1) }), U('pitch', { delay: nv('pitch', 'delay', 260, 1), pitch: nv('pitch', 'pitch', 12, 1), gain: nv('pitch', 'gain', -9, 1) })]);
+    pt.lanes = 0b1100; pt.g.feedback = 0.55; pt.g.window = nv('pitch', 'window', 90); pt.g.detect = 0.25; pt.g.rotate = 0.6; pt.g.mix = 0.45;
+    const t = newProc('time', [U('time', { delay: nv('time', 'delay', 0.001, 1) }), U('time', { delay: nv('time', 'delay', 0.6, 1) })]); t.lanes = 0b0011; t.g.mix = 1; t.g.fade = 0; t.units.forEach(u => u.gain = nv('time', 'gain', 0, 1));
+    const ag = newMod('agitation'); ag.g.freq = nv('agitation', 'freq', 0.15); ag.g.amp = 0.2;
+    p.procs.push(b, t, pt, newProc('viz')); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: pt.id, key: 'delay', unit: true, depth: 0.4 }); p.out.pan = [-0.6, 0.6, -1, 1]; return S; },
+  'Resonant halo': () => { S = base(2); const p = S.patch;
+    const c = newProc('comb', [110, 165, 220, 277.18].map(f => U('comb', { pitch: nv('comb', 'pitch', f, 1), decay: nv('comb', 'decay', 4, 1), gain: nv('comb', 'gain', -18, 1) }))); c.g.damp = 0.4; c.g.warp = 0.12; c.g.mix = 0.25; c.g.spread = 1;
+    const ag = newMod('agitation'); ag.g.freq = nv('agitation', 'freq', 0.05); ag.g.amp = 0.03;
+    p.procs.push(c, newProc('viz')); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: c.id, key: 'transpose', unit: false, depth: 1 }); return S; },
+  'Precedence lab (0.001 ms steps)': () => { S = base(2); const p = S.patch;
+    const t = newProc('time', [U('time', { delay: nv('time', 'delay', 0.001, 1), gain: nv('time', 'gain', 0, 1) }), U('time', { delay: nv('time', 'delay', 0.5, 1), gain: nv('time', 'gain', 0, 1) })]); t.g.mix = 1; t.g.fade = 0;
+    p.procs.push(t, newProc('viz')); return S; },
+  'Kick from Peak + Gen (no input needed)': () => { S = base(2); const p = S.patch;
+    const g = newProc('gen', [U('gen', { pitch: nv('gen', 'pitch', 50, 1), gain: 0 })]); g.g.mix = 1; g.g.duck = 0.5; g.g.gain = nv('gen', 'gain', -6); g.g.ratio = nv('gen', 'ratio', 1);
+    const pa = newMod('peak'), pp = newMod('peak'); for (const m of [pa, pp]) { m.g.trigger = 0; m.g.infinite = 1; m.g.slant = 0; m.g.ease = 1; m.g.time = nv('peak', 'time', 0.5); } pp.g.time = nv('peak', 'time', 0.5); pp.g.amp = 0.4; pp.g.ease = 0.75;
+    p.procs.push(g); g.g.duck = nv('gen', 'duck', 0); p.mods.push(pa, pp);
+    p.wires.push({ id: nid('w'), src: pa.id, dst: g.id, key: 'gain', unit: true, depth: 0.8 }, { id: nid('w'), src: pp.id, dst: g.id, key: 'ratio', unit: false, depth: 0.5 }); return S; },
+  'Evolving drone (multiscale agitation)': () => { S = base(4); const p = S.patch;
+    const g = newProc('gen', [55, 82.5, 110, 165, 220, 330].map(f => U('gen', { pitch: nv('gen', 'pitch', f, 1), gain: nv('gen', 'gain', -12, 1) }))); g.g.mix = 1; g.g.duck = nv('gen', 'duck', 0); g.g.triG = 0.4; g.g.sineT = 0.2;
+    const c = newProc('comb', [U('comb', { pitch: nv('comb', 'pitch', 55, 1), decay: nv('comb', 'decay', 6, 1), gain: nv('comb', 'gain', -20, 1) })]); c.g.mix = 0.3; c.g.spread = 1;
+    const slow = newMod('agitation'), mid = newMod('agitation'), fast = newMod('agitation');
+    slow.g.freq = nv('agitation', 'freq', 0.1); slow.g.amp = 0.6; mid.g.freq = nv('agitation', 'freq', 1); mid.g.amp = 0.3; fast.g.freq = nv('agitation', 'freq', 10); fast.g.amp = 0.05;
+    p.procs.push(g, c, newProc('viz')); p.mods.push(slow, mid, fast);
+    for (const m of [slow, mid, fast]) p.wires.push({ id: nid('w'), src: m.id, dst: g.id, key: 'sineT', unit: false, depth: 0.6 }, { id: nid('w'), src: m.id, dst: g.id, key: 'gain', unit: true, depth: 0.25 }); return S; },
+  'Clean start (Viz only)': () => { S = base(2); S.patch.procs.push(newProc('viz')); return S; },
+};
+
+// ---------------- persistence + boot ----------------
+let saveT = 0; function save() { try { localStorage.setItem('atelier-iris-current', JSON.stringify(S)); } catch (e) {} } function saveSoon() { clearTimeout(saveT); saveT = setTimeout(save, 400); }
+addBar();
+let booted = false; try { const t = localStorage.getItem('atelier-iris-current'); if (t) { S = freshState(); adopt(JSON.parse(t)); booted = true; } } catch (e) { booted = false; }
+if (!booted) { S = freshState(); adopt(FACTORY['Bass-safe space (4 lanes)']()); }
+connectSource('audius'); requestAnimationFrame(draw);
+</script>
+</body>
+</html>

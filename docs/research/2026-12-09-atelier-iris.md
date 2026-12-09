@@ -1,0 +1,56 @@
+# Atelier (Iris build) — research record
+
+Date: 2026-12-09. App: `apps/atelier.html` (+ `atelier-dsp.js`, `atelier-worklet.js`, tests in `atelier-test.js`).
+
+## Observed problem
+Earlier spatial processors in this repo (Pocket Spatial matrix mode) made bass muddy or broke the receiver's bass channel. The owner wants an Atelier-style modular environment for ordinary music: bass kept intact, per-frequency-region spatial and granular treatment, sub-millisecond interchannel delays, and coherent evolving modulation, playable from an iPhone via Audius.
+
+## Research question
+Which GRM Tools Atelier mechanisms can be reproduced from documentation, and which design choices keep bass and stereo integrity?
+
+## Sources (opened 2026-12-09)
+- GRM Tools Atelier developer docs: https://mqtthiqs.github.io/at-doc/ (modulation, multichannel, snapshots, all module pages).
+- GRM version history: https://grm.tools/en/download-grm-atelier
+- 4ms Tapographic Delay firmware (Puech, MIT): https://github.com/4ms/tapographic-delay
+- J. O. Smith, Physical Audio Signal Processing and Spectral Audio Signal Processing (dsprelated.com freebooks).
+- Full investigation: the "GRM Tools Atelier — Technical Investigation" report (same date).
+
+## Findings used
+- Atelier: serial processors; loop-free modulation graph; per-connection depth −200…+200 %, summed and clamped; polyadic = independent state per destination instance; fanning/folding unit→channel assignment; Spread 0–100 %.
+- Band is linear-phase FFT with additive bands; its dry path must be delayed by the FFT latency or Mix comb-filters bass.
+- Time feeds the sum of taps back through a soft clipper, with channel rotation.
+- Comb mid-loop pickup cancels even harmonics.
+
+## Contradictory / limiting evidence
+Atelier's internals (FFT size, interpolation, soft-clip curve, random distributions, update rate) are unpublished. Every such choice here is Iris's and is labelled in code, not claimed to match Atelier.
+
+## Gate result (levels 1–10, concise)
+1 observed problem: owner reports of bass damage. 2–3 foundational/current: Smith, Schroeder, WSOLA, Linkwitz–Riley crossover theory; GRM first-party docs. 4 natural behaviour: n/a (not a conversation change). 5 mechanism: implemented the documented mechanisms, not imitations. 6 competing explanations: bass damage can also come from receiver bass management; the bass guard addresses only the processing side. 7 limitations: no Atelier measurements possible (no installation). 8 transfer: desktop-plugin behaviour mapped to Web Audio at the browser's sample rate. 9 mapping: see file list above. 10 validation: below.
+
+## Iris additions beyond Atelier (deliberate)
+- Bass guard: LR4 split at 40–250 Hz; mono bass bypasses processing and is delayed by the exact chain latency.
+- Per-processor lane selection with latency padding for unselected lanes.
+- Band "bands to L/R pairs" assignment so stereo survives band splitting.
+- Seeded randomness saved with the patch (Atelier does not save random state).
+
+## Validation criteria and pre-deployment results (node apps/atelier-test.js; 36 core checks, 51 with regressions)
+- Bypass bit-identical: max diff 0.
+- Band declared latency 2047 = measured 2047; Mix 50 % gives one aligned impulse; 4-band split sums within 0.024 dB.
+- Time delay error ≤ 0.08 µs from 0.001 ms to 10 ms at 1 and 8 kHz; level loss ≤ 0.25 dB at 8 kHz.
+- Comb tuning within 0.01 cents (55/220/1760 Hz); T60 2.00 s for 2 s set; Phase 100 % puts even harmonics 48 dB down.
+- Pitch shift within 0.13 cents (+12, −7, +5 st).
+- Bass guard flat within 0.024 dB with latency-bearing chains and lane subsets.
+- Same seed → bit-identical; polyadic instances independent; Peak 40 % × 16 → 6.50 mean (expect 6.4); Agitation cyclic 1.963 Hz at 2 Hz set.
+- 40 random hot patches: no NaN/Inf; limiter peak 0.8912 (ceiling 0.891).
+- CPU on the dev machine only: ~5.5× realtime for a heavy 4-lane patch. Phone performance is unmeasured.
+
+## Independent review and fixes (same day)
+A separate reviewer found 20 defects the first test suite missed; all were fixed and each now has a regression test (51/51 pass):
+modulator state keyed by id+type and reset per patch (a reused id crashed the audio thread); Play voice spawning bounded (could loop forever) and single-shot end fixed;
+un-bypass and unit replacement start clean (stale audio replayed); bass-guard buffer 65536 samples with crossfaded latency changes; Comb Warp coefficient limited so the fundamental stays in tune to 4 kHz;
+per-unit state keyed by stable unit ids; Agitation timing recomputed every block with remainder carried in seconds; boolean modulation thresholds the summed value;
+per-block linear ramps on gains, mix and Comb loop length; limiter attack settles inside the lookahead with a final clamp; Gain distance buffer always written; Pitch feedback soft-clipped; Viz reports its own lanes; UI resets morphs and ids on patch replacement, validates imports, Fire triggers on tap only.
+Known remaining limits: modulator instances follow unit order, so removing a middle unit shifts which random state drives which unit; Pitch's granular wet path is not latency-compensated (inherent to delay-based shifting); phone CPU unmeasured.
+
+## Post-change result
+Pending the owner's listening test on iPhone through Audius.

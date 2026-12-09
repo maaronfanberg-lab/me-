@@ -1,0 +1,188 @@
+// Offline verification for atelier-dsp.js. Run: node apps/atelier-test.js
+'use strict';
+const D = require('./atelier-dsp.js');
+const SR = 48000, B = D.BLOCK;
+const results = [];
+function report(name, value, pass, note) { results.push({ name, value, pass, note }); console.log((pass ? 'PASS ' : 'FAIL ') + name + ' — ' + value + (note ? '  (' + note + ')' : '')); }
+const n = (type, key, v, unit) => D.unmapV(unit ? D.DEF[type].unit[key] : D.DEF[type].glob[key], v);
+function patch(over) { return Object.assign({ lanes: 2, seed: 12345, out: { guard: 0, xover: 120, limit: 0, gain: 0, pan: [], lev: [] }, procs: [], mods: [], wires: [] }, over); }
+function render(pt, inL, inR) { const e = new D.Engine(SR); e.setPatch(JSON.parse(JSON.stringify(pt))); const N = inL.length, oL = new Float32Array(N), oR = new Float32Array(N);
+  const bl = new Float32Array(B), br = new Float32Array(B), ol = new Float32Array(B), or = new Float32Array(B);
+  for (let i = 0; i + B <= N; i += B) { bl.set(inL.subarray(i, i + B)); br.set(inR.subarray(i, i + B)); e.process(bl, br, ol, or); oL.set(ol, i); oR.set(or, i); } return { oL, oR, e }; }
+function rngArr(N, seed) { const r = D.mulberry(seed), a = new Float32Array(N); for (let i = 0; i < N; i++) a[i] = (r() * 2 - 1) * 0.5; return a; }
+function sine(N, f, a = 0.5) { const x = new Float32Array(N); for (let i = 0; i < N; i++) x[i] = a * Math.sin(2 * Math.PI * f * i / SR); return x; }
+function fitPhase(x, f, from, to) { let s = 0, c = 0; for (let i = from; i < to; i++) { s += x[i] * Math.sin(2 * Math.PI * f * i / SR); c += x[i] * Math.cos(2 * Math.PI * f * i / SR); } return { amp: 2 * Math.hypot(s, c) / (to - from), ph: Math.atan2(c, s) }; }
+function domFreq(x, from, len, fLo = 1, fHi = SR / 2) { // zero-padded DFT peak with parabolic interpolation
+  const N = 1 << Math.ceil(Math.log2(len * 4)), fft = new D.FFT(N), re = new Float64Array(N), im = new Float64Array(N);
+  for (let i = 0; i < len; i++) re[i] = x[from + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / len)); fft.run(re, im, false);
+  let bi = 1, bv = 0; const mag = k => Math.hypot(re[k], im[k]); for (let k = Math.max(1, Math.floor(fLo * N / SR)); k < Math.min(N / 2 - 1, Math.ceil(fHi * N / SR)); k++) { const m = mag(k); if (m > bv) { bv = m; bi = k; } }
+  const a = Math.log(mag(bi - 1) + 1e-20), b = Math.log(mag(bi) + 1e-20), c = Math.log(mag(bi + 1) + 1e-20); const p = 0.5 * (a - c) / (a - 2 * b + c); return (bi + p) * SR / N; }
+const band = (units, g = {}) => ({ id: 'b', type: 'band', bypass: false, g, units, flags: { pairs: 1 } });
+
+// T1 bit-identical bypass
+{ const x = rngArr(SR, 1), y = rngArr(SR, 2);
+  const pts = [patch({}), patch({ procs: [Object.assign(band([{ pitch: 0.5 }]), { bypass: true }), { id: 't', type: 'time', bypass: true, g: {}, units: [{}] }] })];
+  let worst = 0; for (const pt of pts) { const r = render(pt, x, y); for (let i = 0; i < x.length; i++) worst = Math.max(worst, Math.abs(r.oL[i] - x[i]), Math.abs(r.oR[i] - y[i])); }
+  report('Bypass is bit-identical (guard, limiter off)', 'max diff ' + worst, worst === 0); }
+
+// T2 Band latency, dry alignment, flat split
+{ const N = SR, imp = new Float32Array(N); imp[1000] = 1;
+  const full = band([{ pitch: 0, width: 1, gain: n('band', 'gain', 0, 1) }], { slope: n('band', 'slope', 2) });
+  let r = render(patch({ procs: [full] }), imp, imp); let pi = 0, pv = 0; for (let i = 0; i < N; i++) if (Math.abs(r.oL[i]) > pv) { pv = Math.abs(r.oL[i]); pi = i; }
+  const lat = pi - 1000; report('Band latency equals declared latency', lat + ' samples (declared ' + r.e.procs[0].latency + ')', lat === r.e.procs[0].latency, 'peak ' + pv.toFixed(4));
+  full.g.mix = 0.5; r = render(patch({ procs: [full] }), imp, imp); let peaks = 0; for (let i = 0; i < N; i++) if (Math.abs(r.oL[i]) > 0.2) peaks++;
+  report('Band Mix 50% gives one aligned impulse (no comb)', peaks + ' sample(s) above 0.2', peaks === 1);
+  // 4 complementary bands, Spread 100%, must sum flat
+  const edges = [20, 200, 1200, 6000, 20000], units = [];
+  for (let k = 0; k < 4; k++) { const lo = Math.log2(edges[k]), hi = Math.log2(edges[k + 1]); units.push({ pitch: n('band', 'pitch', Math.pow(2, (lo + hi) / 2), 1), width: n('band', 'width', 12 * (hi - lo) + (k === 0 ? 60 : 0) + (k === 3 ? 60 : 0), 1), gain: n('band', 'gain', 0, 1) }); }
+  // widen outer bands beyond the audio range so only interior edges matter
+  units[0].pitch = n('band', 'pitch', 20, 1); units[0].width = n('band', 'width', 2 * 12 * Math.log2(200 / 20), 1);
+  units[3].pitch = n('band', 'pitch', 20000, 1); units[3].width = n('band', 'width', 2 * 12 * Math.log2(20000 / 6000), 1);
+  const sp = band(units, { spread: 1, slope: n('band', 'slope', 3) }); r = render(patch({ lanes: 4, procs: [sp] }), imp, imp);
+  const L = 8192, fft = new D.FFT(L), re = new Float64Array(L), im = new Float64Array(L); for (let i = 0; i < L; i++) re[i] = r.oL[1000 + 2048 - L / 2 + i] || 0; fft.run(re, im, false);
+  let dev = 0; for (let k = Math.round(30 * L / SR); k < Math.round(18000 * L / SR); k++) dev = Math.max(dev, Math.abs(20 * Math.log10(Math.hypot(re[k], im[k]))));
+  report('4-band split sums flat at Spread 100%', 'max deviation ' + dev.toFixed(3) + ' dB (30 Hz–18 kHz)', dev < 0.1); }
+
+// T3 Time sub-sample delay accuracy (wet relative to dry)
+{ for (const f of [1000, 8000]) for (const tau of [0.001, 0.01, 0.1, 1, 10]) {
+    const x = sine(SR, f), pt = patch({ procs: [{ id: 't', type: 'time', bypass: false, g: { mix: 1, fade: 0 }, units: [{ delay: n('time', 'delay', tau, 1), gain: n('time', 'gain', 0, 1) }] }] });
+    const r = render(pt, x, x); const a = fitPhase(r.oL, f, 24000, 48000), ref = fitPhase(x, f, 24000, 48000);
+    // total delay of output vs input = tau + 2 samples (Time aligns its dry path by 2 samples)
+    const want = tau / 1000 + 2 / SR, per = 1 / f; let dph = ref.ph - a.ph; let meas = dph / (2 * Math.PI * f);
+    let err = meas - want; err -= per * Math.round(err / per); const errUs = err * 1e6; const magDb = 20 * Math.log10(a.amp / 0.5);
+    report(`Time delay ${tau} ms @ ${f / 1000} kHz`, `error ${errUs.toFixed(3)} µs, level ${magDb.toFixed(2)} dB`, Math.abs(errUs) < 0.5 && magDb > -1.5); } }
+
+// T4 Comb tuning, decay, odd-only phase
+{ const N = SR * 3, imp = new Float32Array(N); imp[0] = 1;
+  const comb = (g, u) => ({ id: 'c', type: 'comb', bypass: false, g: Object.assign({ mix: 1, damp: 0, warp: 0 }, g), units: [Object.assign({ pitch: n('comb', 'pitch', 220, 1), decay: n('comb', 'decay', 2, 1), gain: n('comb', 'gain', 0, 1) }, u)] });
+  for (const f of [55, 220, 1760]) { const r = render(patch({ procs: [comb({}, { pitch: n('comb', 'pitch', f, 1) })] }), imp, imp); const m = domFreq(r.oL, 2000, 32768, f * 0.7, f * 1.4);
+    const cents = 1200 * Math.log2(m / f); report(`Comb tuning ${f} Hz`, `${m.toFixed(2)} Hz, ${cents.toFixed(2)} cents`, Math.abs(cents) < 3); }
+  for (const damp of [0, 0.3]) { const r = render(patch({ procs: [comb({ damp }, { pitch: n('comb', 'pitch', 220, 1) })] }), imp, imp);
+    const env = t => fitPhase(r.oL, 220, Math.round(t * SR), Math.round(t * SR) + 4800).amp; // fundamental only
+    const t60 = 60 / ((20 * Math.log10(env(0.2) / env(1.2))) / 1.0); report(`Comb T60 (set 2 s, damp ${damp})`, t60.toFixed(2) + ' s', damp === 0 ? Math.abs(t60 - 2) < 0.15 : t60 < 2, damp ? 'damping shortens HF; fundamental-weighted' : ''); }
+  { const r = render(patch({ procs: [comb({ phase: 1 }, { pitch: n('comb', 'pitch', 220, 1) })] }), imp, imp);
+    const L = 32768, fft = new D.FFT(L), re = new Float64Array(L), im = new Float64Array(L); for (let i = 0; i < L; i++) re[i] = r.oL[2000 + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / L)); fft.run(re, im, false);
+    const at = f => { let m = 0; const k0 = Math.round(f * L / SR); for (let k = k0 - 3; k <= k0 + 3; k++) m = Math.max(m, Math.hypot(re[k], im[k])); return 20 * Math.log10(m + 1e-12); };
+    const odd = (at(220) + at(660)) / 2, even = (at(440) + at(880)) / 2; report('Comb Phase 100% rings odd harmonics only', `even ${(even - odd).toFixed(1)} dB below odd`, even - odd < -30); } }
+
+// T5 Pitch shift accuracy
+{ for (const st of [12, -7, 5]) { const x = sine(SR * 2, 440), pt = patch({ procs: [{ id: 'p', type: 'pitch', bypass: false, g: { mix: 1, window: n('pitch', 'window', 60), detect: 1 }, units: [{ delay: 0, pitch: n('pitch', 'pitch', st, 1), gain: n('pitch', 'gain', 0, 1) }] }] });
+    const r = render(pt, x, x); const m = domFreq(r.oL, SR, 32768), want = 440 * Math.pow(2, st / 12), c = 1200 * Math.log2(m / want);
+    report(`Pitch shift ${st > 0 ? '+' : ''}${st} st on 440 Hz`, `${m.toFixed(2)} Hz, ${c.toFixed(2)} cents`, Math.abs(c) < 5); } }
+
+// T6 Gain module identity and distance
+{ const x = rngArr(SR / 2, 7), pt = patch({ procs: [{ id: 'g', type: 'gain', bypass: false, g: {}, units: [] }] }); const r = render(pt, x, x); let w = 0; for (let i = 0; i < x.length - (x.length % B); i++) w = Math.max(w, Math.abs(r.oL[i] - x[i]));
+  report('Gain at 0 dB / no muffle / no distance is exact', 'max diff ' + w, w === 0); }
+
+// T7 Bass guard: allpass sum (flat magnitude) with latency-matched chain
+{ const N = SR, imp = new Float32Array(N); imp[1000] = 1;
+  for (const [name, procs] of [['empty chain', [{ id: 'g', type: 'gain', bypass: false, g: {}, units: [] }]], ['Band full-range, latency 2048', [band([{ pitch: 0, width: 1, gain: n('band', 'gain', 0, 1) }], { slope: n('band', 'slope', 2) })]], ['Band Mix 30%', [band([{ pitch: 0, width: 1, gain: n('band', 'gain', 0, 1) }], { slope: n('band', 'slope', 2), mix: 0.3 })]]]) {
+    const r = render(patch({ out: { guard: 1, xover: 120, limit: 0, gain: 0, pan: [], lev: [] }, procs }), imp, imp);
+    const L = 16384, fft = new D.FFT(L), re = new Float64Array(L), im = new Float64Array(L); for (let i = 0; i < L; i++) re[i] = r.oL[i]; fft.run(re, im, false);
+    let dev = 0; for (let k = Math.round(20 * L / SR); k < Math.round(18000 * L / SR); k++) dev = Math.max(dev, Math.abs(20 * Math.log10(Math.hypot(re[k], im[k]))));
+    report(`Bass guard sums flat (${name})`, 'max deviation ' + dev.toFixed(3) + ' dB, 20 Hz–18 kHz', dev < 0.2); } }
+
+// T8 Modulators: determinism, polyadic independence, Peak chance statistics, cyclic period
+{ const x = rngArr(SR * 2, 3);
+  const mk = seed => patch({ seed, lanes: 4, procs: [band([1, 2, 3, 4].map(k => ({ pitch: 0.2 * k, width: 0.6 })), { mix: 1 })], mods: [{ id: 'a', type: 'agitation', g: { freq: n('agitation', 'freq', 2) }, polyadic: true }], wires: [{ id: 'w', src: 'a', dst: 'b', key: 'transpose', unit: false, depth: 0.5 }] });
+  const r1 = render(mk(1), x, x), r2 = render(mk(1), x, x), r3 = render(mk(2), x, x); let same = 0, diff = 0; for (let i = 0; i < x.length; i++) { same = Math.max(same, Math.abs(r1.oL[i] - r2.oL[i])); diff = Math.max(diff, Math.abs(r1.oL[i] - r3.oL[i])); }
+  report('Same seed renders bit-identical output', 'max diff ' + same, same === 0); report('Different seed renders different output', 'max diff ' + diff.toFixed(4), diff > 1e-3);
+  const v = Array.from(r1.e.wires[0].vals); const distinct = new Set(v.map(q => q.toFixed(6))).size; report('Polyadic: 4 band instances get independent values', distinct + ' distinct of ' + v.length, distinct === v.length);
+  // Peak: 16 instances, chance 40%
+  const st = []; for (let j = 0; j < 16; j++) st.push(new D.ModState('peak', D.hash(9, j))); let fired = 0, trials = 400;
+  const pv = (trig) => ({ trigger: trig, time: 0.05, slant: 0, ease: 2, delay: 0, repeat: 0, chance: 0.4, amp: 1, hold: 0, infinite: 0, running: 1 });
+  for (let t = 0; t < trials; t++) { let cnt = 0; for (const s of st) { s.step(pv(1), B / SR); if (s.stage) cnt++; for (let k = 0; k < 30; k++) s.step(pv(0), B / SR); } fired += cnt; }
+  const mean = fired / trials; report('Peak Chance 40% × 16 instances', 'mean ' + mean.toFixed(2) + ' fired per trigger (expected 6.4)', Math.abs(mean - 6.4) < 0.4);
+  // Agitation cyclic 100% at 2 Hz: count zero crossings
+  // frequency from the span between first and last upward zero crossings (robust to window edges)
+  const a = new D.ModState('agitation', 5); let prev = null, first = null, last = null, cnt = 0, mx = 0; const dt = B / SR, steps = Math.round(40 / dt);
+  for (let i = 0; i < steps; i++) { const o = a.step({ amp: 1, freq: 2, ease: 0, slant: 0, cyclic: 1, jitter: 0, running: 1 }, dt); if (prev !== null && prev < 0 && o >= 0) { if (first === null) first = i * dt; else { last = i * dt; cnt++; } } prev = o; mx = Math.max(mx, Math.abs(o)); }
+  const fz = cnt / (last - first); report('Agitation Cyclic 100% oscillates at set frequency', fz.toFixed(3) + ' Hz (set 2 Hz), peak ' + mx.toFixed(3), Math.abs(fz - 2) < 0.005 && mx <= 1.0000001); }
+
+// T9 Stability: 40 random hot patches, 8 s noise each — no NaN/Inf, limiter holds ceiling
+{ let bad = 0, worst = 0; const R = D.mulberry(77); const types = ['band', 'time', 'pitch', 'comb', 'gen', 'gain', 'play'];
+  for (let t = 0; t < 40; t++) { const procs = []; const k = 1 + Math.floor(R() * 4);
+    for (let j = 0; j < k; j++) { const type = types[Math.floor(R() * types.length)], d = D.DEF[type], g = {}; for (const key in d.glob) g[key] = R(); if (d.glob.feedback) g.feedback = 0.7 + 0.3 * R();
+      const units = []; const U = d.max ? 1 + Math.floor(R() * Math.min(d.max, 6)) : 0; for (let u = 0; u < U; u++) { const o = {}; for (const key in d.unit) o[key] = R(); units.push(o); } procs.push({ id: 'p' + j, type, bypass: false, g, units, flags: { pairs: 1 } }); }
+    const pt = patch({ lanes: [2, 4, 8][t % 3], seed: t, out: { guard: 1, xover: 120, limit: 1, gain: 6, pan: [], lev: [] }, procs, mods: [{ id: 'a', type: 'agitation', g: { freq: R(), amp: 1 }, polyadic: true }], wires: [{ id: 'w', src: 'a', dst: 'p0', key: Object.keys(D.DEF[procs[0].type].glob)[0] || 'gain', unit: false, depth: 1 }] });
+    const x = rngArr(SR * 8, 100 + t); x.forEach((v, i) => x[i] = v * 1.6); const r = render(pt, x, x);
+    for (let i = 0; i < x.length; i++) { const a = r.oL[i], b = r.oR[i]; if (!isFinite(a) || !isFinite(b)) { bad++; break; } worst = Math.max(worst, Math.abs(a), Math.abs(b)); } }
+  report('40 random hot patches: finite output', bad + ' patches produced NaN/Inf', bad === 0); report('Limiter ceiling (-1 dBFS = 0.891)', 'peak ' + worst.toFixed(4), worst <= 0.8913); }
+
+// T10 CPU on this dev machine (NOT the phone)
+{ const x = rngArr(SR * 10, 11), U = k => Array.from({ length: k }, (_, i) => ({ pitch: 0.2 + 0.05 * i, delay: 0.5 + 0.02 * i, width: 0.55, gain: 0.7 }));
+  const pt = patch({ lanes: 4, out: { guard: 1, xover: 120, limit: 1, gain: 0, pan: [], lev: [] }, procs: [band(U(4)), { id: 't', type: 'time', bypass: false, g: { feedback: 0.4, bandpass: 0.3 }, units: U(16) }, { id: 'p', type: 'pitch', bypass: false, g: {}, units: U(4) }, { id: 'c', type: 'comb', bypass: false, g: {}, units: U(8) }], mods: [{ id: 'a', type: 'agitation', g: {}, polyadic: true }], wires: [{ id: 'w', src: 'a', dst: 't', key: 'delay', unit: true, depth: 0.1 }] });
+  const t0 = process.hrtime.bigint(); render(pt, x, x); const ms = Number(process.hrtime.bigint() - t0) / 1e6; report('CPU, heavy 4-lane patch (dev machine, not phone)', (10000 / ms).toFixed(1) + '× realtime', true, 'Band 4, Time 16 taps, Pitch 4, Comb 8'); }
+
+const failed = results.filter(r => !r.pass); console.log(`\n${results.length - failed.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = failed.length ? 1 : 0;
+
+// T11 lane subset: Band on lanes 0-1 only must stay time-aligned with untouched lanes 2-3 (bass guard on)
+{ const N = SR, imp = new Float32Array(N); imp[1000] = 1;
+  const b = Object.assign(band([{ pitch: 0, width: 1, gain: n('band', 'gain', 0, 1) }], { slope: n('band', 'slope', 2) }), { lanes: 0b0011 });
+  const r = render(patch({ lanes: 4, out: { guard: 1, xover: 120, limit: 0, gain: 0, pan: [], lev: [] }, procs: [b] }), imp, imp);
+  const L = 16384, fft = new D.FFT(L), re = new Float64Array(L), im = new Float64Array(L); for (let i = 0; i < L; i++) re[i] = r.oL[i]; fft.run(re, im, false);
+  let dev = 0; for (let k = Math.round(20 * L / SR); k < Math.round(18000 * L / SR); k++) dev = Math.max(dev, Math.abs(20 * Math.log10(Math.hypot(re[k], im[k]))));
+  report('Lane-subset Band stays aligned with untouched lanes', 'max deviation ' + dev.toFixed(3) + ' dB', dev < 0.2);
+  const failed2 = results.filter(r => !r.pass); console.log(`\n${results.length - failed2.length}/${results.length} passed (incl. T11)`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = failed2.length ? 1 : 0; }
+
+// ===== Regression tests for the independent review (2026-12-09) =====
+function eng(pt) { const e = new D.Engine(SR); e.setPatch(JSON.parse(JSON.stringify(pt))); return e; }
+function run(e, inL, inR) { const N = inL.length, oL = new Float32Array(N), oR = new Float32Array(N), bl = new Float32Array(B), br = new Float32Array(B), ol = new Float32Array(B), or = new Float32Array(B);
+  for (let i = 0; i + B <= N; i += B) { bl.set(inL.subarray(i, i + B)); br.set(inR.subarray(i, i + B)); e.process(bl, br, ol, or); oL.set(ol, i); oR.set(or, i); } return { oL, oR }; }
+const peakOf = (a, from = 0, to = a.length) => { let p = 0; for (let i = from; i < to; i++) p = Math.max(p, Math.abs(a[i])); return p; };
+const silence = n => new Float32Array(n);
+// R1 modulator type swap on a reused id must not crash or go NaN
+{ let ok = true; try { const g = { id: 'g', type: 'gen', bypass: false, g: { mix: 1 }, units: [{ uid: 1, pitch: 0.5, gain: 0.8 }] };
+    const e = eng(patch({ gen: 'A', procs: [g], mods: [{ id: 'm2', type: 'peak', g: { infinite: 1 }, polyadic: true }], wires: [{ id: 'w', src: 'm2', dst: 'g', key: 'ratio', unit: false, depth: 0.5 }] })); run(e, silence(SR / 2), silence(SR / 2));
+    for (const gen of ['A', 'B']) { e.setPatch(JSON.parse(JSON.stringify(patch({ gen, procs: [g], mods: [{ id: 'm2', type: 'control', g: {}, polyadic: true }], wires: [{ id: 'w', src: 'm2', dst: 'g', key: 'ratio', unit: false, depth: 0.5 }] })))); const r = run(e, silence(SR / 2), silence(SR / 2)); if (!r.oL.every(isFinite)) ok = false; if (!e.wires[0].vals.every(isFinite)) ok = false; } } catch (err) { ok = false; console.log(err); }
+  report('Reused modulator id with a new type: no crash, finite', ok ? 'ok' : 'broken', ok); }
+// R2 Play stress: recorded noise, extreme settings, single-shot end, voice cap
+{ const R = D.mulberry(5); let bad = 0, maxV = 0, t0 = Date.now();
+  for (let t = 0; t < 60; t++) { const g = {}; for (const k in D.DEF.play.glob) g[k] = R(); if (t % 3 === 0) { g.fade = 1; g.slant = 0; } if (t % 4 === 0) g.duration = 0; g.mix = 1;
+    const units = []; for (let u = 0; u < 4; u++) { const o = { uid: u }; for (const k in D.DEF.play.unit) o[k] = R(); o.play = 1; units.push(o); }
+    const e = eng(patch({ procs: [{ id: 'p', type: 'play', bypass: false, g, units }] })); const p = e.procs[0]; p.setRec(true); run(e, rngArr(SR / 4, t), rngArr(SR / 4, t + 1)); p.setRec(false);
+    const r = run(e, silence(SR), silence(SR)); if (!r.oL.every(isFinite)) bad++; for (const [, H] of p.us) maxV = Math.max(maxV, H.v.length); }
+  report('Play stress (60 extreme patches): finite, bounded voices', `${bad} bad, max ${maxV} voices, ${(Date.now() - t0)} ms`, bad === 0 && maxV <= 4); }
+{ const mk = st => { const e = eng(patch({ procs: [{ id: 'p', type: 'play', bypass: false, g: { loop: 0, mix: 1, fade: 0.1, duration: 1 }, units: [{ uid: 1, start: n('play', 'start', st, 1), play: 1, pitch: 0.5, gain: n('play', 'gain', 0, 1) }] }] }));
+    const p = e.procs[0]; p.setRec(true); run(e, sine(SR / 2, 300), sine(SR / 2, 300)); p.setRec(false); const r = run(e, silence(SR * 4), silence(SR * 4)); return peakOf(r.oL, SR * 3, SR * 4); };
+  const a = mk(-0.37), b = mk(0.33); report('Play single-shot ends (Start −37% and 33%)', `last-second peak ${a.toFixed(4)} / ${b.toFixed(4)}`, a < 1e-6 && b < 1e-6); }
+// R3 un-bypass and unit replacement never replay stale audio
+{ const t = { id: 't', type: 'time', bypass: false, g: { mix: 1, fade: 0 }, units: [{ uid: 1, delay: n('time', 'delay', 500, 1), gain: n('time', 'gain', 0, 1) }] };
+  const e = eng(patch({ gen: 'x', procs: [t] })); run(e, sine(SR / 4, 200), sine(SR / 4, 200)); t.bypass = true; e.setPatch(JSON.parse(JSON.stringify(patch({ gen: 'x', procs: [t] })))); run(e, silence(SR / 4), silence(SR / 4));
+  t.bypass = false; e.setPatch(JSON.parse(JSON.stringify(patch({ gen: 'x', procs: [t] })))); const r = run(e, silence(SR), silence(SR)); report('Time un-bypass replays nothing', 'peak ' + peakOf(r.oL).toExponential(2), peakOf(r.oL) < 1e-6); }
+{ const c = u => ({ id: 'c', type: 'comb', bypass: false, g: { mix: 1, damp: 0 }, units: u });
+  const e = eng(patch({ gen: 'y', procs: [c([{ uid: 1, pitch: n('comb', 'pitch', 110, 1), decay: 1, gain: n('comb', 'gain', 0, 1) }])] })); const imp = silence(SR / 4); imp[10] = 1; run(e, imp, imp);
+  e.setPatch(JSON.parse(JSON.stringify(patch({ gen: 'y', procs: [c([])] })))); run(e, silence(SR / 4), silence(SR / 4));
+  e.setPatch(JSON.parse(JSON.stringify(patch({ gen: 'y', procs: [c([{ uid: 2, pitch: n('comb', 'pitch', 330, 1), decay: 1, gain: n('comb', 'gain', 0, 1) }])] })))); const r = run(e, silence(SR), silence(SR));
+  report('Comb: a new unit starts silent (no inherited ringing)', 'peak ' + peakOf(r.oL).toExponential(2), peakOf(r.oL) < 1e-6); }
+// R4 Comb warp keeps the fundamental in tune at high pitch
+{ const imp = silence(SR * 2); imp[0] = 1; let worst = 0, txt = [];
+  for (const f of [220, 1000, 2000, 4000]) { const r = render(patch({ procs: [{ id: 'c', type: 'comb', bypass: false, g: { mix: 1, damp: 0, warp: 1 }, units: [{ uid: 1, pitch: n('comb', 'pitch', f, 1), decay: n('comb', 'decay', 2, 1), gain: n('comb', 'gain', 0, 1) }] }] }), imp, imp);
+    const m = domFreq(r.oL, 2000, 32768, f * 0.8, f * 1.25), c = 1200 * Math.log2(m / f); worst = Math.max(worst, Math.abs(c)); txt.push(`${f}:${c.toFixed(1)}`); }
+  report('Comb Warp 100% fundamental tuning (220 Hz–4 kHz)', txt.join(' ') + ' cents', worst < 5); }
+// R5 positive unipolar modulation can switch a boolean on
+{ const e = eng(patch({ procs: [{ id: 'p', type: 'pitch', bypass: false, g: {}, units: [{ uid: 1, freeze: 0 }] }], mods: [{ id: 'k', type: 'peak', g: { trigger: 1, hold: 1, time: 0 }, polyadic: true }], wires: [{ id: 'w', src: 'k', dst: 'p', key: 'freeze', unit: true, depth: 1 }] }));
+  run(e, silence(SR / 10), silence(SR / 10)); const v = e.val(e.procs[0], 'freeze', 0, 0); report('Peak at +100% switches Pitch Freeze on', 'freeze = ' + v, v === 1); }
+// R6 Agitation responds to frequency changes immediately; slant extremes still cover the range
+{ const a = new D.ModState('agitation', 3), dt = B / SR, P = f => ({ amp: 1, freq: f, ease: 0, slant: 0, cyclic: 1, jitter: 0, running: 1 });
+  for (let i = 0; i < 200; i++) a.step(P(0.002), dt); let lo = 9, hi = -9; for (let i = 0; i < Math.round(0.3 / dt); i++) { const o = a.step(P(20), dt); lo = Math.min(lo, o); hi = Math.max(hi, o); }
+  report('Agitation 0.002 → 20 Hz moves within 0.3 s', `range ${lo.toFixed(2)}…${hi.toFixed(2)}`, hi - lo > 1.5);
+  for (const sl of [1, -1]) { const b = new D.ModState('agitation', 4); let l2 = 9, h2 = -9; for (let i = 0; i < Math.round(5 / dt); i++) { const o = b.step({ amp: 1, freq: 10, ease: 0, slant: sl, cyclic: 1, jitter: 0, running: 1 }, dt); l2 = Math.min(l2, o); h2 = Math.max(h2, o); }
+    report(`Agitation slant ${sl > 0 ? '+' : ''}${sl * 100}% keeps full range`, `${l2.toFixed(2)}…${h2.toFixed(2)}`, l2 < -0.9 && h2 > 0.9); } }
+// R7 limiter: no instant gain steps on a spike, strict ceiling
+{ const x = sine(SR / 2, 220, 0.5); x[12000] = 2; const r = render(patch({ out: { guard: 0, xover: 120, limit: 1, gain: 0, pan: [], lev: [] }, procs: [{ id: 'g', type: 'gain', bypass: false, g: {}, units: [] }] }), x, x);
+  let step = 0; for (let i = 12000; i < 12200; i++) { const a = x[i - 64] ? r.oL[i] / x[i - 64] : null, b = x[i - 65] ? r.oL[i - 1] / x[i - 65] : null; if (a !== null && b !== null && Math.abs(x[i - 64]) > 0.05 && Math.abs(x[i - 65]) > 0.05) step = Math.max(step, Math.abs(a - b)); }
+  report('Limiter gain moves smoothly on a spike', 'max gain change per sample ' + step.toFixed(4) + ', peak ' + peakOf(r.oL).toFixed(4), step < 0.06 && peakOf(r.oL) <= 0.891); }
+// R8 long chains: bass stays flat with 9 and 24 Band modules
+{ for (const k of [9, 24]) { const N = SR * 2, imp = silence(N); imp[1000] = 1; const procs = []; for (let i = 0; i < k; i++) procs.push(Object.assign(band([{ pitch: 0, width: 1, gain: n('band', 'gain', 0, 1) }], { slope: n('band', 'slope', 2) }), { id: 'b' + i }));
+    const r = render(patch({ out: { guard: 1, xover: 120, limit: 0, gain: 0, pan: [], lev: [] }, procs }), imp, imp); const L = 65536, fft = new D.FFT(L), re = new Float64Array(L), im = new Float64Array(L); for (let i = 0; i < L; i++) re[i] = r.oL[i]; fft.run(re, im, false);
+    let dev = 0; for (let q = Math.round(20 * L / SR); q < Math.round(150 * L / SR); q++) dev = Math.max(dev, Math.abs(20 * Math.log10(Math.hypot(re[q], im[q]))));
+    report(`Bass guard with ${k} Band modules (latency ${k * 2047})`, 'max deviation 20–150 Hz ' + dev.toFixed(3) + ' dB', dev < 1); } }
+// R9 zipper: Gen gain driven by a fast Peak has no block-boundary jumps beyond the waveform's own slope
+{ const pt = patch({ procs: [{ id: 'g', type: 'gen', bypass: false, g: { mix: 1, duck: 0.5, sineG: 1, ratio: 0.25 }, units: [{ uid: 1, pitch: n('gen', 'pitch', 200, 1), gain: 0 }] }], mods: [{ id: 'k', type: 'peak', g: { trigger: 1, infinite: 1, time: n('peak', 'time', 0.04), slant: 0.5, ease: 0.5 }, polyadic: true }], wires: [{ id: 'w', src: 'k', dst: 'g', key: 'gain', unit: true, depth: 0.83 }] });
+  const r = render(pt, silence(SR), silence(SR)); let atB = 0, inB = 0; for (let i = 1; i < SR; i++) { const d = Math.abs(r.oL[i] - r.oL[i - 1]); if (i % B === 0) atB = Math.max(atB, d); else inB = Math.max(inB, d); }
+  report('Modulated gain: no zipper at block edges', `edge jump ${atB.toFixed(4)} vs in-block max ${inB.toFixed(4)}`, atB <= inB * 1.05); }
+// R10 Viz on a lane subset reports only its own lanes
+{ const e = eng(patch({ lanes: 4, procs: [{ id: 'v', type: 'viz', bypass: false, g: {}, units: [], lanes: 0b0110 }] })); run(e, rngArr(SR / 4, 1), rngArr(SR / 4, 2)); const rep = e.procs[0].report();
+  report('Viz on lanes 2–3 reports 2 lanes', rep.rms.length + ' lanes, ids ' + JSON.stringify(rep.lanes), rep.rms.length === 2); }
+{ const failed3 = results.filter(r => !r.pass); console.log(`\nFINAL ${results.length - failed3.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = failed3.length ? 1 : 0; }

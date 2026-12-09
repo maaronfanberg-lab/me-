@@ -1,0 +1,492 @@
+// ATELIER (Iris build) — DSP engine. Pure JS, no DOM. Loaded by the AudioWorklet
+// and by the offline test harness. Every random number comes from a seeded PRNG,
+// so a patch + seed + input renders the same output every time.
+'use strict';
+(function (root) {
+const TAU = Math.PI * 2;
+const BLOCK = 128;
+
+// ---------- utilities ----------
+function mulberry(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function hash(...xs) { let h = 2166136261 >>> 0; for (const x of xs) { const s = String(x); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } h ^= 0x9e37; h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; }
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const dbToLin = d => d <= -60 ? 0 : Math.pow(10, d / 20);
+// Pade soft limiter (stmlib SoftLimit): unity slope at 0, saturates near |x| = 3
+const softLimit = x => { if (x > 3) return 1; if (x < -3) return -1; return x * (27 + x * x) / (27 + 9 * x * x); };
+// soft safety that is exactly linear below |x| = 2
+const safe2 = x => { const a = Math.abs(x); if (a <= 2) return x; const s = 2 + softLimit(a - 2) ; return x < 0 ? -s : s; };
+// 4-point (3rd-order) Lagrange read of a power-of-two ring at fractional delay d (d >= 1)
+function lagrange(buf, mask, w, d) {
+  const di = Math.floor(d), f = d - di; const i0 = w - di;
+  const xm1 = buf[(i0 + 1) & mask], x0 = buf[i0 & mask], x1 = buf[(i0 - 1) & mask], x2 = buf[(i0 - 2) & mask];
+  const fm1 = f + 1, f1 = f - 1, f2 = f - 2;
+  return -xm1 * f * f1 * f2 / 6 + x0 * fm1 * f1 * f2 / 2 - x1 * fm1 * f * f2 / 2 + x2 * fm1 * f * f1 / 6;
+}
+// TPT state-variable filter (Zavalishin). Returns lp/bp/hp in o.
+class SVF {
+  constructor() { this.s1 = 0; this.s2 = 0; this.g = 0; this.k = 1; this.a1 = 0; this.a2 = 0; this.a3 = 0; this.lp = 0; this.bp = 0; this.hp = 0; }
+  set(fc, q, sr) { const g = Math.tan(Math.PI * clamp(fc, 5, sr * 0.49) / sr); const k = 1 / Math.max(q, 0.05); this.g = g; this.k = k; this.a1 = 1 / (1 + g * (g + k)); this.a2 = g * this.a1; this.a3 = g * this.a2; }
+  tick(x) { const v3 = x - this.s2, v1 = this.a1 * this.s1 + this.a2 * v3, v2 = this.s2 + this.a2 * this.s1 + this.a3 * v3; this.s1 = 2 * v1 - this.s1; this.s2 = 2 * v2 - this.s2; this.lp = v2; this.bp = v1; this.hp = x - this.k * v1 - v2; return v1; }
+}
+// 2nd-order Butterworth biquad; two in series = Linkwitz-Riley 4th order
+class Biquad { constructor() { this.z1 = 0; this.z2 = 0; this.b0 = 1; this.b1 = 0; this.b2 = 0; this.a1 = 0; this.a2 = 0; }
+  set(type, fc, sr) { const w = TAU * fc / sr, c = Math.cos(w), s = Math.sin(w), al = s / (2 * Math.SQRT1_2), a0 = 1 + al;
+    if (type === 'lp') { this.b0 = (1 - c) / 2 / a0; this.b1 = (1 - c) / a0; this.b2 = this.b0; } else { this.b0 = (1 + c) / 2 / a0; this.b1 = -(1 + c) / a0; this.b2 = this.b0; }
+    this.a1 = -2 * c / a0; this.a2 = (1 - al) / a0; }
+  tick(x) { const y = this.b0 * x + this.z1; this.z1 = this.b1 * x - this.a1 * y + this.z2; this.z2 = this.b2 * x - this.a2 * y; return y; } }
+class LR4 { constructor(type) { this.a = new Biquad(); this.b = new Biquad(); this.type = type; } set(fc, sr) { this.a.set(this.type, fc, sr); this.b.set(this.type, fc, sr); } tick(x) { return this.b.tick(this.a.tick(x)); } }
+
+// ---------- parameter definitions ----------
+// map: lin [min,max] | log [min,max] | db [min,max] (n=0 -> -inf) | st (semitones lin)
+// inst: true = a global with one modulatable instance per unit (Atelier's rule)
+const P = (min, max, def, map = 'lin', extra = {}) => Object.assign({ min, max, def, map }, extra);
+const DEF = {
+  band: { max: 16, latency: 'fft', unit: { pitch: P(20, 20000, 0.5, 'log', { u: 'Hz' }), width: P(-240, 240, 0.525, 'lin', { u: 'st' }), gain: P(-60, 12, 5 / 6, 'db', { u: 'dB' }) },
+    glob: { transpose: P(-48, 48, 0.5, 'lin', { u: 'st', inst: 1 }), slope: P(0.1, 24, 0.25, 'log', { u: 'st', inst: 1 }), bump: P(0, 2, 0, 'lin', { u: '×', inst: 1 }), spread: P(0, 1, 0, 'lin', { u: '%', inst: 1 }), gain: P(-60, 12, 5 / 6, 'db', { u: 'dB', inst: 1 }), mix: P(0, 1, 1, 'lin', { u: '%' }) },
+    flags: { pairs: 1 } },
+  time: { max: 32, unit: { delay: P(0.001, 10000, 0.75, 'log', { u: 'ms' }), gain: P(-60, 12, 0.75, 'db', { u: 'dB' }), cutoff: P(20, 20000, 0.6, 'log', { u: 'Hz' }) },
+    glob: { scale: P(0.0625, 4, 2 / 3, 'log', { u: '×', inst: 1 }), transpose: P(-48, 48, 0.5, 'lin', { u: 'st', inst: 1 }), spread: P(0, 1, 0, 'lin', { u: '%', inst: 1 }), gain: P(-60, 12, 5 / 6, 'db', { u: 'dB', inst: 1 }),
+      feedback: P(0, 1, 0, 'lin', { u: '%' }), rotate: P(0, 1, 0, 'lin', { u: '%' }), bandpass: P(0, 1, 0, 'lin', { u: '%' }), fade: P(0, 1000, 0.1, 'sq', { u: 'ms' }), mix: P(0, 1, 0.5, 'lin', { u: '%' }) } },
+  pitch: { max: 8, unit: { delay: P(0, 10000, 0, 'sq', { u: 'ms' }), pitch: P(-48, 48, 0.5, 'lin', { u: 'st', ninf: 1 }), gain: P(-60, 12, 5 / 6, 'db', { u: 'dB' }), freeze: P(0, 1, 0, 'bool') },
+    glob: { ratio: P(0.0625, 4, 2 / 3, 'log', { u: '×', inst: 1 }), rate: P(-2, 2, 0.75, 'lin', { u: '×', inst: 1 }), spread: P(0, 1, 0, 'lin', { u: '%', inst: 1 }), gain: P(-60, 12, 5 / 6, 'db', { u: 'dB', inst: 1 }), feedback: P(0, 0.99, 0, 'lin', { u: '%', inst: 1 }),
+      window: P(4, 2000, 0.45, 'log', { u: 'ms' }), detect: P(0, 1, 1, 'lin', { u: '%' }), rotate: P(0, 1, 0, 'lin', { u: '%' }), mix: P(0, 1, 0.5, 'lin', { u: '%' }) } },
+  comb: { max: 16, unit: { pitch: P(2, 5000, 0.6, 'log', { u: 'Hz' }), decay: P(0.01, 20, 0.6, 'log', { u: 's', inf: 1 }), gain: P(-60, 12, 0.6, 'db', { u: 'dB' }) },
+    glob: { transpose: P(-48, 48, 0.5, 'lin', { u: 'st', inst: 1 }), dscale: P(0.1, 10, 0.5, 'log', { u: '×', inst: 1 }), spread: P(0, 1, 0, 'lin', { u: '%', inst: 1 }), gain: P(-60, 12, 5 / 6, 'db', { u: 'dB', inst: 1 }),
+      damp: P(0, 1, 0.3, 'lin', { u: '%' }), warp: P(0, 1, 0, 'lin', { u: '%' }), phase: P(0, 1, 0, 'lin', { u: '%' }), predelay: P(0, 500, 0, 'sq', { u: 'ms' }), mix: P(0, 1, 0.5, 'lin', { u: '%' }) } },
+  gen: { max: 16, unit: { pitch: P(0.5, 8000, 0.55, 'log', { u: 'Hz' }), gain: P(-60, 12, 0.75, 'db', { u: 'dB' }) },
+    glob: { sineG: P(0, 1, 1, 'lin', { u: '', inst: 1 }), sineT: P(0, 1, 0, 'lin', { u: '', inst: 1 }), triG: P(0, 1, 0, 'lin', { u: '', inst: 1 }), triT: P(0, 1, 1, 'lin', { u: '', inst: 1 }),
+      rectG: P(0, 1, 0, 'lin', { u: '', inst: 1 }), rectT: P(0, 1, 0, 'lin', { u: '', inst: 1 }), noiseG: P(0, 1, 0, 'lin', { u: '', inst: 1 }), noiseT: P(0, 1, 0.5, 'lin', { u: '', inst: 1 }),
+      ratio: P(0, 4, 0.25, 'lin', { u: '×', inst: 1 }), spread: P(0, 1, 0, 'lin', { u: '%', inst: 1 }), gain: P(-60, 12, 0.6, 'db', { u: 'dB', inst: 1 }),
+      duck: P(-1, 1, 0.5, 'lin', { u: '%' }), react: P(0, 2, 0.1, 'sq', { u: 's' }), select: P(0, 40, 0, 'sq', { u: 'Q' }), mix: P(0, 1, 0.5, 'lin', { u: '%' }) } },
+  gain: { max: 0, unit: {}, perLane: 1,
+    glob: { gain: P(-60, 0, 1, 'db', { u: 'dB', inst: 1 }), trim: P(-24, 24, 0.5, 'lin', { u: 'dB', inst: 1 }), muffle: P(0, 1, 0, 'lin', { u: '%', inst: 1 }), distance: P(0, 1, 0, 'lin', { u: '%', inst: 1 }) } },
+  play: { max: 16, unit: { start: P(-1, 2, 0.3333, 'lin', { u: '%' }), pitch: P(-24, 24, 0.5, 'lin', { u: 'st' }), gain: P(-60, 12, 5 / 6, 'db', { u: 'dB' }), play: P(0, 1, 0, 'bool') },
+    glob: { position: P(0, 1, 0.5, 'lin', { u: '%', inst: 1 }), duration: P(0.001, 1, 1, 'log', { u: '%', inst: 1 }), rate: P(-4, 4, 0.625, 'lin', { u: '×', inst: 1 }), spread: P(0, 1, 0, 'lin', { u: '%', inst: 1 }), gain: P(-60, 12, 5 / 6, 'db', { u: 'dB', inst: 1 }),
+      fade: P(0, 1, 0.1, 'lin', { u: '%' }), slant: P(0, 1, 0.5, 'lin', { u: '%' }), ease: P(0, 1, 0, 'lin', { u: '%' }), declick: P(0, 50, 0.2, 'sq', { u: 'ms' }), loop: P(0, 1, 1, 'bool'), all: P(0, 1, 0, 'bool'), mix: P(0, 1, 1, 'lin', { u: '%' }) } },
+  viz: { max: 0, unit: {}, glob: {} },
+  // modulators
+  agitation: { mod: 1, bip: 1, glob: { amp: P(0, 1, 1, 'lin', { u: '%' }), freq: P(0, 50, 0.3, 'cube', { u: 'Hz' }), ease: P(-1, 1, 0.5, 'lin', { u: '%' }), slant: P(-1, 1, 0.5, 'lin', { u: '%' }), cyclic: P(0, 1, 0, 'lin', { u: '%' }), jitter: P(0, 1, 0, 'lin', { u: '%' }), running: P(0, 1, 1, 'bool') } },
+  control: { mod: 1, bip: 1, glob: { value: P(-1, 1, 0.5, 'lin', { u: '' }), smooth: P(0, 30, 0.1, 'sq', { u: 's' }), slant: P(-1, 1, 0.5, 'lin', { u: '%' }), delay: P(0, 10, 0, 'sq', { u: 's' }), loop: P(0, 1, 0, 'lin', { u: '%' }), running: P(0, 1, 1, 'bool') } },
+  peak: { mod: 1, bip: 0, glob: { trigger: P(0, 1, 0, 'bool'), time: P(0, 20, 0.2, 'sq', { u: 's' }), slant: P(-1, 1, 0.25, 'lin', { u: '%' }), ease: P(0, 4, 0.5, 'lin', { u: '' }), delay: P(0, 10, 0, 'sq', { u: 's' }),
+    repeat: P(0, 16, 0, 'int', { u: '' }), chance: P(0, 1, 1, 'lin', { u: '%' }), amp: P(0, 1, 1, 'lin', { u: '%' }), hold: P(0, 1, 0, 'bool'), infinite: P(0, 1, 0, 'bool'), running: P(0, 1, 1, 'bool') } },
+};
+function mapN(d, n) {
+  n = clamp(n, 0, 1);
+  switch (d.map) {
+    case 'log': return d.min * Math.pow(d.max / d.min, n);
+    case 'db': return n <= 0 ? -Infinity : d.min + (d.max - d.min) * n;
+    case 'sq': return d.min + (d.max - d.min) * n * n;
+    case 'cube': return d.min + (d.max - d.min) * n * n * n;
+    case 'int': return Math.round(d.min + (d.max - d.min) * n);
+    case 'bool': return n >= 0.5 ? 1 : 0;
+    default: return d.min + (d.max - d.min) * n;
+  }
+}
+function unmapV(d, v) {
+  switch (d.map) {
+    case 'log': return clamp(Math.log(v / d.min) / Math.log(d.max / d.min), 0, 1);
+    case 'db': return v === -Infinity ? 0 : clamp((v - d.min) / (d.max - d.min), 0, 1);
+    case 'sq': return clamp(Math.sqrt((v - d.min) / (d.max - d.min)), 0, 1);
+    case 'cube': return clamp(Math.cbrt((v - d.min) / (d.max - d.min)), 0, 1);
+    case 'bool': return v ? 1 : 0;
+    default: return clamp((v - d.min) / (d.max - d.min), 0, 1);
+  }
+}
+
+// ---------- unit -> lane assignment (Atelier fanning / folding, + stereo-pair option) ----------
+function assign(U, C, pairs) {
+  const A = []; // A[i] = Uint8Array(C) of 0/1
+  for (let i = 0; i < U; i++) A.push(new Uint8Array(C));
+  if (U === 0) return A;
+  if (U === 1) { A[0].fill(1); return A; }
+  if (pairs && C >= 4 && U <= C / 2) { const K = C / 2; for (let p = 0; p < K; p++) { const i = p % U; A[i][2 * p] = 1; A[i][2 * p + 1] = 1; } return A; }
+  if (U < C) { for (let c = 0; c < C; c++) A[c % U][c] = 1; return A; }
+  for (let i = 0; i < U; i++) A[i][i % C] = 1;
+  return A;
+}
+
+// ---------- FFT (radix-2, in place) ----------
+class FFT {
+  constructor(N) { this.N = N; const lg = Math.log2(N) | 0; this.rev = new Uint32Array(N); for (let i = 0; i < N; i++) { let r = 0; for (let b = 0; b < lg; b++) r |= ((i >> b) & 1) << (lg - 1 - b); this.rev[i] = r; }
+    this.cos = new Float64Array(N / 2); this.sin = new Float64Array(N / 2); for (let i = 0; i < N / 2; i++) { this.cos[i] = Math.cos(TAU * i / N); this.sin[i] = Math.sin(TAU * i / N); } }
+  run(re, im, inv) { const N = this.N, rev = this.rev;
+    for (let i = 0; i < N; i++) { const j = rev[i]; if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let size = 2; size <= N; size <<= 1) { const half = size >> 1, step = N / size;
+      for (let s = 0; s < N; s += size) for (let k = 0; k < half; k++) { const wr = this.cos[k * step], wi = inv ? this.sin[k * step] : -this.sin[k * step];
+        const a = s + k, b = a + half, tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr; re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti; } }
+    if (inv) for (let i = 0; i < N; i++) { re[i] /= N; im[i] /= N; } }
+}
+
+// ---------- base processor ----------
+class Proc {
+  constructor(eng, spec) { this.eng = eng; this.id = spec.id; this.type = spec.type; this.def = DEF[spec.type]; this.latency = 0; this.us = new Map(); this.rps = {}; }
+  g(key, i = 0) { return this.eng.val(this, key, -1, i); }
+  u(key, i) { return this.eng.val(this, key, i, i); }
+  units() { return this.spec.units.length; }
+  // per-unit state follows the unit's stable id (uid), so removing a unit never hands its buffers to another
+  ukey(i) { const u = this.spec.units[i]; return u && u.uid !== undefined ? 'u' + u.uid : 'i' + i; }
+  ust(i, make) { const k = this.ukey(i); let s = this.us.get(k); if (!s && make) { s = make(); this.us.set(k, s); } return s; }
+  prune() { if (!this.spec.units) return; const keep = new Set(this.spec.units.map((u, i) => this.ukey(i))); for (const k of this.us.keys()) if (!keep.has(k)) this.us.delete(k); }
+  // linear ramp across one block from the previous target: no zipper steps
+  rp(k, t) { const s = this.rps[k]; this.rps[k] = t; return (s === undefined || !isFinite(s) || !isFinite(t)) ? [t, 0] : [s, (t - s) / BLOCK]; }
+  mixOut(lanes, C, arr, arrIsDry) { const [m0, mi] = this.rp('mix', this.g('mix'));
+    for (let c = 0; c < C; c++) { const o = arr[c], x = lanes[c]; for (let n = 0; n < BLOCK; n++) { const m = m0 + mi * n; x[n] = arrIsDry ? (1 - m) * o[n] + m * x[n] : (1 - m) * x[n] + m * o[n]; } } }
+}
+
+// ===== BAND: linear-phase FFT filter bank, bands combined additively =====
+class Band extends Proc {
+  constructor(eng, spec) { super(eng, spec); const N = 2048; this.N = N; this.H = 512; this.fft = new FFT(N); this.latency = N - 1; // measured: peak of a unit band arrives N-1 samples late
+    this.win = new Float64Array(N); for (let i = 0; i < N; i++) this.win[i] = Math.sqrt(0.5 - 0.5 * Math.cos(TAU * i / N));
+    this.norm = 2 * this.H / N; // sum of sqrt-hann^2 at 75% overlap = N/(2H)
+    this.re = new Float64Array(N); this.im = new Float64Array(N); this.resp = []; this.lanes = []; this.cnt = 0;
+    this.lg = new Float64Array(N / 2 + 1); for (let k = 0; k <= N / 2; k++) this.lg[k] = Math.log2(Math.max(k, 0.5) * eng.sr / N); }
+  ensure(C) { while (this.lanes.length < C) this.lanes.push({ inR: new Float64Array(this.N), acc: new Float64Array(this.N), outQ: new Float64Array(this.H), mask: new Float64Array(this.N / 2 + 1), dry: new Float64Array(4096) }); }
+  shape(i, Hk) { const N = this.N, fc = this.u('pitch', i) * Math.pow(2, this.g('transpose', i) / 12), w = this.u('width', i), s = this.g('slope', i), b = this.g('bump', i);
+    const half = Math.abs(w) / 2, lfc = Math.log2(fc), bw = Math.max(s, 0.5);
+    for (let k = 0; k <= N / 2; k++) { const d = 12 * Math.abs(this.lg[k] - lfc), x = half - d; let p;
+      if (s < 0.02) p = x >= 0 ? 1 : 0; else p = x >= s / 2 ? 1 : x <= -s / 2 ? 0 : 0.5 + 0.5 * Math.sin(Math.PI * x / s);
+      if (w < 0) p = 1 - p; let bell = 0; if (b > 0 && Math.abs(x) < bw) { const c = Math.cos(Math.PI * x / (2 * bw)); bell = b * c * c; }
+      Hk[k] = p + bell; } }
+  frame(C) { const U = this.units(), N = this.N, A = this.eng.assignOf(this, !!this.spec.flags.pairs);
+    while (this.resp.length < U) this.resp.push(new Float64Array(N / 2 + 1));
+    const gains = []; for (let i = 0; i < U; i++) { this.shape(i, this.resp[i]); gains.push(dbToLin(this.u('gain', i)) * dbToLin(this.g('gain', i))); }
+    for (let c = 0; c < C; c++) { const m = this.lanes[c].mask; m.fill(0); for (let i = 0; i < U; i++) { const sp = this.g('spread', i), a = A[i][c] ? 1 : sp; if (a <= 0) continue; const w = a * gains[i], r = this.resp[i]; for (let k = 0; k <= N / 2; k++) m[k] += w * r[k]; } }
+    // two real lanes per complex FFT
+    for (let c = 0; c < C; c += 2) { const L0 = this.lanes[c], L1 = this.lanes[c + 1], re = this.re, im = this.im, win = this.win, p = (this.pos) ;
+      for (let n = 0; n < N; n++) { const idx = (p + n) & (N - 1); re[n] = L0.inR[idx] * win[n]; im[n] = L1 ? L1.inR[idx] * win[n] : 0; }
+      this.fft.run(re, im, false);
+      const m0 = L0.mask, m1 = L1 ? L1.mask : m0;
+      for (let k = 0; k <= N / 2; k++) { const kk = (N - k) & (N - 1); const xr = re[k], xi = im[k], yr = re[kk], yi = im[kk];
+        // separate: A = (X[k] + conj X[N-k])/2, B = (X[k] - conj X[N-k])/(2i)
+        const ar = (xr + yr) / 2, ai = (xi - yi) / 2, br = (xi + yi) / 2, bi = -(xr - yr) / 2;
+        const Ar = ar * m0[k], Ai = ai * m0[k], Br = br * m1[k], Bi = bi * m1[k];
+        // Y = A + iB at k, and its mirror
+        re[k] = Ar - Bi; im[k] = Ai + Br; if (kk !== k) { re[kk] = Ar + Bi; im[kk] = -Ai + Br; } }
+      this.fft.run(re, im, true);
+      for (const [L, arr] of [[L0, re], [L1, im]]) { if (!L) continue; const acc = L.acc; for (let n = 0; n < N; n++) acc[n] += arr[n] * win[n] * this.norm;
+        for (let n = 0; n < this.H; n++) L.outQ[n] = acc[n]; acc.copyWithin(0, this.H); acc.fill(0, N - this.H); } } }
+  process(lanes, C) { this.ensure(C); const N = this.N, H = this.H; const [m0, mi] = this.rp('mix', this.g('mix'));
+    if (this.pos === undefined) this.pos = 0;
+    for (let n = 0; n < BLOCK; n++) {
+      for (let c = 0; c < C; c++) { const L = this.lanes[c]; L.inR[(this.pos + N - 0) & (N - 1)] = lanes[c][n]; }
+      this.pos = (this.pos + 1) & (N - 1);
+      if (++this.cnt >= H) { this.cnt = 0; this.frame(C); }
+      for (let c = 0; c < C; c++) { const L = this.lanes[c], x = lanes[c][n]; const wet = L.outQ[this.cnt];
+        // dry delayed by exactly the FFT latency so Mix never comb-filters
+        const di = (this.dpos || 0); L.dry[di] = x; const dry = L.dry[(di - this.latency + 4096 * 4) & 4095];
+        const mix = m0 + mi * n; lanes[c][n] = mix >= 1 ? wet : (1 - mix) * dry + mix * wet; }
+      this.dpos = ((this.dpos || 0) + 1) & 4095; } }
+}
+
+// ===== TIME: shared buffer per lane, up to 32 granular taps, summed feedback =====
+class Time extends Proc {
+  constructor(eng, spec) { super(eng, spec); this.latency = 2; this.L = []; this.w = 0; this.wet = []; for (let c = 0; c < 8; c++) this.wet.push(new Float64Array(BLOCK)); }
+  prepare() { const C = this.Cs, size = C <= 4 ? 1 << 20 : 1 << 19; this.mask = size - 1;
+    while (this.L.length < C) this.L.push({ buf: new Float32Array(size), fb: 0, dc: 0, dcx: 0, dry: new Float64Array(8) }); }
+  process(lanes, C) { const U = this.units(), sr = this.eng.sr, mask = this.mask, A = this.eng.assignOf(this, false);
+    const fbAmt = this.g('feedback'), rot = this.g('rotate'), bp = this.g('bandpass'), fadeMs = this.g('fade'), fadeS = Math.max(1, fadeMs * sr / 1000), useFade = fadeMs > 0.05;
+    const maxD = mask - 8, q = 0.5 + bp * bp * 40, bpw = Math.min(1, bp * 3);
+    let gsum = 0; const tp = this.tp || (this.tp = []); tp.length = 0;
+    for (let i = 0; i < U; i++) { const T = this.ust(i, () => ({ dA: -1, dB: -1, x: 1, svf: [] }));
+      const D = clamp(this.u('delay', i) * this.g('scale', i) * sr / 1000 + 2, 2, maxD);
+      const gl = dbToLin(this.u('gain', i)) * dbToLin(this.g('gain', i)); gsum += Math.abs(gl);
+      const fc = this.u('cutoff', i) * Math.pow(2, this.g('transpose', i) / 12); if (bp > 0) for (let c = 0; c < C; c++) { if (!T.svf[c]) T.svf[c] = new SVF(); T.svf[c].set(fc, q, sr); }
+      if (T.dA < 0) { T.dA = D; T.dB = D; T.x = 1; }
+      const [g0, gi] = this.rp('g' + this.ukey(i), gl);
+      tp.push({ T, D, g0, gi, sp: this.g('spread', i), A: A[i] }); }
+    const comp = 1 / Math.sqrt(Math.max(1, gsum)); const glide = 1 - Math.exp(-1 / (0.03 * sr)); const wet = this.wet;
+    const [f0, fi] = this.rp('fb', fbAmt * comp);
+    for (let n = 0; n < BLOCK; n++) { const fb = f0 + fi * n;
+      for (let c = 0; c < C; c++) { const L = this.L[c]; const fbSig = (1 - rot) * L.fb + rot * this.L[(c - 1 + C) % C].fb; L.buf[this.w & mask] = lanes[c][n] + fb * fbSig; }
+      for (let c = 0; c < C; c++) wet[c][n] = 0;
+      for (let t = 0; t < tp.length; t++) { const e = tp[t], T = e.T, gl = e.g0 + e.gi * n;
+        if (!useFade) { T.dA += (e.D - T.dA) * glide; T.x = 1; }
+        else if (T.x >= 1 && Math.abs(e.D - T.dA) > 0.25) { T.dB = T.dA; T.dA = e.D; T.x = 0; }
+        if (T.x < 1) T.x = Math.min(1, T.x + 1 / fadeS);
+        const s = Math.sin(T.x * Math.PI / 2), gA = s * s, gB = 1 - gA;
+        for (let c = 0; c < C; c++) { const a = e.A[c] ? 1 : e.sp; if (a <= 0) continue; const buf = this.L[c].buf;
+          let v = gA * lagrange(buf, mask, this.w, T.dA); if (gB > 1e-6) v += gB * lagrange(buf, mask, this.w, T.dB);
+          if (bp > 0) { const f = T.svf[c]; f.tick(v); v = (1 - bpw) * v + bpw * f.bp * f.k; }
+          wet[c][n] += a * gl * v; } }
+      for (let c = 0; c < C; c++) { const L = this.L[c], y = wet[c][n];
+        const s = softLimit(y), hp = s - L.dcx + 0.9987 * L.dc; L.dcx = s; L.dc = hp; L.fb = hp; // soft clip + 10 Hz DC blocker in feedback
+        const dry = L.dry[(this.w - 2) & 7]; L.dry[this.w & 7] = lanes[c][n]; wet[c][n] = dry; lanes[c][n] = y; } // wet[] now carries the 2-sample-aligned dry
+      this.w++; }
+    this.mixOut(lanes, C, wet, true); }
+}
+
+// ===== PITCH: up to 8 granular pitch shifters (two heads, WSOLA-style alignment) =====
+class Pitch extends Proc {
+  constructor(eng, spec) { super(eng, spec); this.out = []; for (let c = 0; c < 8; c++) this.out.push(new Float64Array(BLOCK)); }
+  prepare() { const U = this.units(), C = this.Cs; this.size = C * U > 16 ? 1 << 17 : 1 << 19;
+    for (let i = 0; i < U; i++) { const S = this.ust(i, () => ({ phi: 0, dA: 0, dB: 0, w: 0, bufs: [], fbv: new Float64Array(8) })); if (S.size !== this.size) { S.size = this.size; S.bufs = []; } for (let c = 0; c < C; c++) if (!S.bufs[c]) S.bufs[c] = new Float32Array(this.size); } }
+  search(S, buf, mask, dOther, dCand, W) { const det = this.g('detect'); if (det <= 0) return 0; const R = Math.floor(det * Math.min(W / 2, 0.015 * this.eng.sr)); if (R < 2) return 0;
+    const Lc = Math.min(Math.floor(W / 2), 384); let best = 0, bv = -Infinity;
+    for (let off = -R; off <= R; off += 2) { const dc = dCand + off; if (dc < 4) continue; let ab = 0, bb = 0;
+      for (let k = 0; k < Lc; k += 4) { const a = buf[(S.w - Math.floor(dOther) - k) & mask], b = buf[(S.w - Math.floor(dc) - k) & mask]; ab += a * b; bb += b * b; }
+      const v = ab / Math.sqrt(bb + 1e-9); if (v > bv) { bv = v; best = off; } }
+    return best; }
+  process(lanes, C) { const U = this.units(), sr = this.eng.sr, A = this.eng.assignOf(this, false);
+    const W = Math.max(8, this.g('window') * sr / 1000), rot = this.g('rotate');
+    for (let c = 0; c < C; c++) this.out[c].fill(0);
+    for (let i = 0; i < U; i++) { const S = this.ust(i), mask = S.size - 1, d = this.u('pitch', i), rate = this.g('rate', i);
+      const r = (d === -Infinity ? 0 : Math.pow(2, d / 12)) * rate, D = clamp(this.u('delay', i) * this.g('ratio', i) * sr / 1000, 0, mask - W - 1000) + 4;
+      const gl = dbToLin(this.u('gain', i)) * dbToLin(this.g('gain', i)), fb = this.g('feedback', i), frz = this.u('freeze', i) >= 0.5, sp = this.g('spread', i);
+      const [g0, gi] = this.rp('g' + this.ukey(i), gl);
+      const inc = (1 - r) / W, used = []; for (let c = 0; c < C; c++) { const a = A[i][c] ? 1 : sp; if (a > 0) used.push(c, a); }
+      if (!used.length) continue; const ref = S.bufs[used[0]];
+      for (let n = 0; n < BLOCK; n++) {
+        if (!frz) for (let q = 0; q < used.length; q += 2) { const c = used[q]; const src = rot > 0 ? (1 - rot) * S.fbv[c] + rot * S.fbv[(c - 1 + C) % C] : S.fbv[c]; S.bufs[c][S.w & mask] = lanes[c][n] + fb * softLimit(src); }
+        let phi = S.phi + inc, wrapA = false, wrapB = false;
+        if (phi >= 1 || phi < 0) { phi -= Math.floor(phi); wrapA = true; }
+        const pB0 = (S.phi + 0.5) % 1, pB = (phi + 0.5) % 1; if (Math.abs(pB - pB0) > 0.5) wrapB = true;
+        if (wrapA) S.dA = this.search(S, ref, mask, D + pB * W + S.dB, D + phi * W, W);
+        if (wrapB) S.dB = this.search(S, ref, mask, D + phi * W + S.dA, D + pB * W, W);
+        S.phi = phi; const sA = Math.sin(Math.PI * phi), wA = sA * sA, wB = 1 - wA, dA = D + phi * W + S.dA, dB = D + pB * W + S.dB, gl2 = g0 + gi * n;
+        for (let q = 0; q < used.length; q += 2) { const c = used[q], a = used[q + 1], b = S.bufs[c]; const v = wA * lagrange(b, mask, S.w, Math.max(2, dA)) + wB * lagrange(b, mask, S.w, Math.max(2, dB)); S.fbv[c] = v; this.out[c][n] += a * gl2 * v; }
+        if (!frz) S.w++; } }
+    this.mixOut(lanes, C, this.out, false); }
+}
+
+// ===== COMB: damped waveguide resonators with dispersive warp and pickup phase =====
+function apPhaseDelay(c, w) { const nr = c + Math.cos(w), ni = -Math.sin(w), dr = 1 + c * Math.cos(w), di = -c * Math.sin(w); return -(Math.atan2(ni, nr) - Math.atan2(di, dr)) / w; }
+function lpPhaseDelay(a, w) { return Math.atan2(a * Math.sin(w), 1 - a * Math.cos(w)) / w; }
+class Comb extends Proc {
+  constructor(eng, spec) { super(eng, spec); this.pre = []; this.pw = 0; this.out = []; this.preBlk = []; for (let c = 0; c < 8; c++) { this.out.push(new Float64Array(BLOCK)); this.preBlk.push(new Float64Array(BLOCK)); } }
+  prepare() { const U = this.units(), C = this.Cs; while (this.pre.length < C) this.pre.push(new Float32Array(1 << 15));
+    for (let i = 0; i < U; i++) { const row = this.ust(i, () => []); for (let c = 0; c < C; c++) if (!row[c]) row[c] = { buf: new Float32Array(32768), w: 0, lp: 0, ap: new Float64Array(8), dcx: 0, dcy: 0, leak: 0, M: -1, g: 0 }; } }
+  process(lanes, C) { const U = this.units(), sr = this.eng.sr, A = this.eng.assignOf(this, false);
+    const damp = this.g('damp'), warp = this.g('warp'), ph = this.g('phase'), preD = this.g('predelay') * sr / 1000, a = damp * 0.85, NAP = 4;
+    for (let c = 0; c < C; c++) this.out[c].fill(0);
+    const pre = this.preBlk;
+    for (let c = 0; c < C; c++) { const pb = this.pre[c]; for (let n = 0; n < BLOCK; n++) { pb[(this.pw + n) & 32767] = lanes[c][n]; pre[c][n] = preD < 1 ? lanes[c][n] : lagrange(pb, 32767, this.pw + n, Math.max(1, preD)); } }
+    this.pw += BLOCK;
+    for (let i = 0; i < U; i++) { const f0 = clamp(this.u('pitch', i) * Math.pow(2, this.g('transpose', i) / 12), 1.5, sr * 0.45), w0 = TAU * f0 / sr, P0 = sr / f0;
+      const dec = this.u('decay', i), inf = dec === Infinity, T60 = inf ? Infinity : dec * this.g('dscale', i);
+      // warp: shrink the allpass coefficient until its delay fits inside the loop (keeps the fundamental in tune)
+      let cw = -warp * 0.75; const lpd = lpPhaseDelay(a, w0); for (let k = 0; k < 12 && cw !== 0 && NAP * apPhaseDelay(cw, w0) + lpd > P0 - 3; k++) cw *= 0.7;
+      if (NAP * apPhaseDelay(cw, w0) + lpd > P0 - 3) cw = 0;
+      const comp = (cw ? NAP * apPhaseDelay(cw, w0) : 0) + lpd, Mt = clamp(P0 - comp, 2.5, 32700), gt = inf ? 1 : Math.pow(10, -3 * P0 / (sr * Math.max(T60, 1e-3)));
+      const gl = dbToLin(this.u('gain', i)) * dbToLin(this.g('gain', i)), sp = this.g('spread', i); const [g0, gi] = this.rp('g' + this.ukey(i), gl);
+      const row = this.ust(i);
+      for (let c = 0; c < C; c++) { const wgt = A[i][c] ? 1 : sp; if (wgt <= 0) continue; const S = row[c]; if (S.M < 0) { S.M = Mt; S.g = gt; }
+        const buf = S.buf, o = this.out[c], x = pre[c], Mi = (Mt - S.M) / BLOCK, Gi = (gt - S.g) / BLOCK; let M = S.M, g = S.g;
+        for (let n = 0; n < BLOCK; n++) { M += Mi; g += Gi; let v = lagrange(buf, 32767, S.w, M);
+          S.lp = (1 - a) * v + a * S.lp; v = S.lp;
+          if (cw) for (let k = 0; k < NAP; k++) { const xi = v, y = cw * xi + S.ap[2 * k] - cw * S.ap[2 * k + 1]; S.ap[2 * k] = xi; S.ap[2 * k + 1] = y; v = y; }
+          let y = x[n] + g * v; if (inf) { S.leak += 2e-6 * (y - S.leak); y -= S.leak; } y = safe2(y);
+          buf[S.w & 32767] = y; S.w++;
+          const out = ph > 0 ? (y - ph * lagrange(buf, 32767, S.w - 1, Math.max(1, (M + comp) / 2))) / (1 + ph) : y;
+          const hp = out - S.dcx + 0.9998 * S.dcy; S.dcx = out; S.dcy = hp; o[n] += wgt * (g0 + gi * n) * hp; }
+        S.M = Mt; S.g = gt; } }
+    this.mixOut(lanes, C, this.out, false); }
+}
+
+// ===== GEN: up to 16 four-waveform generators with band-selective envelope following =====
+const blep = (t, dt) => { if (t < dt) { t /= dt; return t + t - t * t - 1; } if (t > 1 - dt) { t = (t - 1) / dt; return t * t + t + t + 1; } return 0; };
+class Gen extends Proc {
+  constructor(eng, spec) { super(eng, spec); this.out = []; for (let c = 0; c < 8; c++) this.out.push(new Float64Array(BLOCK)); this.rng = mulberry(hash(eng.seed, spec.id, 'noise')); }
+  process(lanes, C) { const U = this.units(), sr = this.eng.sr, A = this.eng.assignOf(this, false);
+    const duck = this.g('duck'), react = this.g('react'), sel = this.g('select'), rc = react <= 0.0005 ? 1 : 1 - Math.exp(-1 / (react * sr));
+    for (let c = 0; c < C; c++) this.out[c].fill(0);
+    for (let i = 0; i < U; i++) { const G = this.ust(i, () => ({ ph: 0, nf: new SVF(), df: new SVF(), env: 0 })), f = this.u('pitch', i) * this.g('ratio', i);
+      const [d0, di] = this.rp('f' + this.ukey(i), f / sr);
+      const sG = this.g('sineG', i), sT = this.g('sineT', i), tG = this.g('triG', i), tT = this.g('triT', i), rG = this.g('rectG', i), rT = this.g('rectT', i), nG = this.g('noiseG', i), nT = this.g('noiseT', i);
+      const gl = dbToLin(this.u('gain', i)) * dbToLin(this.g('gain', i)), sp = this.g('spread', i); const [g0, gi] = this.rp('g' + this.ukey(i), gl);
+      const used = []; for (let c = 0; c < C; c++) { const a = A[i][c] ? 1 : sp; if (a > 0) used.push(c, a); }
+      if (!used.length || (g0 === 0 && gi === 0)) continue;
+      G.nf.set(Math.max(20, f), 0.707 + nT * nT * 40, sr); if (sel > 0) G.df.set(clamp(f, 20, sr * 0.45), sel, sr);
+      const sym = 0.5 * tT, nU = nT * nT * (3 - 2 * nT);
+      for (let n = 0; n < BLOCK; n++) { const p = G.ph, dt = d0 + di * n, period = dt > 0 ? 1 / dt : 1e9, duty = 0.5 * (1 - rT) + rT * Math.min(0.5, 1 / period); let v = 0;
+        if (sG > 0) v += sG * Math.sin(TAU * p + sT * 4 * Math.sin(TAU * p));
+        if (tG > 0) { let t; if (sym < 2 * dt) t = -(2 * p - 1 - blep(p, dt)); else t = p < sym ? -1 + 2 * p / sym : 1 - 2 * (p - sym) / (1 - sym); v += tG * t; }
+        if (rG > 0) { let r; if (duty * period < 1.5) r = p < dt ? 1 : 0; else r = (p < duty ? 1 : -1) + blep(p, dt) - blep((p - duty + 1) % 1, dt); v += rG * r; }
+        if (nG > 0) { G.nf.tick(this.rng() * 2 - 1); v += nG * ((1 - nU) * G.nf.lp + nU * G.nf.bp * G.nf.k); }
+        let xin = 0; for (let q = 0; q < used.length; q += 2) xin += lanes[used[q]][n]; xin /= used.length / 2;
+        if (sel > 0) { G.df.tick(xin); xin = G.df.bp * G.df.k; }
+        G.env += rc * (Math.abs(xin) - G.env); const e = Math.min(4, G.env * 2), gm = duck >= 0 ? (1 - duck) + duck * e : 1 + duck * Math.min(1, e);
+        const s = v * (g0 + gi * n) * gm; for (let q = 0; q < used.length; q += 2) this.out[used[q]][n] += used[q + 1] * s;
+        G.ph += dt; if (G.ph >= 1) G.ph -= Math.floor(G.ph); } }
+    this.mixOut(lanes, C, this.out, false); }
+}
+
+// ===== GAIN: per-lane gain with distance cues (muffle, propagation delay, near reflections) =====
+class Gain extends Proc {
+  constructor(eng, spec) { super(eng, spec); this.L = []; }
+  units() { return this.Cs; }
+  prepare() { while (this.L.length < this.Cs) this.L.push({ buf: new Float32Array(1 << 15), w: 0, lp: 0, d: 0, g: 1, t: 1 }); }
+  process(lanes, C) { const sr = this.eng.sr, sm = 1 - Math.exp(-1 / (0.03 * sr)), REF = [2.9, 5.3, 7.7, 11.3], RG = [1, -0.8, 0.6, -0.45];
+    for (let c = 0; c < C; c++) { const L = this.L[c], gdb = this.g('gain', c), trim = dbToLin(this.g('trim', c)), muf = this.g('muffle', c), dist = this.g('distance', c);
+      const att = gdb === -Infinity ? 60 : -gdb, gt = dbToLin(gdb), fc = Math.max(200, 20000 * Math.pow(2, -muf * att / 6)), lpA = Math.exp(-TAU * fc / sr);
+      const dm = Math.pow(10, att / 20), Dt = dist > 0 ? Math.min(0.3, dist * 3 * (dm - 1) / 343) * sr : 0, rg = dist * 0.18 * (1 - 1 / dm), x = lanes[c];
+      for (let n = 0; n < BLOCK; n++) { L.t += (trim - L.t) * sm; let v = x[n] * L.t; L.g += (gt - L.g) * sm;
+        L.buf[L.w & 32767] = v; // always written, so switching Distance on never replays old audio
+        if (dist > 0 || L.d > 0.01) { L.d += (Dt - L.d) * sm; v = lagrange(L.buf, 32767, L.w, L.d + 1);
+          if (rg > 0) for (let k = 0; k < 4; k++) v += rg * RG[k] * lagrange(L.buf, 32767, L.w, L.d + 1 + REF[k] * sr / 1000 * (1 + 0.07 * c)); }
+        L.w++;
+        if (muf > 0 && att > 0) { L.lp = (1 - lpA) * v + lpA * L.lp; v = L.lp; } else L.lp = v;
+        x[n] = v * L.g; } } }
+}
+
+// ===== PLAY: 60 s stereo recorder with up to 16 enveloped, looping playheads =====
+class Play extends Proc {
+  constructor(eng, spec) { super(eng, spec); this.rec = null; this.len = 0; this.recording = false; this.out = []; for (let c = 0; c < 8; c++) this.out.push(new Float64Array(BLOCK)); this.wp = 0; }
+  setRec(on) { if (on) { if (!this.rec) { const n = this.eng.sr * 60; this.rec = [new Float32Array(n), new Float32Array(n)]; } this.recording = true; this.wp = 0; this.len = 0; } else this.recording = false; }
+  read(ch, p) { const b = this.rec[ch], i = Math.floor(p), f = p - i, n = this.len; const at = k => b[clamp(i + k, 0, n - 1)];
+    const xm1 = at(-1), x0 = at(0), x1 = at(1), x2 = at(2), fm1 = f + 1, f1 = f - 1, f2 = f - 2;
+    return -xm1 * f * f1 * f2 / 6 + x0 * fm1 * f1 * f2 / 2 - x1 * fm1 * f * f2 / 2 + x2 * fm1 * f * f1 / 6; }
+  process(lanes, C) { const U = this.units(), sr = this.eng.sr, A = this.eng.assignOf(this, false);
+    if (this.recording) { const r = this.rec, n0 = r[0].length; for (let n = 0; n < BLOCK && this.wp < n0; n++) { let l = 0, rr = 0, nl = 0, nr = 0; for (let c = 0; c < C; c++) { if (c & 1) { rr += lanes[c][n]; nr++; } else { l += lanes[c][n]; nl++; } } r[0][this.wp] = l / nl; r[1][this.wp] = nr ? rr / nr : l / nl; this.wp++; } this.len = this.wp; if (this.wp >= n0) this.recording = false; }
+    for (let c = 0; c < C; c++) this.out[c].fill(0);
+    if (this.len > 64) {
+      const F = this.g('fade'), sl = this.g('slant'), ease = this.g('ease'), dcS = this.g('declick') * sr / 1000, loop = this.g('loop') >= 0.5, all = this.g('all') >= 0.5, kStep = 1 / Math.max(1, dcS);
+      const env = (u, fi, fo) => { let e = 1; if (u < fi) e = u / fi; else if (u > 1 - fo) e = (1 - u) / fo; e = clamp(e, 0, 1); return clamp((e - 0.5) / (1 - ease + 1e-3) + 0.5, 0, 1); };
+      for (let i = 0; i < U; i++) { const H = this.ust(i, () => ({ on: false, wait: 0, v: [], done: false, u0: 0 })); const want = (this.u('play', i) >= 0.5) !== all;
+        const pos = this.g('position', i), dur = this.g('duration', i), r = this.g('rate', i) * Math.pow(2, this.u('pitch', i) / 12), gl = dbToLin(this.u('gain', i)) * dbToLin(this.g('gain', i)), sp = this.g('spread', i);
+        const regLen = Math.max(64, dur * this.len), rs = clamp(pos * this.len - regLen / 2, 0, Math.max(0, this.len - regLen)), absr = Math.abs(r), du = absr / regLen;
+        const outLen = absr > 1e-9 ? regLen / absr : 1e9, uMin = Math.min(0.45, dcS / outLen), fi = clamp(Math.max(F * sl, uMin), 1e-6, 0.95), fo = clamp(Math.max(F * (1 - sl), uMin), 1e-6, 0.95);
+        if (want && !H.on) { H.on = true; H.done = false; const st = this.u('start', i); H.wait = Math.ceil(st < 0 ? -st * outLen : st > 1 ? (st - 1) * outLen : 0); H.u0 = clamp(st, 0, 1); for (const v of H.v) v.kill = true; H.fresh = true; }
+        if (!want && H.on) { H.on = false; for (const v of H.v) v.kill = true; }
+        const [g0, gi] = this.rp('g' + this.ukey(i), gl);
+        for (let n = 0; n < BLOCK; n++) {
+          if (H.on && H.wait > 0) H.wait--; else if (H.on && H.fresh && !H.done) { H.fresh = false; H.v.push({ u: H.u0, k: H.u0 > 0 ? 0 : 1, kill: false, spawned: false }); }
+          let s0 = 0, s1 = 0, spawn = false;
+          for (const v of H.v) { if (v.kill) v.k = Math.max(0, v.k - kStep); else if (v.k < 1) v.k = Math.min(1, v.k + kStep);
+            const p = r >= 0 ? rs + v.u * regLen : rs + (1 - v.u) * regLen, e = env(v.u, fi, fo) * v.k;
+            s0 += e * this.read(0, p); s1 += e * this.read(1, p); const before = v.u; v.u += du;
+            if (loop && H.on && !v.kill && !v.spawned && before < 1 - fo && v.u >= 1 - fo) { v.spawned = true; spawn = true; } }
+          if (H.v.length) { let k = 0; for (const v of H.v) if (v.u < 1 && v.k > 0) H.v[k++] = v; H.v.length = k; }
+          if (spawn && H.v.length < 4) H.v.push({ u: 0, k: 1, kill: false, spawned: false }); // added after the loop: never grows while iterating
+          if (!loop && H.on && !H.fresh && H.wait <= 0 && H.v.length === 0) H.done = true;
+          const gg = g0 + gi * n; for (let c = 0; c < C; c++) { const a = A[i][c] ? 1 : sp; if (a > 0) this.out[c][n] += a * gg * ((c & 1) ? s1 : s0); } } } }
+    this.mixOut(lanes, C, this.out, false); }
+}
+
+// ===== VIZ: passes audio, measures per-lane RMS/peak and pairwise correlation =====
+class Viz extends Proc {
+  constructor(eng, spec) { super(eng, spec); this.rms = new Float64Array(8); this.pk = new Float64Array(8); this.clip = new Float64Array(8); this.cov = new Float64Array(64); }
+  process(lanes, C) { const a = 1 - Math.exp(-BLOCK / (0.3 * this.eng.sr));
+    for (let c = 0; c < C; c++) { let s = 0, p = 0; const x = lanes[c]; for (let n = 0; n < BLOCK; n++) { const v = x[n]; s += v * v; const q = Math.abs(v); if (q > p) p = q; } this.rms[c] += a * (s / BLOCK - this.rms[c]); this.pk[c] = Math.max(p, this.pk[c] * 0.97); this.clip[c] = p > 1 ? 750 : Math.max(0, this.clip[c] - 1); }
+    for (let c = 0; c < C; c++) for (let d = c; d < C; d++) { let s = 0; const x = lanes[c], y = lanes[d]; for (let n = 0; n < BLOCK; n += 2) s += x[n] * y[n]; this.cov[c * 8 + d] += a * (s * 2 / BLOCK - this.cov[c * 8 + d]); } }
+  report() { const C = this.Cs, rho = []; for (let c = 0; c < C; c++) { rho.push([]); for (let d = 0; d < C; d++) { const i = Math.min(c, d) * 8 + Math.max(c, d), den = Math.sqrt(this.cov[c * 9] * this.cov[d * 9]); rho[c].push(den > 1e-12 ? this.cov[i] / den : 0); } }
+    return { lanes: this.sel, rms: Array.from(this.rms.slice(0, C), v => Math.sqrt(v)), pk: Array.from(this.pk.slice(0, C)), clip: Array.from(this.clip.slice(0, C), v => v > 0 ? 1 : 0), rho }; }
+}
+
+// ---------- modulators ----------
+function easeShape(x, e) { if (e >= 0) x = e >= 0.999 ? 1 : Math.min(1, x / (1 - e)); else x = e <= -0.999 ? (x >= 1 ? 1 : 0) : Math.max(0, (x + e) / (1 + e)); return 0.5 - 0.5 * Math.cos(Math.PI * x); }
+const PEAK_CURVES = [x => Math.log1p(9 * x) / Math.log(10), x => Math.sin(x * Math.PI / 2), x => x, x => x * x * (3 - 2 * x), x => (Math.exp(3 * x) - 1) / (Math.exp(3) - 1)];
+function peakCurve(x, e) { const i = clamp(Math.floor(e), 0, 3), f = clamp(e - i, 0, 1); return (1 - f) * PEAK_CURVES[i](x) + f * PEAK_CURVES[i + 1](x); }
+class ModState {
+  constructor(type, seed) { this.type = type; this.rng = mulberry(seed); this.init(); }
+  init() { const r = this.rng;
+    if (this.type === 'agitation') { this.v0 = r() * 2 - 1; this.v1 = r() * 2 - 1; this.x = r(); this.dir = this.v1 > this.v0; this.jf = 1; this.out = this.v0; }
+    else if (this.type === 'control') { this.s = 0; this.buf = new Float32Array(4096); this.w = 0; this.out = 0; }
+    else { this.stage = 0; this.t = 0; this.out = 0; this.from = 0; this.prevTrig = false; this.reps = 0; } }
+  agT(p) { const rising = this.v1 > this.v0, share = clamp(rising ? 1 + p.slant : 1 - p.slant, 0.02, 1.98); return Math.max(1e-4, share / (2 * p.freq)) * this.jf; }
+  agNext(p) { const r = this.rng; this.v0 = this.v1; this.dir = !this.dir;
+    if (r() < p.cyclic) { const u = p.cyclic >= 0.999 ? 1 : 0.3 + 0.7 * (p.cyclic + (1 - p.cyclic) * r()); this.v1 = this.dir ? this.v0 + (1 - this.v0) * u : this.v0 - (1 + this.v0) * u; }
+    else this.v1 = r() * 2 - 1;
+    this.jf = 1 + p.jitter * (r() * 2 - 1) * 0.9; }
+  step(p, dt) {
+    if (this.type === 'agitation') {
+      if (p.freq > 0 && !(p.running < 0.5 && this.x >= 1)) {
+        let T = this.agT(p); this.x += dt / T; let guard = 0; // T recomputed every block, remainder carried in seconds
+        while (this.x >= 1 && guard++ < 512) { if (p.running < 0.5) { this.x = 1; break; } const excess = (this.x - 1) * T; this.agNext(p); T = this.agT(p); this.x = excess / T; } }
+      return this.out = (this.v0 + (this.v1 - this.v0) * easeShape(Math.min(this.x, 1), p.ease)) * p.amp; }
+    if (this.type === 'control') {
+      if (p.running >= 0.5) { const up = p.value > this.s, tau = p.smooth * (up ? 1 + p.slant : 1 - p.slant); this.s = tau <= 1e-4 ? p.value : this.s + (p.value - this.s) * (1 - Math.exp(-dt / tau)); }
+      const D = Math.round(p.delay / dt); if (D < 1) return this.out = this.s;
+      const N = 4096, old = this.buf[(this.w - Math.min(D, N - 1)) & (N - 1)]; this.buf[this.w & (N - 1)] = clamp(this.s + p.loop * old, -4, 4); this.w++; return this.out = clamp(old, -4, 4); }
+    // peak
+    const trig = p.trigger >= 0.5, rise = trig && !this.prevTrig; this.prevTrig = trig;
+    if (p.running >= 0.5 && (rise || (p.infinite >= 0.5 && this.stage === 0))) { if (rise ? this.rng() < p.chance : true) { this.stage = 1; this.t = 0; this.reps = 0; this.from = this.out; } }
+    const reps = Math.max(0, p.repeat | 0), segT = Math.max(p.infinite >= 0.5 ? 0.005 : 0, p.time / (reps + 1)), rT = segT * (1 + p.slant) / 2, fT = segT - rT;
+    if (this.stage === 1) { if (this.t < p.delay) this.t += dt; else { this.stage = 2; this.t = 0; } }
+    if (this.stage === 2) { this.t += dt; const x = rT <= 1e-4 ? 1 : Math.min(1, this.t / rT); this.out = this.from + (p.amp - this.from) * peakCurve(x, p.ease); if (x >= 1) { this.stage = (p.hold >= 0.5 && trig) ? 3 : 4; this.t = 0; } }
+    else if (this.stage === 3) { this.out = p.amp; if (!trig) { this.stage = 4; this.t = 0; } }
+    else if (this.stage === 4) { this.t += dt; const x = fT <= 1e-4 ? 1 : Math.min(1, this.t / fT); this.out = p.amp * (1 - peakCurve(x, p.ease)); if (x >= 1) { this.out = 0; this.reps++;
+        if (this.reps <= reps) { this.stage = 1; this.t = 0; this.from = 0; }
+        else if (p.infinite >= 0.5 && (p.hold < 0.5 || trig) && p.running >= 0.5) { this.stage = 1; this.t = 0; this.from = 0; this.reps = 0; }
+        else this.stage = 0; } }
+    return this.out; }
+}
+
+// ---------- engine ----------
+const PROC = { band: Band, time: Time, pitch: Pitch, comb: Comb, gen: Gen, gain: Gain, play: Play, viz: Viz };
+const BASSN = 1 << 16; // 1.36 s at 48 kHz: room for the latency of 32 Band modules
+class Engine {
+  constructor(sr) { this.sr = sr; this.C = 2; this.seed = 1; this.procs = []; this.mods = []; this.wires = []; this.byId = {}; this.mstate = {}; this.modOut = {}; this.lanes = []; for (let c = 0; c < 8; c++) this.lanes.push(new Float64Array(BLOCK));
+    this.hpL = new LR4('hp'); this.hpR = new LR4('hp'); this.lpM = new LR4('lp'); this.bassBuf = new Float64Array(BASSN); this.bw = 0; this.lcCur = -1; this.lcOld = 0; this.lcX = 1; this.bassBlk = new Float64Array(BLOCK);
+    this.limBuf = [new Float64Array(128), new Float64Array(128)]; this.lw = 0; this.limG = 1; this.out = { guard: 1, xover: 120, limit: 1, gain: 0, pan: [] }; this.patch = null; this.gen = null; this.assignCache = {}; this.pobj = {}; }
+  setPatch(pt) {
+    if (pt.gen !== this.gen) { this.gen = pt.gen; this.byId = {}; this.mstate = {}; this.modOut = {}; this.bassBuf.fill(0); this.limBuf[0].fill(0); this.limBuf[1].fill(0); this.limG = 1; this.lcCur = -1; } // new patch: no state carries over
+    this.patch = pt; this.C = pt.lanes; this.seed = pt.seed >>> 0; this.out = pt.out;
+    this.hpL.set(pt.out.xover, this.sr); this.hpR.set(pt.out.xover, this.sr); this.lpM.set(pt.out.xover, this.sr);
+    const old = this.byId; this.byId = {}; this.procs = []; this.assignCache = {};
+    for (const s of pt.procs) { const sel = []; for (let c = 0; c < pt.lanes; c++) if (s.lanes === undefined || (s.lanes >> c) & 1) sel.push(c); if (!sel.length) sel.push(0);
+      let p = old[s.id]; const key = pt.lanes + ':' + sel.join(',');
+      const fresh = !p || p.type !== s.type || p.laneKey !== key || (p.spec.bypass && !s.bypass); // un-bypass starts clean: no stale buffers replay
+      if (fresh) { const q = new PROC[s.type](this, s); if (p && p.type === 'play' && s.type === 'play') { q.rec = p.rec; q.len = p.len; } p = q; p.laneKey = key; }
+      p.spec = s; p.sel = sel; p.Cs = sel.length; p.sub = sel.map(c => this.lanes[c]); p.prune(); if (p.prepare) p.prepare(); this.procs.push(p); this.byId[s.id] = p; }
+    this.mods = pt.mods.map(m => Object.assign({}, m, { def: DEF[m.type] })); for (const m of this.mods) this.byId[m.id] = { spec: m, def: m.def, mod: true };
+    this.wires = pt.wires.filter(w => this.byId[w.src] && this.byId[w.dst]);
+    this.buildModGraph();
+    const live = new Set(this.mods.map(m => m.id + ':' + m.type)); for (const k in this.mstate) if (!live.has(k)) delete this.mstate[k]; }
+  instCount(target, key, unitScope) { const t = this.byId[target]; if (!t) return 0; if (t.mod) return this.modInst[target] || 1;
+    const d = t.def; if (t.type === 'gain') return t.Cs; if (unitScope || (d.glob[key] && d.glob[key].inst)) return Math.max(1, t.spec.units.length); return 1; }
+  buildModGraph() { const mods = this.mods, ids = mods.map(m => m.id), deps = {}; for (const id of ids) deps[id] = [];
+    for (const w of this.wires) if (this.byId[w.dst].mod && this.byId[w.src].mod) deps[w.dst].push(w.src);
+    const order = [], seen = {}, temp = {}; let cyc = false; const visit = id => { if (seen[id]) return; if (temp[id]) { cyc = true; return; } temp[id] = 1; for (const s of deps[id]) visit(s); temp[id] = 0; seen[id] = 1; order.push(id); };
+    ids.forEach(visit); this.cyclic = cyc; this.modOrder = order;
+    this.modInst = {}; for (let k = order.length - 1; k >= 0; k--) { const id = order[k]; let n = 0; for (const w of this.wires) if (w.src === id) { w.n = this.instCount(w.dst, w.key, w.unit); n += w.n; } this.modInst[id] = Math.max(1, n); }
+    for (const w of this.wires) { if (!this.byId[w.src].mod) continue; w.n = this.instCount(w.dst, w.key, w.unit); if (!w.vals || w.vals.length !== w.n) w.vals = new Float64Array(w.n); }
+    this.outW = {}; for (const id of ids) { let off = 0; this.outW[id] = []; for (const w of this.wires) if (w.src === id) { w.off = off; off += w.n; this.outW[id].push(w); } }
+    this.inW = {}; for (const w of this.wires) { const k = w.dst + '|' + w.key + '|' + (w.unit ? 1 : 0); (this.inW[k] || (this.inW[k] = [])).push(w); } }
+  assignOf(p, pairs) { const C = p.Cs, U = p.type === 'gain' ? C : p.spec.units.length, k = p.id + ':' + U + ':' + C + ':' + (pairs ? 1 : 0); return this.assignCache[k] || (this.assignCache[k] = assign(U, C, pairs && C % 2 === 0)); }
+  // effective value: nominal + sum(depth * scale * m), clamped in normalized space, then mapped (booleans threshold at 0.5)
+  modSum(id, key, unitScope, inst) { const ws = this.inW[id + '|' + key + '|' + unitScope]; if (!ws) return 0; let s = 0; for (const w of ws) s += w.depth * (w.vals[Math.min(inst, w.n - 1)] || 0) * (this.byId[w.src].def.bip ? 0.5 : 1); return s; }
+  val(p, key, unit, inst) { const d = unit >= 0 ? p.def.unit[key] : p.def.glob[key]; if (!d) return 0;
+    const us = unit >= 0 ? p.spec.units[unit] : null; let n = us ? us[key] : p.spec.g[key]; if (n === undefined) n = d.def;
+    n = clamp(n + this.modSum(p.id, key, unit >= 0 ? 1 : 0, inst), 0, 1);
+    let v = mapN(d, n); if (d.ninf && n <= 0) v = -Infinity; if (d.inf && n >= 0.98) v = Infinity; return v; }
+  runMods() { const dt = BLOCK / this.sr;
+    for (const id of this.modOrder) { const m = this.byId[id].spec, d = m.def, N = this.modInst[id], ows = this.outW[id]; if (!ows.length) continue;
+      const poly = m.polyadic !== false, K = poly ? N : 1, sk = id + ':' + m.type; let st = this.mstate[sk];
+      if (!st || st.length !== K) { const prev = st || []; st = []; for (let j = 0; j < K; j++) st.push(prev[j] || new ModState(m.type, hash(this.seed, id, j))); this.mstate[sk] = st; }
+      let outs = this.modOut[sk]; if (!outs || outs.length !== N) outs = this.modOut[sk] = new Float64Array(N);
+      const p = this.pobj[m.type] || (this.pobj[m.type] = {});
+      for (let j = 0; j < K; j++) { for (const k in d.glob) { const dd = d.glob[k]; let n = m.g[k]; if (n === undefined) n = dd.def; p[k] = mapN(dd, clamp(n + this.modSum(id, k, 0, j), 0, 1)); } if (m.type === 'peak' && m.trig) p.trigger = 1; outs[j] = st[j].step(p, dt); }
+      if (!poly) outs.fill(outs[0]);
+      for (const w of ows) for (let k = 0; k < w.n; k++) w.vals[k] = outs[w.off + k]; } }
+  latency() { let L = 0; for (const p of this.procs) if (!p.spec.bypass) L += p.latency; return L; }
+  active() { return this.procs.some(p => !p.spec.bypass); }
+  process(inL, inR, outL, outR) { const C = this.C, o = this.out, lanes = this.lanes;
+    if (!this.patch || (!this.active() && !o.guard && !o.limit && !o.gain)) { outL.set(inL); outR.set(inR); return; }
+    this.runMods();
+    const bass = this.bassBlk, Lc = Math.min(this.latency(), BASSN - BLOCK - 1);
+    if (this.lcCur < 0) { this.lcCur = Lc; this.lcX = 1; } else if (Lc !== this.lcCur) { this.lcOld = this.lcCur; this.lcCur = Lc; this.lcX = 0; } // latency changed: crossfade the bass read point
+    for (let n = 0; n < BLOCK; n++) { let l = inL[n], r = inR[n];
+      if (o.guard) { const m = this.lpM.tick(0.5 * (l + r)), M = BASSN - 1; this.bassBuf[this.bw & M] = m; let b = this.bassBuf[(this.bw - this.lcCur) & M];
+        if (this.lcX < 1) { b = this.lcX * b + (1 - this.lcX) * this.bassBuf[(this.bw - this.lcOld) & M]; this.lcX = Math.min(1, this.lcX + 1 / 2048); } bass[n] = b; this.bw++; l = this.hpL.tick(l); r = this.hpR.tick(r); }
+      for (let c = 0; c < C; c++) lanes[c][n] = (c & 1) ? r : l; }
+    for (const p of this.procs) { if (p.spec.bypass) continue; p.process(p.Cs === C ? lanes : p.sub, p.Cs);
+      if (p.Cs < C && p.latency > 0) { if (!p.pad) { p.pad = []; p.padW = 0; } const Lt = p.latency;
+        for (let c = 0; c < C; c++) { if (p.sel.includes(c)) continue; const pb = p.pad[c] || (p.pad[c] = new Float64Array(4096)), x = lanes[c];
+          for (let n = 0; n < BLOCK; n++) { const w = (p.padW + n) & 4095; pb[w] = x[n]; x[n] = pb[(w - Lt) & 4095]; } }
+        p.padW = (p.padW + BLOCK) & 4095; } }
+    const K = C / 2, pan = o.pan || [], gl = this.gl || (this.gl = new Float64Array(8)), gr = this.gr || (this.gr = new Float64Array(8));
+    for (let c = 0; c < C; c++) { const pp = clamp(pan[c] === undefined ? ((c & 1) ? 1 : -1) : pan[c], -1, 1), th = (pp + 1) * Math.PI / 4, lev = (o.lev && o.lev[c] !== undefined) ? o.lev[c] : 1; gl[c] = Math.cos(th) * lev / K; gr[c] = Math.sin(th) * lev / K; }
+    const og = dbToLin(o.gain || 0), LA = 64, ceil = 0.891, att = 1 - Math.exp(-4 / LA), rel = 1 - Math.exp(-1 / (0.08 * this.sr)), B0 = this.limBuf[0], B1 = this.limBuf[1];
+    for (let n = 0; n < BLOCK; n++) { let l = 0, r = 0; for (let c = 0; c < C; c++) { const v = lanes[c][n]; l += gl[c] * v; r += gr[c] * v; }
+      if (o.guard) { l += bass[n]; r += bass[n]; } l *= og; r *= og;
+      if (o.limit) { // 64-sample lookahead: gain settles within the lookahead, no instant steps; final clamp guarantees the ceiling
+        B0[this.lw & 127] = l; B1[this.lw & 127] = r; let pk = 0; for (let k = 0; k < LA; k++) { const i = (this.lw - k) & 127, a = Math.max(Math.abs(B0[i]), Math.abs(B1[i])); if (a > pk) pk = a; }
+        const tgt = pk > ceil ? ceil / pk : 1; this.limG += (tgt - this.limG) * (tgt < this.limG ? att : rel);
+        l = clamp(B0[(this.lw - LA) & 127] * this.limG, -ceil, ceil); r = clamp(B1[(this.lw - LA) & 127] * this.limG, -ceil, ceil); this.lw++; }
+      outL[n] = l; outR[n] = r; } }
+  modDisplay() { const o = {}; for (const w of this.wires) if (this.byId[w.src] && this.byId[w.src].mod) o[w.id] = Array.from(w.vals.slice(0, 16)); return o; }
+}
+
+const API = { Engine, DEF, mapN, unmapV, assign, BLOCK, softLimit, lagrange, hash, mulberry, ModState, easeShape, FFT };
+if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.AtelierDSP = API;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
