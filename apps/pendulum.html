@@ -8,7 +8,7 @@
 html,body{margin:0;height:100%;background:var(--paper);color:var(--ink);font:15px Georgia,"Iowan Old Style",serif;overflow:hidden}
 #wrap{position:fixed;inset:0;display:flex;flex-direction:column}
 #stage{flex:1;position:relative;min-height:0}
-#stage canvas{position:absolute;inset:0;width:100%;height:100%}
+#stage{overflow:hidden}#stage canvas{position:absolute;inset:0;width:100%;height:100%}#stage #ink{inset:auto;transform-origin:50% 50%}
 .bar{display:flex;gap:6px;padding:6px 8px;justify-content:center;align-items:center;flex-wrap:wrap}
 .top{padding-top:max(8px,env(safe-area-inset-top))}.bot{padding-bottom:max(10px,env(safe-area-inset-bottom))}
 button{background:transparent;color:var(--ink);border:1px solid var(--ink);border-radius:6px;min-width:40px;min-height:40px;padding:0 10px;font:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
@@ -32,7 +32,7 @@ button.on{background:var(--ink);color:var(--paper)}
   <span class="grp"><span class="k">turn</span><button id="td">−</button><span class="v" id="tv"></span><button id="tu">+</button></span>
   <span class="grp"><span class="k">divide</span><button id="dd">−</button><span class="v" id="dv"></span><button id="du">+</button></span>
  </div>
- <div id="stage"><canvas id="ink"></canvas><canvas id="arm"></canvas></div>
+ <div id="stage"><canvas id="pap"></canvas><canvas id="ink"></canvas><canvas id="arm"></canvas></div>
  <div class="bar bot"><button id="rel">Release</button><button id="push">Push</button><button id="pause">Pause</button><button id="arms" class="on">Arms</button><button id="clr">Clear</button></div>
 </div>
 <script>{
@@ -55,22 +55,24 @@ function makeSolver(N){const A=new Float64Array(N*(N+1)),M=new Float64Array(N),k
 function energy(n,th,w,l,m,g){let y=0,vx=0,vy=0,E=0;for(let i=0;i<n;i++){y-=l[i]*Math.cos(th[i]);vx+=l[i]*Math.cos(th[i])*w[i];vy+=l[i]*Math.sin(th[i])*w[i];E+=.5*m[i]*(vx*vx+vy*vy)+m[i]*g*y}return E}
 function rng(seed){let a=seed>>>0;return()=>{a=(a+0x6D2B79F5)>>>0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
 
-const $=id=>document.getElementById(id),inkC=$('ink'),armC=$('arm'),ix=inkC.getContext('2d'),ax=armC.getContext('2d');
+const $=id=>document.getElementById(id),papC=$('pap'),px=papC.getContext('2d'),inkC=$('ink'),armC=$('arm'),ix=inkC.getContext('2d'),ax=armC.getContext('2d');
 const MAXN=8,G=9.81,H=1/1200,S=makeSolver(MAXN);
 const SPEEDS=[0.125,0.25,0.5,1,2,4];
 const TURNS=[0,1,2,3,5,8,12,20,30];let ti=0,div=1,phi=0;
 let n=2,sel=0,si=3,spin=6,seed=1,paused=false,showArms=true;
 const L=new Float64Array(MAXN).fill(1),Mw=new Float64Array(MAXN).fill(1),th=new Float64Array(MAXN),w=new Float64Array(MAXN);
 for(let i=0;i<MAXN;i++){L[i]=[1,0.7,0.5,0.4,0.6,0.3,0.5,0.4][i];Mw[i]=[2,1.5,1,1,1,0.5,0.5,0.5][i]}
-let W=0,Hh=0,DPR=1,last=null,SC=1;
+let W=0,Hh=0,DPR=1,last=null,SC=1,D=0;
 function fit(){DPR=Math.min(2,devicePixelRatio||1);const r=$('stage').getBoundingClientRect();W=r.width;Hh=r.height;
- for(const c of[inkC,armC]){c.width=W*DPR|0;c.height=Hh*DPR|0;c.getContext('2d').setTransform(DPR,0,0,DPR,0,0)}paper();rescale();last=null}
+ for(const c of[papC,armC]){c.width=W*DPR|0;c.height=Hh*DPR|0;c.getContext('2d').setTransform(DPR,0,0,DPR,0,0)}
+ D=Math.ceil(Math.hypot(W,Hh))+4;inkC.width=D*DPR|0;inkC.height=D*DPR|0;ix.setTransform(DPR,0,0,DPR,0,0);
+ Object.assign(inkC.style,{width:D+'px',height:D+'px',left:(W-D)/2+'px',top:(Hh-D)/2+'px'});paper();rescale();last=null}
 // parchment: seeded fibres and mottling, drawn once
-function paper(){const R=rng(77);ix.fillStyle='#eadcb8';ix.fillRect(0,0,W,Hh);
- for(let i=0;i<260;i++){const x=R()*W,y=R()*Hh,r=20+R()*120,g=ix.createRadialGradient(x,y,0,x,y,r);const a=0.012+0.025*R();
-  g.addColorStop(0,R()<.45?`rgba(160,110,50,${a})`:`rgba(255,248,225,${a})`);g.addColorStop(1,'rgba(0,0,0,0)');ix.fillStyle=g;ix.fillRect(x-r,y-r,2*r,2*r)}
- ix.strokeStyle='rgba(110,80,40,0.06)';ix.lineWidth=0.6;for(let i=0;i<500;i++){const x=R()*W,y=R()*Hh,a=R()*Math.PI;ix.beginPath();ix.moveTo(x,y);ix.lineTo(x+Math.cos(a)*(4+R()*14),y+Math.sin(a)*(4+R()*14));ix.stroke()}
- const v=ix.createRadialGradient(W/2,Hh/2,Math.min(W,Hh)*0.3,W/2,Hh/2,Math.max(W,Hh)*0.75);v.addColorStop(0,'rgba(0,0,0,0)');v.addColorStop(1,'rgba(110,70,25,0.16)');ix.fillStyle=v;ix.fillRect(0,0,W,Hh)}
+function paper(){const R=rng(77);px.fillStyle='#eadcb8';px.fillRect(0,0,W,Hh);
+ for(let i=0;i<260;i++){const x=R()*W,y=R()*Hh,r=20+R()*120,g=px.createRadialGradient(x,y,0,x,y,r);const a=0.012+0.025*R();
+  g.addColorStop(0,R()<.45?`rgba(160,110,50,${a})`:`rgba(255,248,225,${a})`);g.addColorStop(1,'rgba(0,0,0,0)');px.fillStyle=g;px.fillRect(x-r,y-r,2*r,2*r)}
+ px.strokeStyle='rgba(110,80,40,0.06)';px.lineWidth=0.6;for(let i=0;i<500;i++){const x=R()*W,y=R()*Hh,a=R()*Math.PI;px.beginPath();px.moveTo(x,y);px.lineTo(x+Math.cos(a)*(4+R()*14),y+Math.sin(a)*(4+R()*14));px.stroke()}
+ const v=px.createRadialGradient(W/2,Hh/2,Math.min(W,Hh)*0.3,W/2,Hh/2,Math.max(W,Hh)*0.75);v.addColorStop(0,'rgba(0,0,0,0)');v.addColorStop(1,'rgba(110,70,25,0.16)');px.fillStyle=v;px.fillRect(0,0,W,Hh)}
 function scale(){let s=0;for(let i=0;i<n;i++)s+=L[i];return Math.min(W,Hh)*0.47/s}
 function tip(){let x=0,y=0;for(let i=0;i<n;i++){x+=L[i]*Math.sin(th[i]);y+=L[i]*Math.cos(th[i])}return[x,y]}
 function rescale(){SC=scale()}
@@ -91,20 +93,22 @@ $('pd').onclick=()=>{spin=Math.max(0,spin-1);ui()};$('pu').onclick=()=>{spin=Mat
 $('push').onclick=()=>{const k=Math.max(spin,3);w[sel]+=w[sel]<0?-k:k};
 $('pause').onclick=()=>{paused=!paused;$('pause').classList.toggle('on',paused);$('pause').textContent=paused?'Play':'Pause'};
 $('arms').onclick=()=>{showArms=!showArms;$('arms').classList.toggle('on',showArms)};
-$('clr').onclick=()=>{paper();rescale();last=null;phi=0};
+$('clr').onclick=()=>{ix.clearRect(0,0,D,D);rescale();last=null;phi=0};
 addEventListener('resize',fit);
 function frame(){const sc=SC,ox=W/2,oy=Hh/2;
  if(!paused){const steps=Math.round(SPEEDS[si]/60/H),om=TURNS[ti]*Math.PI/180,pts=last?[last]:[];
   for(let k=0;k<steps;k++){S.step(n,th,w,L,Mw,G,H);phi+=om*H;
    if(k%2===1||k===steps-1){const[x,y]=tip(),c=Math.cos(phi),sn=Math.sin(phi);pts.push([(x*c+y*sn)*sc,(-x*sn+y*c)*sc])}}
   if(pts.length>1){ix.strokeStyle='rgba(27,20,13,0.82)';ix.lineWidth=1.1;ix.lineCap='round';ix.lineJoin='round';
-   for(let d=0;d<div;d++){ix.save();ix.translate(ox,oy);ix.rotate(2*Math.PI*d/div);ix.beginPath();ix.moveTo(pts[0][0],pts[0][1]);for(let i=1;i<pts.length;i++)ix.lineTo(pts[i][0],pts[i][1]);ix.stroke();ix.restore()}}
+   for(let d=0;d<div;d++){ix.save();ix.translate(D/2,D/2);ix.rotate(2*Math.PI*d/div);ix.beginPath();ix.moveTo(pts[0][0],pts[0][1]);for(let i=1;i<pts.length;i++)ix.lineTo(pts[i][0],pts[i][1]);ix.stroke();ix.restore()}}
   last=pts[pts.length-1]||last}
+ inkC.style.transform=`rotate(${phi}rad)`;
  ax.clearRect(0,0,W,Hh);
- if(showArms){ax.save();ax.translate(ox,oy);ax.rotate(-phi);ax.translate(-ox,-oy);let x=ox,y=oy;ax.strokeStyle='rgba(27,20,13,0.55)';ax.lineWidth=1;ax.beginPath();ax.moveTo(x,y);
-  const pts=[];for(let i=0;i<n;i++){x+=L[i]*Math.sin(th[i])*sc;y+=L[i]*Math.cos(th[i])*sc;ax.lineTo(x,y);pts.push([x,y])}ax.stroke();
-  ax.fillStyle='#1b140d';ax.beginPath();ax.arc(ox,oy,2.5,0,7);ax.fill();
-  pts.forEach((p,i)=>{const r=2.5+2.2*Math.sqrt(Mw[i]);ax.beginPath();ax.arc(p[0],p[1],r,0,7);i===sel?(ax.fillStyle='#eadcb8',ax.fill(),ax.lineWidth=1.5,ax.stroke()):(ax.fillStyle='#1b140d',ax.fill())});ax.restore()}
+ if(showArms){const pts=[];let x=0,y=0;for(let i=0;i<n;i++){x+=L[i]*Math.sin(th[i])*sc;y+=L[i]*Math.cos(th[i])*sc;pts.push([x,y])}
+  for(let d=div-1;d>=0;d--){const main=d===0;ax.save();ax.translate(ox,oy);ax.rotate(2*Math.PI*d/div);ax.globalAlpha=main?1:0.28;
+   ax.strokeStyle='rgba(27,20,13,0.55)';ax.lineWidth=1;ax.beginPath();ax.moveTo(0,0);pts.forEach(p=>ax.lineTo(p[0],p[1]));ax.stroke();
+   pts.forEach((p,i)=>{const r=2.5+2.2*Math.sqrt(Mw[i]);ax.beginPath();ax.arc(p[0],p[1],r,0,7);(main&&i===sel)?(ax.fillStyle='#eadcb8',ax.fill(),ax.lineWidth=1.5,ax.stroke()):(ax.fillStyle='#1b140d',ax.fill())});ax.restore()}
+  ax.fillStyle='#1b140d';ax.beginPath();ax.arc(ox,oy,2.5,0,7);ax.fill()}
  requestAnimationFrame(frame)}
 fit();release();ui();frame();
 }</script></body></html>
