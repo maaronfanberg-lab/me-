@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Epicycles</title>
+<meta name="claude:search" content="Fourier epicycles on a dark ground: chains of rotating circles trace closed curves taken from math, including Szego's curve, Taylor sums of ln(1+z) and e^z around a circle, and the chord path of squares mod 100. A spectrum of the Fourier coefficients sits below. Buttons pick the curve, add or remove terms, or let the term count grow on its own.">
+<style>
+html,body{margin:0;height:100%;background:#07070c;color:#d8d4e8;font:14px -apple-system,system-ui,sans-serif;overflow:hidden}
+#wrap{position:fixed;inset:0;display:flex;flex-direction:column}
+canvas{flex:1;width:100%;min-height:0;display:block}
+.bar{display:flex;gap:6px;padding:8px;justify-content:center;flex-wrap:wrap;background:#0d0c16}
+.top{padding-top:max(8px,env(safe-area-inset-top))}.bot{padding-bottom:max(8px,env(safe-area-inset-bottom))}
+button{background:#1b1930;color:#d8d4e8;border:1px solid #2f2b4d;border-radius:10px;padding:9px 13px;font:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent;min-height:40px}
+button.on{background:#e8c56a;color:#07070c;border-color:#e8c56a}
+.lab{align-self:center;opacity:.75;min-width:76px;text-align:center;font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<div id="wrap"><div class="bar top" id="cur"></div><canvas id="c"></canvas>
+<div class="bar bot"><button id="dn">−</button><span class="lab" id="L"></span><button id="up">+</button><button id="grow" class="on">Grow</button><button id="rst">Reset</button></div></div>
+<script>{
+// ---------- pure math core (tested in node) ----------
+function rng(seed){let a=seed>>>0;return()=>{a=(a+0x6D2B79F5)>>>0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+
+// ---- 3D hard-sphere gas ----
+function makeGas(N,seed,v0){
+  const R=rng(seed),d=0.02,G=25;
+  const p=new Float32Array(3*N),v=new Float32Array(3*N);
+  for(let i=0;i<N;i++){
+    for(let k=0;k<3;k++)p[3*i+k]=d+R()*(1-2*d);
+    // every particle starts with the SAME speed, random direction
+    const u=2*R()-1,ph=2*Math.PI*R(),s=Math.sqrt(1-u*u);
+    v[3*i]=v0*s*Math.cos(ph);v[3*i+1]=v0*s*Math.sin(ph);v[3*i+2]=v0*u;
+  }
+  return{N,p,v,d,G,head:new Int32Array(G*G*G),next:new Int32Array(N),steps:0};
+}
+function stepGas(g,dt){
+  const{N,p,v,d,G,head,next}=g,r=d/2;
+  for(let i=0;i<3*N;i++){p[i]+=v[i]*dt;
+    if(p[i]<r){p[i]=2*r-p[i];v[i]=Math.abs(v[i])}else if(p[i]>1-r){p[i]=2*(1-r)-p[i];v[i]=-Math.abs(v[i])}}
+  head.fill(-1);
+  const cell=i=>{const x=Math.min(G-1,p[3*i]*G|0),y=Math.min(G-1,p[3*i+1]*G|0),z=Math.min(G-1,p[3*i+2]*G|0);return(x*G+y)*G+z};
+  for(let i=0;i<N;i++){const c=cell(i);next[i]=head[c];head[c]=i}
+  const d2=d*d;
+  for(let i=0;i<N;i++){
+    const cx=Math.min(G-1,p[3*i]*G|0),cy=Math.min(G-1,p[3*i+1]*G|0),cz=Math.min(G-1,p[3*i+2]*G|0);
+    for(let ax=-1;ax<=1;ax++)for(let ay=-1;ay<=1;ay++)for(let az=-1;az<=1;az++){
+      const X=cx+ax,Y=cy+ay,Z=cz+az;if(X<0||Y<0||Z<0||X>=G||Y>=G||Z>=G)continue;
+      for(let j=head[(X*G+Y)*G+Z];j>=0;j=next[j]){if(j<=i)continue;
+        const dx=p[3*j]-p[3*i],dy=p[3*j+1]-p[3*i+1],dz=p[3*j+2]-p[3*i+2],q=dx*dx+dy*dy+dz*dz;
+        if(q>=d2||q===0)continue;
+        const rv=(v[3*j]-v[3*i])*dx+(v[3*j+1]-v[3*i+1])*dy+(v[3*j+2]-v[3*i+2])*dz;
+        if(rv>=0)continue;                       // only approaching pairs
+        const f=rv/q;                            // equal masses: swap normal components
+        v[3*i]+=f*dx;v[3*i+1]+=f*dy;v[3*i+2]+=f*dz;v[3*j]-=f*dx;v[3*j+1]-=f*dy;v[3*j+2]-=f*dz;}
+    }
+  }
+  g.steps++;
+}
+function gasA(g){let s=0;for(let i=0;i<3*g.N;i++)s+=g.v[i]*g.v[i];return Math.sqrt(s/(3*g.N))}
+function mb(x,a){return Math.sqrt(2/Math.PI)*x*x/(a*a*a)*Math.exp(-x*x/(2*a*a))}
+function speedHist(g,bins,vmax){const h=new Float64Array(bins),w=vmax/bins;
+  for(let i=0;i<g.N;i++){const s=Math.hypot(g.v[3*i],g.v[3*i+1],g.v[3*i+2]);const b=s/w|0;if(b<bins)h[b]++}
+  for(let b=0;b<bins;b++)h[b]/=g.N*w;return h}
+function tvDistance(g,bins,vmax){const h=speedHist(g,bins,vmax),a=gasA(g),w=vmax/bins;let t=0;
+  for(let b=0;b<bins;b++)t+=Math.abs(h[b]-mb((b+.5)*w,a))*w;return t/2}
+
+// ---- Szego curve: inner branch of |z e^{1-z}| = 1 ----
+function szego(M){const pts=[];
+  for(let k=0;k<M;k++){const th=-Math.PI+2*Math.PI*k/M,c=Math.cos(th);
+    let lo=1e-9,hi=c>1e-9?1/c:50;const f=r=>Math.log(r)+1-r*c;
+    for(let it=0;it<200;it++){const m=(lo+hi)/2;f(m)<0?lo=m:hi=m}
+    const r=(lo+hi)/2;pts.push([r*Math.cos(th),r*Math.sin(th)])}
+  return pts}
+function dft(pts){const M=pts.length,out=[];
+  for(let n=-M/2;n<M/2;n++){let re=0,im=0;
+    for(let k=0;k<M;k++){const ang=-2*Math.PI*n*k/M,c=Math.cos(ang),s=Math.sin(ang);
+      re+=pts[k][0]*c-pts[k][1]*s;im+=pts[k][0]*s+pts[k][1]*c}
+    out.push({n,re:re/M,im:im/M,amp:Math.hypot(re,im)/M})}
+  return out.sort((a,b)=>b.amp-a.amp)}
+function epi(coef,K,t){let x=0,y=0;const chain=[[0,0]];
+  for(let i=0;i<K;i++){const c=coef[i],ang=2*Math.PI*c.n*t,cs=Math.cos(ang),sn=Math.sin(ang);
+    x+=c.re*cs-c.im*sn;y+=c.re*sn+c.im*cs;chain.push([x,y])}
+  return chain}
+
+// ---- MDP from the post ----
+const MDP={S:[1,2,3,4,5],A:{
+  1:[{name:'to 2',R:-5,T:[[2,1]]},{name:'to 4',R:-2,T:[[4,1]]}],
+  2:[{name:'to 1',R:-10,T:[[1,1]]},{name:'to 3',R:-1,T:[[3,1]]}],
+  3:[{name:'to 2',R:-5,T:[[2,1]]},{name:'to 4',R:-5,T:[[4,1]]},{name:'to 5',R:0,T:[[5,1]]}],
+  4:[{name:'drift',R:0,T:[[1,.1],[4,.5],[3,.4]]}],
+  5:[{name:'stay',R:0,T:[[5,1]]}]}};
+function sweep(V,g){const W={},pol={};
+  for(const s of MDP.S){let best=-Infinity,bi=0;
+    MDP.A[s].forEach((a,i)=>{let q=0;for(const[s2,pr]of a.T)q+=pr*(a.R+g*V[s2]);if(q>best){best=q;bi=i}});
+    W[s]=best;pol[s]=bi}
+  return{V:W,pol}}
+
+function rs(poly,M){ // resample closed polyline to M points by arc length
+  const L=[0];for(let i=1;i<=poly.length;i++){const a=poly[i-1],b=poly[i%poly.length];L.push(L[i-1]+Math.hypot(b[0]-a[0],b[1]-a[1]))}
+  const T=L[L.length-1],out=[];let j=0;
+  for(let k=0;k<M;k++){const s=T*k/M;while(L[j+1]<s)j++;const f=(s-L[j])/(L[j+1]-L[j]||1),a=poly[j],b=poly[(j+1)%poly.length];out.push([a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f])}
+  return out}
+function norm(P){let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const[x,y]of P){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
+  const s=2/Math.max(x1-x0,y1-y0),cx=(x0+x1)/2,cy=(y0+y1)/2;return P.map(([x,y])=>[(x-cx)*s,(y-cy)*s])}
+function cmul(a,b){return[a[0]*b[0]-a[1]*b[1],a[0]*b[1]+a[1]*b[0]]}
+function taylorOnCircle(coef,R,M){const P=[];for(let k=0;k<M;k++){const t=2*Math.PI*k/M,z=[R*Math.cos(t),R*Math.sin(t)];let p=[1,0],s=[0,0];
+  for(let j=0;j<coef.length;j++){s=[s[0]+coef[j]*p[0],s[1]+coef[j]*p[1]];p=cmul(p,z)}P.push(s)}return P}
+const CURVES={
+ 'Szegő':()=>szego(1024),
+ 'ln(1+z)':()=>taylorOnCircle([0,...Array.from({length:12},(_,j)=>(j%2?-1:1)/(j+1))],1,1024),
+ 'eᶻ':()=>{const c=[1];for(let j=1;j<=9;j++)c.push(c[j-1]/j);return taylorOnCircle(c,5,1024)},
+ 'i² mod 100':()=>{const n=100,poly=[];for(let i=0;i<n;i++){const r=(i*i)%n,t=Math.PI/2-2*Math.PI*r/n;poly.push([Math.cos(t),Math.sin(t)])}return rs(poly,1024)},
+};
+
+const cv=document.getElementById('c'),cx=cv.getContext('2d'),L=document.getElementById('L'),gb=document.getElementById('grow');
+let W=0,H=0;function fit(){const d=Math.min(2,devicePixelRatio||1),r=cv.getBoundingClientRect();W=r.width;H=r.height;cv.width=W*d|0;cv.height=H*d|0;cx.setTransform(d,0,0,d,0,0)}
+addEventListener('resize',()=>{fit();geo=null});
+function ramp(t){t=Math.max(0,Math.min(1,t));const s=[[40,20,90],[120,40,160],[220,70,120],[250,150,60],[250,240,170]];
+ const x=t*(s.length-1),i=Math.min(s.length-2,x|0),f=x-i,a=s[i],b=s[i+1];return`rgb(${a[0]+(b[0]-a[0])*f|0},${a[1]+(b[1]-a[1])*f|0},${a[2]+(b[2]-a[2])*f|0})`}
+const Ks=[1,2,3,4,5,6,8,10,13,17,21,27,34,44,55,72,89,115,144,233,377,610,1024];
+let P,cf,ki=0,t=0,trail=[],grow=true,name,laps=[];
+const hc=document.createElement('canvas'),hx=hc.getContext('2d');let geo=null;
+const ST={};let dir=1;
+function lapStyle(c,K){c.globalAlpha=0.42;c.strokeStyle=ramp(0.2+0.8*Math.log(K)/Math.log(1024));c.lineWidth=1.4}
+function drawLap(l){if(!geo)return;const{ox,oy,S}=geo,p=l.pts;lapStyle(hx,l.K);hx.beginPath();hx.moveTo(ox+p[0]*S,oy-p[1]*S);for(let j=2;j<p.length;j+=2)hx.lineTo(ox+p[j]*S,oy-p[j+1]*S);hx.stroke();hx.globalAlpha=1}
+function commit(){if(trail.length>1){const f=new Float32Array(trail.length*2);trail.forEach((q,i)=>{f[2*i]=q[0];f[2*i+1]=q[1]});const l={pts:f,K:Ks[ki]};laps.push(l);drawLap(l)}trail=[]}
+function paintHist(){if(!geo)return;const d=Math.min(2,devicePixelRatio||1);hc.width=W*d|0;hc.height=H*d|0;hx.setTransform(d,0,0,d,0,0);hx.lineCap='round';hx.lineJoin='round';laps.forEach(drawLap)}
+function pick(n){if(name){commit();ST[name]={P,cf,ki,t,laps,dir}}name=n;
+ if(ST[n]){({P,cf,ki,t,laps,dir}=ST[n])}else{P=norm(CURVES[n]());cf=dft(P);ki=0;t=0;laps=[];dir=1}trail=[];paintHist();
+ document.querySelectorAll('#cur button').forEach(b=>b.classList.toggle('on',b.textContent===n))}
+const cur=document.getElementById('cur');for(const n in CURVES){const b=document.createElement('button');b.textContent=n;b.onclick=()=>pick(n);cur.appendChild(b)}
+document.getElementById('dn').onclick=()=>{commit();ki=Math.max(0,ki-1)};
+document.getElementById('up').onclick=()=>{commit();ki=Math.min(Ks.length-1,ki+1)};
+document.getElementById('rst').onclick=()=>{laps=[];trail=[];ki=0;t=0;dir=1;delete ST[name];paintHist()};
+gb.onclick=()=>{grow=!grow;gb.classList.toggle('on',grow)};
+const STEP=1/600;
+function frame(){cx.fillStyle='#07070c';cx.fillRect(0,0,W,H);
+ const K=Ks[ki],top=H*0.78,S=Math.min(W,top)*0.4,ox=W/2,oy=top/2,X=p=>ox+p[0]*S,Y=p=>oy-p[1]*S;
+ if(!geo||geo.W!==W||geo.H!==H){geo={ox,oy,S,W,H};paintHist()}
+ cx.drawImage(hc,0,0,W,H);
+ cx.strokeStyle='#1d1a30';cx.lineWidth=1;cx.beginPath();P.forEach((p,i)=>i?cx.lineTo(X(p),Y(p)):cx.moveTo(X(p),Y(p)));cx.closePath();cx.stroke();
+ const sub=4;for(let s=0;s<sub;s++){t+=STEP/sub;const ch=epi(cf,K,t);trail.push(ch[ch.length-1])}
+ const ch=epi(cf,K,t),show=Math.min(K,80);
+ cx.lineWidth=1;for(let i=0;i<show;i++){const r=cf[i].amp*S;if(r<0.8)continue;cx.strokeStyle=ramp(0.15+0.6*i/show);cx.globalAlpha=0.35;cx.beginPath();cx.arc(X(ch[i]),Y(ch[i]),r,0,7);cx.stroke()}
+ cx.globalAlpha=0.8;cx.strokeStyle='#8b83b8';cx.beginPath();ch.slice(0,show+1).forEach((p,i)=>i?cx.lineTo(X(p),Y(p)):cx.moveTo(X(p),Y(p)));cx.stroke();
+ cx.globalAlpha=1;cx.lineWidth=2;cx.lineCap='round';const n=trail.length;
+ for(let i=1;i<n;i++){cx.strokeStyle=ramp(0.25+0.75*i/n);cx.beginPath();cx.moveTo(X(trail[i-1]),Y(trail[i-1]));cx.lineTo(X(trail[i]),Y(trail[i]));cx.stroke()}
+ const tip=ch[ch.length-1];cx.fillStyle='#fff6d8';cx.beginPath();cx.arc(X(tip),Y(tip),3.5,0,7);cx.fill();
+ const used=new Set(cf.slice(0,K).map(c=>c.n)),amp={};cf.forEach(c=>amp[c.n]=c.amp);
+ const F=40,gx=W*0.05,gw=W*0.9,gy=H*0.98,gh=H*0.15,mx=cf[0].amp;
+ for(let f=-F;f<=F;f++){const a=Math.sqrt(amp[f]/mx),x=gx+gw*(f+F)/(2*F);cx.fillStyle=used.has(f)?ramp(0.35+0.6*a):'#2a2742';cx.fillRect(x-gw/(4*F),gy-a*gh,gw/(2*F),a*gh)}
+ L.textContent=K+' terms';
+ if(t>=1){t-=1;commit();if(grow){if(ki+dir<0||ki+dir>=Ks.length)dir=-dir;ki+=dir}}
+ requestAnimationFrame(frame)}
+fit();pick('Szegő');frame();
+}</script></body></html>
