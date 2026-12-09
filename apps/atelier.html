@@ -31,6 +31,8 @@ textarea { width:100%; min-height:120px; font:12px ui-monospace, monospace; colo
 .row .val { text-align:center; font-variant-numeric:tabular-nums; font-size:14px; background:#101217; border:1px solid var(--line); border-radius:8px; padding:6px 2px; min-height:36px; display:flex; align-items:center; justify-content:center; position:relative; }
 .row .val i { position:absolute; left:0; bottom:0; height:2px; background:var(--acc2); }
 .row .val.mod { border-color:#3a5568; }
+.row .val b.live { position:absolute; top:3px; bottom:3px; width:2px; margin-left:-1px; background:#9aa4b0; display:none; border-radius:1px; }
+.row .val.moving { border-color:#3a5568; }
 .row button { padding:0; }
 .row .lock { font-size:12px; color:var(--quiet); }
 .row .lock.on { color:var(--acc); border-color:var(--acc); background:#221d12; }
@@ -80,8 +82,8 @@ canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border
 
   <div class="card" id="outCard"><div class="hd"><span class="name">Output and patch</span></div><div class="bd" id="outBody"></div></div>
 </main>
-<script src="atelier-dsp.js?v=3"></script>
-<script src="atelier-patches.js?v=2"></script>
+<script src="atelier-dsp.js?v=4"></script>
+<script src="atelier-patches.js?v=3"></script>
 <script>
 'use strict';
 // D and DEF come from atelier-patches.js
@@ -89,12 +91,12 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const NAMES = { band: 'Band', time: 'Time', pitch: 'Pitch', comb: 'Comb', gen: 'Gen', gain: 'Gain', play: 'Play', viz: 'Viz', agitation: 'Agitation', control: 'Control', peak: 'Peak' };
 const AXES = { band: ['pitch', 'gain', 'width'], time: ['delay', 'gain', 'cutoff'], pitch: ['delay', 'pitch', 'gain'], comb: ['pitch', 'decay', 'gain'], gen: ['pitch', 'gain'], play: ['start', 'pitch', 'gain'] };
-const LABEL = { sineG: 'Sine gain', sineT: 'Sine PM', triG: 'Tri gain', triT: 'Saw→tri', rectG: 'Rect gain', rectT: 'Pulse width', noiseG: 'Noise gain', noiseT: 'Noise LP→BP', dscale: 'Decay scale', all: 'All play (invert)', amp: 'Amplitude', freq: 'Frequency' };
+ const LABEL = { snap: 'Snapshot', speed: 'Speed', sineG: 'Sine gain', sineT: 'Sine PM', triG: 'Tri gain', triT: 'Saw→tri', rectG: 'Rect gain', rectT: 'Pulse width', noiseG: 'Noise gain', noiseT: 'Noise LP→BP', dscale: 'Decay scale', all: 'All play (invert)', amp: 'Amplitude', freq: 'Frequency' };
 const RAND_CAP = { feedback: 0.85 };
 const API = 'https://api.audius.co/v1', APP = 'AtelierIris';
 
 // ---------------- state ----------------
-let loadWarned = false;
+let loadWarned = false, liveTick = 0, curTrackUrl = '', recChunks = null, recBlobUrl = '';
 var S = null; // { patch, snaps:{id:[8]}, locks:{}, morph, ramt, sel:{id:unitIdx}, collapsed:{}, nid }
 // every patch replacement goes through here: stops morphs, repairs missing fields, gives the engine a fresh start
 function adopt(ns) { if (!ns || !ns.patch || !Array.isArray(ns.patch.procs) || !Array.isArray(ns.patch.mods) || !Array.isArray(ns.patch.wires)) throw new Error('not a patch');
@@ -119,12 +121,12 @@ async function ensureAudio() {
   if (ctx) { await ctx.resume(); return true; }
   try {
     ctx = new AudioContext({ latencyHint: 'playback' });
-    await ctx.audioWorklet.addModule('atelier-dsp.js?v=3'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=3');
+    await ctx.audioWorklet.addModule('atelier-dsp.js?v=4'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=4');
     node = new AudioWorkletNode(ctx, 'atelier-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
     inGain = ctx.createGain(); inGain.connect(node);
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.75;
     node.connect(analyser); analyser.connect(ctx.destination);
-    node.port.onmessage = e => { if (e.data.t === 'tele') onTele(e.data); };
+    node.port.onmessage = e => { const m = e.data; if (m.t === 'tele') onTele(m); else if (m.t === 'scope') scopeData[m.id] = m; else if (m.t === 'recChunk') onRecChunk(m); else if (m.t === 'recFull') status('Recording reached 3 minutes and stopped.'); };
     audio = new Audio(); audio.crossOrigin = 'anonymous'; audio.playsInline = true; audio.preload = 'auto';
     mediaSrc = ctx.createMediaElementSource(audio);
     audio.addEventListener('ended', () => { $('playBtn').textContent = 'Play'; });
@@ -166,7 +168,7 @@ $('find').addEventListener('click', async () => { const q = $('q').value.trim();
     tracks = (list || []).filter(t => t && t.id && t.is_streamable !== false && !t.stream_conditions); const box = $('tracks'); box.innerHTML = '';
     tracks.forEach(t => { const b = document.createElement('button'); b.type = 'button'; b.innerHTML = `${esc(t.title)}<br><small>${esc(t.user && t.user.name)}</small>`; b.addEventListener('click', () => startTrack(t)); box.appendChild(b); });
     status(tracks.length ? 'Tap a track.' : 'No playable tracks found.', !tracks.length); } catch (e) { status('Audius did not answer: ' + e.message, true); } });
-async function startTrack(t) { if (!(await ensureAudio())) return; if (srcKind !== 'audius') connectSource('audius'); audio.src = `${API}/tracks/${t.id}/stream?app_name=${APP}`;
+async function startTrack(t) { if (!(await ensureAudio())) return; if (srcKind !== 'audius') connectSource('audius'); curTrackUrl = `${API}/tracks/${t.id}/stream?app_name=${APP}`; audio.src = curTrackUrl;
   try { await audio.play(); $('playBtn').textContent = 'Pause'; status('Playing: ' + t.title); } catch (e) { status('Playback failed: ' + e.message, true); } }
 $('playBtn').addEventListener('click', async () => { if (!audio || !audio.src) { status('Pick a track first.', true); return; } await ensureAudio(); if (!audio.paused) { audio.pause(); $('playBtn').textContent = 'Play'; } else { await audio.play(); $('playBtn').textContent = 'Pause'; } });
 
@@ -177,7 +179,7 @@ function repeatBtn(btn, fn) { let t1 = 0, t2 = 0, fired = false; const stop = ()
   btn.addEventListener('click', () => { if (!fired) fn(); fired = false; }); }
 function makeRow(label, d, getN, setN, opts = {}) {
   const r = document.createElement('div'); r.className = 'row';
-  r.innerHTML = `<span class="lab">${esc(label)}</span><button type="button" aria-label="${esc(label)} down">−</button><span class="val"><span></span><i></i></span><button type="button" aria-label="${esc(label)} up">+</button><button type="button" class="lock" aria-label="lock">L</button>`;
+  r.innerHTML = `<span class="lab">${esc(label)}</span><button type="button" aria-label="${esc(label)} down">−</button><span class="val"><span></span><i></i><b class="live"></b></span><button type="button" aria-label="${esc(label)} up">+</button><button type="button" class="lock" aria-label="lock">L</button>`;
   const [dn, , up, lk] = [r.children[1], r.children[2], r.children[3], r.children[4]]; const val = r.children[2];
   const show = () => { const n = getN(); val.firstChild.textContent = fmt(d, nToV(d, n)); val.lastChild.style.width = (n * 100) + '%'; };
   const step = s => { if (d.map === 'bool') { setN(getN() >= 0.5 ? 0 : 1); show(); return; } let n = getN(); const st = d.map === 'int' ? 1 / (d.max - d.min) : (fine ? 0.01 : 0.05); n = Math.min(1, Math.max(0, Math.round((n + s * st) * 1e4) / 1e4)); setN(n); show(); };
@@ -186,7 +188,7 @@ function makeRow(label, d, getN, setN, opts = {}) {
   val.addEventListener('click', () => { if (d.map === 'bool') { step(1); return; } const cur = nToV(d, getN()); const s = prompt(`${label} (${d.u || ''}) — range ${fmt(d, nToV(d, 0))} to ${fmt(d, nToV(d, 1))}`, isFinite(cur) ? (d.u === '%' ? Math.round(cur * 100) : +cur.toPrecision(5)) : '');
     if (s === null || s.trim() === '') return; let v = parseFloat(s); if (!isFinite(v)) { if (/inf/i.test(s)) v = s.includes('-') || s.includes('−') ? -Infinity : Infinity; else return; } if (d.u === '%') v /= 100; setN(D.unmapV(d, v === Infinity ? d.max : v)); show(); });
   if (opts.lockKey) { const on = () => lk.classList.toggle('on', !!S.locks[opts.lockKey]); on(); lk.addEventListener('click', () => { S.locks[opts.lockKey] = !S.locks[opts.lockKey]; on(); save(); }); } else lk.style.visibility = 'hidden';
-  r.show = show; show(); if (opts.modKey) r.dataset.mod = opts.modKey; return r; }
+  r.show = show; show(); if (opts.modKey) r.dataset.mod = opts.modKey; if (opts.live) { r.live = opts.live; r.getN = getN; r.d = d; } return r; }
 
 // ---------------- rack rendering ----------------
 const rows = {}; // id -> array of rows (for refresh)
@@ -208,7 +210,15 @@ function renderRack() { const rack = $('rack'); rack.innerHTML = '';
     mk(S.collapsed[p.id] ? 'Show' : 'Hide', () => { S.collapsed[p.id] = !S.collapsed[p.id]; render(); });
     mk('×', () => { if (!confirm('Remove ' + NAMES[p.type] + '?')) return; S.patch.procs.splice(idx, 1); S.patch.wires = S.patch.wires.filter(w => w.dst !== p.id); sendPatch(); render(); });
     card.appendChild(hd); const bd = document.createElement('div'); bd.className = 'bd'; card.appendChild(bd);
-    if (p.type === 'viz') { const cv = document.createElement('canvas'); cv.className = 'viz'; cv.dataset.viz = p.id; bd.appendChild(cv); const sp = document.createElement('canvas'); sp.className = 'viz'; sp.dataset.spec = '1'; sp.style.marginTop = '6px'; bd.appendChild(sp); }
+    if (p.type === 'viz') { const cv = document.createElement('canvas'); cv.className = 'viz'; cv.dataset.viz = p.id; bd.appendChild(cv); const sp = document.createElement('canvas'); sp.className = 'viz'; sp.dataset.spec = '1'; sp.style.marginTop = '6px'; bd.appendChild(sp);
+      const sc = p.scope || (p.scope = { span: 0.02, trig: 'auto', thr: 0, lane: 0, paused: false }); const s2 = document.createElement('div'); s2.className = 'sect'; s2.textContent = 'Oscilloscope'; bd.appendChild(s2);
+      const oc = document.createElement('canvas'); oc.className = 'viz'; oc.dataset.scope = p.id; oc.style.height = '170px'; bd.appendChild(oc);
+      const f = document.createElement('div'); f.className = 'flex'; f.style.margin = '6px 0';
+      ['free', 'edge', 'auto'].forEach(t => { const b = document.createElement('button'); b.className = 'small' + (sc.trig === t ? ' on' : ''); b.textContent = { free: 'Free', edge: 'Rising edge', auto: 'Autocorrelation' }[t]; b.addEventListener('click', () => { sc.trig = t; save(); renderRack(); }); f.appendChild(b); });
+      const lb = document.createElement('button'); lb.className = 'small'; lb.textContent = 'Trigger lane ' + laneLabel(sc.lane); lb.addEventListener('click', () => { sc.lane = (sc.lane + 1) % countBits(p.lanes, S.patch.lanes); save(); renderRack(); }); f.appendChild(lb);
+      const pb = document.createElement('button'); pb.className = 'small' + (sc.paused ? ' on' : ''); pb.textContent = sc.paused ? 'Paused' : 'Pause'; pb.addEventListener('click', () => { sc.paused = !sc.paused; save(); renderRack(); }); f.appendChild(pb); bd.appendChild(f);
+      bd.appendChild(makeRow('Time span', SCOPE.span, () => D.unmapV(SCOPE.span, sc.span), n => { sc.span = D.mapN(SCOPE.span, n); save(); }));
+      if (sc.trig === 'edge') bd.appendChild(makeRow('Threshold', SCOPE.thr, () => D.unmapV(SCOPE.thr, sc.thr), n => { sc.thr = Math.round(D.mapN(SCOPE.thr, n) * 100) / 100; save(); })); }
     if (d.max) { // cursor area
       const cv = document.createElement('canvas'); cv.className = 'xy'; cv.dataset.xy = p.id; bd.appendChild(cv);
       cv.addEventListener('click', e => { const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = 1 - (e.clientY - r.top) / r.height, ax = AXES[p.type];
@@ -226,13 +236,16 @@ function renderRack() { const rack = $('rack'); rack.innerHTML = '';
       if (['band', 'gen', 'comb', 'pitch', 'play'].includes(p.type)) btn('Quantize', () => { quantize(p); sendPatch(); renderRack(); });
       if (['time', 'pitch', 'comb'].includes(p.type)) btn('Clear', () => node && node.port.postMessage({ t: 'clear', id: p.id }));
       bd.appendChild(tools);
-      if (p.units.length) { const i = Math.min(sel ?? 0, p.units.length - 1); for (const k in d.unit) { const r = makeRow(k[0].toUpperCase() + k.slice(1), d.unit[k], () => p.units[i][k] ?? d.unit[k].def, n => { p.units[i][k] = n; sendSet(p.id, k, i, n); }, { lockKey: p.id + '|' + k + '|u', modKey: p.id + '|' + k + '|1' }); bd.appendChild(r); rows[p.id].push(r); } }
+      if (p.units.length) { const i = Math.min(sel ?? 0, p.units.length - 1); for (const k in d.unit) { const r = makeRow(k[0].toUpperCase() + k.slice(1), d.unit[k], () => p.units[i][k] ?? d.unit[k].def, n => { p.units[i][k] = n; sendSet(p.id, k, i, n); }, { lockKey: p.id + '|' + k + '|u', modKey: p.id + '|' + k + '|1', live: { p, key: k, unit: i } }); bd.appendChild(r); rows[p.id].push(r); } }
     }
     if (p.type === 'play') { const f = document.createElement('div'); f.className = 'flex'; f.style.margin = '6px 0'; const rb = document.createElement('button'); rb.className = 'small'; rb.textContent = 'Record input'; rb.dataset.rec = p.id;
       rb.addEventListener('click', () => { const on = rb.textContent.startsWith('Record'); node && node.port.postMessage({ t: 'rec', id: p.id, on }); rb.textContent = on ? 'Stop recording' : 'Record input'; rb.classList.toggle('on', on); });
-      const st = document.createElement('span'); st.className = 'status'; st.dataset.playlen = p.id; st.textContent = '0.0 s recorded (max 60)'; f.append(rb, st); bd.appendChild(f); }
+      const st = document.createElement('span'); st.className = 'status'; st.dataset.playlen = p.id; st.textContent = '0.0 s recorded (max 60)';
+      const lf = document.createElement('button'); lf.className = 'small'; lf.textContent = 'Load file'; lf.addEventListener('click', () => pickFileForPlay(p.id));
+      const lt = document.createElement('button'); lt.className = 'small'; lt.textContent = 'Load current track'; lt.addEventListener('click', () => loadTrackIntoPlay(p.id));
+      f.append(rb, lf, lt, st); bd.appendChild(f); }
     if (Object.keys(d.glob).length) { const s = document.createElement('div'); s.className = 'sect'; s.textContent = 'Global'; bd.appendChild(s);
-      for (const k in d.glob) { const r = makeRow(LABEL[k] || (k[0].toUpperCase() + k.slice(1)), d.glob[k], () => p.g[k] ?? d.glob[k].def, n => { p.g[k] = n; sendSet(p.id, k, -1, n); }, { lockKey: p.id + '|' + k + '|g', modKey: p.id + '|' + k + '|0' }); bd.appendChild(r); rows[p.id].push(r); } }
+      for (const k in d.glob) { const r = makeRow(LABEL[k] || (k[0].toUpperCase() + k.slice(1)), d.glob[k], () => p.g[k] ?? d.glob[k].def, n => { p.g[k] = n; sendSet(p.id, k, -1, n); }, { lockKey: p.id + '|' + k + '|g', modKey: p.id + '|' + k + '|0', live: { p, key: k, unit: -1 } }); bd.appendChild(r); rows[p.id].push(r); } }
     // lanes this processor acts on (Iris addition)
     if (S.patch.lanes > 2 || p.lanes !== 255) { const s = document.createElement('div'); s.className = 'sect'; s.textContent = 'Acts on lanes'; bd.appendChild(s); const f = document.createElement('div'); f.className = 'flex lanechk';
       for (let c = 0; c < S.patch.lanes; c++) { const b = document.createElement('button'); b.className = 'small' + ((p.lanes >> c) & 1 ? ' on' : ''); b.textContent = laneLabel(c);
@@ -246,18 +259,18 @@ function quantize(p) { for (const u of p.units) { if (p.type === 'pitch' || p.ty
 
 // ---------------- snapshots, morph, randomizer ----------------
 let saveMode = {};
-function snapRow(p) { const box = document.createElement('div'); box.className = 'snaps'; const sn = S.snaps[p.id] || (S.snaps[p.id] = Array(8).fill(null));
+function snapRow(p) { const box = document.createElement('div'); box.className = 'snaps'; box.dataset.snaps = p.id; const sn = S.snaps[p.id] || (S.snaps[p.id] = Array(8).fill(null));
   for (let i = 0; i < 8; i++) { const b = document.createElement('button'); b.textContent = i + 1; b.className = (sn[i] ? 'has' : '') + (p.cur === i ? ' cur' : '');
     b.addEventListener('click', () => { if (saveMode[p.id]) { sn[i] = takeSnap(p); saveMode[p.id] = false; p.cur = i; save(); renderRack(); return; } if (sn[i]) { p.cur = i; recall(p, sn[i]); renderRack(); } }); box.appendChild(b); }
   const sv = document.createElement('button'); sv.className = 'small' + (saveMode[p.id] ? ' acc' : ''); sv.textContent = saveMode[p.id] ? 'Tap slot' : 'Save'; sv.addEventListener('click', () => { saveMode[p.id] = !saveMode[p.id]; renderRack(); });
   const dc = document.createElement('button'); dc.className = 'small'; dc.textContent = 'Dice'; dc.addEventListener('click', () => randomize([p])); box.append(sv, dc); return box; }
 function locked(p, k, scope) { return !!S.locks[p.id + '|' + k + '|' + scope]; }
-function takeSnap(p) { const s = { g: {}, units: p.units.map(u => Object.assign({}, u)) }; for (const k in p.g) if (!locked(p, k, 'g')) s.g[k] = p.g[k];
+function takeSnap(p) { const s = { g: {}, units: p.units.map(u => Object.assign({}, u)) }; for (const k in p.g) if (!locked(p, k, 'g') && k !== 'snap') s.g[k] = p.g[k];
   s.units.forEach(u => { for (const k in u) if (locked(p, k, 'u')) delete u[k]; }); return s; }
 let morphs = [];
 function recall(p, s) { // unit count follows the snapshot; values morph per parameter
   const tgtUnits = s.units.length; if (DEF[p.type].max && tgtUnits !== p.units.length) { while (p.units.length > tgtUnits) p.units.pop(); while (p.units.length < tgtUnits) p.units.push(Object.assign(unitDefaults(p.type), s.units[p.units.length])); sendPatch(); }
-  const targets = []; for (const k in s.g) if (!locked(p, k, 'g')) targets.push([p, k, -1, s.g[k]]);
+  const targets = []; for (const k in s.g) if (!locked(p, k, 'g') && k !== 'snap') targets.push([p, k, -1, s.g[k]]);
   s.units.forEach((u, i) => { for (const k in u) if (DEF[p.type].unit[k] && !locked(p, k, 'u')) targets.push([p, k, i, u[k]]); });
   const seen = new Set(); for (const u of p.units) { if (u.uid === undefined || seen.has(u.uid)) u.uid = S.uid++; seen.add(u.uid); } startMorph(targets); }
 function startMorph(targets) { const T = S.morph * 1000, t0 = performance.now(); const items = targets.map(([p, k, i, to]) => ({ p, k, i, to, from: i < 0 ? (p.g[k] ?? DEF[p.type].glob[k].def) : (p.units[i][k] ?? DEF[p.type].unit[k].def), isB: (i < 0 ? DEF[p.type].glob[k] : DEF[p.type].unit[k]).map === 'bool' }));
@@ -267,7 +280,7 @@ function morphTick() { const now = performance.now();
   for (const m of morphs) { const u = m.T <= 0 ? 1 : Math.min(1, (now - m.t0) / m.T); for (const x of m.items) { const v = x.isB ? (u >= 0.5 ? x.to : x.from) : x.from + (x.to - x.from) * u; if (x.i < 0) x.p.g[x.k] = v; else if (x.p.units[x.i]) x.p.units[x.i][x.k] = v; else continue; sendSet(x.p.id, x.k, x.i, v); } m.done = u >= 1; }
   morphs = morphs.filter(m => !m.done); refreshRows(); if (!morphs.length) { clearInterval(morphTimer); morphTimer = 0; save(); } }
 function randomize(list) { const targets = []; const a = S.ramt;
-  for (const p of list) { const d = DEF[p.type] || DEF[p.type]; for (const k in d.glob) { if (locked(p, k, 'g') || k === 'running' || k === 'trigger') continue; const cur = p.g[k] ?? d.glob[k].def; let to = cur + a * (Math.random() - cur); if (RAND_CAP[k]) to = Math.min(to, RAND_CAP[k]); targets.push([p, k, -1, d.glob[k].map === 'bool' ? (Math.random() < a * 0.5 ? 1 - Math.round(cur) : cur) : to]); }
+  for (const p of list) { const d = DEF[p.type] || DEF[p.type]; for (const k in d.glob) { if (locked(p, k, 'g') || k === 'running' || k === 'trigger' || k === 'snap') continue; const cur = p.g[k] ?? d.glob[k].def; let to = cur + a * (Math.random() - cur); if (RAND_CAP[k]) to = Math.min(to, RAND_CAP[k]); targets.push([p, k, -1, d.glob[k].map === 'bool' ? (Math.random() < a * 0.5 ? 1 - Math.round(cur) : cur) : to]); }
     (p.units || []).forEach((u, i) => { for (const k in d.unit) { if (locked(p, k, 'u') || d.unit[k].map === 'bool') continue; const cur = u[k] ?? d.unit[k].def; targets.push([p, k, i, cur + a * (Math.random() - cur)]); } }); }
   startMorph(targets); }
 function refreshRows() { for (const id in rows) rows[id].forEach(r => r.show()); }
@@ -305,6 +318,8 @@ function renderMods() { const box = $('modRack'); box.innerHTML = '';
 let patchTimer = 0; function sendPatchSoon() { clearTimeout(patchTimer); patchTimer = setTimeout(sendPatch, 120); }
 
 // ---------------- output / patch panel ----------------
+const SCOPE = { span: { min: 0.001, max: 10, def: 0.5, map: 'log', u: 's' }, thr: { min: -1, max: 1, def: 0.5, map: 'lin', u: '' } };
+const scopeData = {}; let scopeTick = 0;
 const OUTD = { xover: { min: 40, max: 250, def: 0.5, map: 'log', u: 'Hz' }, gain: { min: -24, max: 12, def: 2 / 3, map: 'lin', u: 'dB' }, morph: { min: 0, max: 300, def: 0.1, map: 'sq', u: 's' }, ramt: { min: 0, max: 1, def: 0.3, map: 'lin', u: '%' }, pan: { min: -1, max: 1, def: 0.5, map: 'lin', u: '' }, lev: { min: -60, max: 6, def: 60 / 66, map: 'db', u: 'dB' } };
 function renderOut() { const b = $('outBody'); b.innerHTML = ''; const o = S.patch.out;
   const sect = t => { const s = document.createElement('div'); s.className = 'sect'; s.textContent = t; b.appendChild(s); };
@@ -321,6 +336,10 @@ function renderOut() { const b = $('outBody'); b.innerHTML = ''; const o = S.pat
   for (let c = 0; c < C; c++) { b.appendChild(makeRow('Lane ' + laneLabel(c) + ' pan', OUTD.pan, () => D.unmapV(OUTD.pan, o.pan[c] === undefined ? (c & 1 ? 1 : -1) : o.pan[c]), n => { for (let k = 0; k < C; k++) if (o.pan[k] === undefined) o.pan[k] = (k & 1 ? 1 : -1); o.pan[c] = Math.round(D.mapN(OUTD.pan, n) * 100) / 100; sendOut(); }));
     b.appendChild(makeRow('Lane ' + laneLabel(c) + ' level', OUTD.lev, () => D.unmapV(OUTD.lev, o.lev[c] === undefined ? 0 : 20 * Math.log10(Math.max(1e-6, o.lev[c]))), n => { const v = D.mapN(OUTD.lev, n); o.lev[c] = v === -Infinity ? 0 : Math.pow(10, v / 20); sendOut(); })); }
   const sc = document.createElement('canvas'); sc.className = 'viz'; sc.dataset.spec = 'out'; sc.style.marginTop = '8px'; b.appendChild(sc);
+  sect('Record output (32-bit float WAV, up to 3 min)'); f = flex();
+  btn(f, recChunks ? 'Stop' : 'Record', () => { if (!node) { status('Start audio first.', true); return; } if (recChunks) { node.port.postMessage({ t: 'recOut', on: false }); } else { recChunks = []; if (recBlobUrl) { URL.revokeObjectURL(recBlobUrl); recBlobUrl = ''; } node.port.postMessage({ t: 'recOut', on: true, max: ctx.sampleRate * 180 }); } renderOut(); }, !!recChunks);
+  const rtm = document.createElement('span'); rtm.className = 'status'; rtm.id = 'recTime'; f.appendChild(rtm);
+  if (recBlobUrl) { btn(f, 'Save or share', shareRecording); btn(f, 'Send to new Play', sendRecordingToPlay); }
   sect('Morph and randomize'); b.appendChild(makeRow('Morph time', OUTD.morph, () => D.unmapV(OUTD.morph, S.morph), n => { S.morph = D.mapN(OUTD.morph, n); save(); }));
   b.appendChild(makeRow('Random amount', OUTD.ramt, () => S.ramt, n => { S.ramt = n; save(); }));
   f = flex(); btn(f, 'Randomize whole patch', () => randomize([...S.patch.procs.filter(p => p.type !== 'viz'), ...S.patch.mods])); btn(f, 'New seed', () => { S.patch.seed = (Math.random() * 1e9) | 0; sendPatch(); renderOut(); });
@@ -333,10 +352,32 @@ function renderOut() { const b = $('outBody'); b.innerHTML = ''; const o = S.pat
   btn(f, 'Export', () => { ta.style.display = ''; ta.value = JSON.stringify(S); ta.select(); }); btn(f, 'Import', () => { if (ta.style.display === 'none') { ta.style.display = ''; ta.value = ''; ta.placeholder = 'Paste patch text, then tap Import again'; return; } try { adopt(JSON.parse(ta.value)); status('Patch imported.'); } catch (e) { status('That text is not a patch.', true); } });
   btn(f, 'New empty', () => { if (confirm('Start an empty patch?')) adopt(freshState()); }); b.appendChild(ta); }
 
+// ---------------- recorder and import ----------------
+let lastRec = null;
+function onRecChunk(m) { if (!recChunks) recChunks = []; recChunks.push([m.L, m.R]); if (!m.last) return;
+  const n = recChunks.reduce((a, c) => a + c[0].length, 0), L = new Float32Array(n), R = new Float32Array(n); let o = 0; for (const [l, r] of recChunks) { L.set(l, o); R.set(r, o); o += l.length; }
+  recChunks = null; lastRec = { L, R }; recBlobUrl = URL.createObjectURL(wavBlob(L, R, ctx.sampleRate)); status('Recorded ' + (n / ctx.sampleRate).toFixed(1) + ' s.'); renderOut(); }
+function wavBlob(L, R, sr) { const n = L.length, buf = new ArrayBuffer(44 + n * 8), v = new DataView(buf); const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 8, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 3, true); v.setUint16(22, 2, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 8, true); v.setUint16(32, 8, true); v.setUint16(34, 32, true); w(36, 'data'); v.setUint32(40, n * 8, true);
+  const f = new Float32Array(buf, 44, n * 2); for (let i = 0; i < n; i++) { f[2 * i] = L[i]; f[2 * i + 1] = R[i]; } return new Blob([buf], { type: 'audio/wav' }); }
+async function shareRecording() { const name = 'atelier-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.wav'; const blob = await (await fetch(recBlobUrl)).blob(); const file = new File([blob], name, { type: 'audio/wav' });
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = recBlobUrl; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+function sendRecordingToPlay() { if (!lastRec) return; const p = newProc('play', [Object.assign(unitDefaults('play'), { play: 1 })]); p.g.mix = 1; S.patch.procs.push(p); sendPatch(); render(); loadIntoPlay(p.id, lastRec.L, lastRec.R); }
+function loadIntoPlay(id, L, R) { const max = ctx.sampleRate * 60; const l = L.slice(0, max), r = (R || L).slice(0, max); node.port.postMessage({ t: 'load', id, L: l, R: r }, [l.buffer, r.buffer]); status('Loaded ' + (Math.min(L.length, max) / ctx.sampleRate).toFixed(1) + ' s into Play.'); }
+async function decodeInto(id, arrayBuf) { const ab = await ctx.decodeAudioData(arrayBuf); loadIntoPlay(id, ab.getChannelData(0), ab.numberOfChannels > 1 ? ab.getChannelData(1) : null); }
+function pickFileForPlay(id) { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'audio/*'; inp.addEventListener('change', async () => { const f = inp.files[0]; if (!f) return; if (!(await ensureAudio())) return; status('Decoding ' + f.name + '…'); try { await decodeInto(id, await f.arrayBuffer()); } catch (e) { status('Could not read that file: ' + e.message, true); } }); inp.click(); }
+async function loadTrackIntoPlay(id) { if (!curTrackUrl) { status('Play an Audius track first.', true); return; } if (!(await ensureAudio())) return; status('Fetching the first minute of the track…');
+  try { let r = null; try { r = await fetch(curTrackUrl, { headers: { Range: 'bytes=0-2999999' } }); } catch (e) { r = null; } if (!r || (!r.ok && r.status !== 206)) r = await fetch(curTrackUrl); await decodeInto(id, await r.arrayBuffer()); } catch (e) { status('Could not load the track: ' + e.message, true); } }
+
 // ---------------- drawing ----------------
 function onTele(t) { tele = t; const ld = Math.round((t.load || 0) * 100); $('lat').textContent = (t.lat / (ctx ? ctx.sampleRate : 48000) * 1000).toFixed(1) + ' ms · load ' + ld + '%' + (t.lim < 0.98 ? ' · limiting' : '');
   $('lat').className = 'status' + ((t.load || 0) > 0.7 ? ' warn' : ''); if ((t.load || 0) > 0.85 && !loadWarned) { loadWarned = true; status('Processing load is ' + ld + '% — this patch may stutter on this device. Fewer lanes or units will help.', true); } if ((t.load || 0) < 0.6) loadWarned = false;
   $('outMeter').style.width = Math.min(100, t.pk / 0.891 * 100) + '%'; $('outMeter').style.background = t.pk > 0.88 ? 'var(--warn)' : 'var(--acc2)';
+  if (t.snaps) for (const id in t.snaps) { const p = byId(id); if (!p) continue; const k = t.snaps[id] - 1, sn = S.snaps[id];
+    if (p.lastSnap === undefined) { p.lastSnap = k; continue; } // first report after load: note it, never auto-recall
+    if (p.lastSnap !== k) { p.lastSnap = k; if (sn && sn[k] && p.cur !== k) { p.cur = k; recall(p, sn[k]); document.querySelectorAll(`[data-snaps="${id}"] button`).forEach((b, j) => b.classList.toggle('cur', j === k)); } } }
+  const rt = $('recTime'); if (rt) rt.textContent = t.recSec >= 0 ? t.recSec.toFixed(1) + ' s' : (recBlobUrl ? 'ready' : '');
   for (const id in t.play) { const el = document.querySelector(`[data-playlen="${id}"]`); if (el) el.textContent = t.play[id].len.toFixed(1) + ' s recorded (max 60)' + (t.play[id].rec ? ' · recording' : ''); } }
 function sizeCanvas(cv) { const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1; if (cv.width !== Math.round(r.width * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); } const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); return [g, r.width, r.height]; }
 function effN(p, key, unitIdx, base) { // nominal + live modulation, as the engine computes it
@@ -365,7 +406,17 @@ function draw() {
     g.strokeStyle = '#1d2128'; [100, 1000, 10000].forEach(f => { const x = Math.log(f / 20) / Math.log(1000) * W; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); });
     g.strokeStyle = '#c9a35b'; g.beginPath(); for (let px = 0; px < W; px++) { const f = 20 * Math.pow(1000, px / W), k = Math.min(N - 1, Math.round(f / sr * 2 * N)); const y = H * (1 - (a[k] + 100) / 90); px ? g.lineTo(px, y) : g.moveTo(px, y); } g.stroke();
     if (S.patch.out.guard) { const x = Math.log(S.patch.out.xover / 20) / Math.log(1000) * W; g.strokeStyle = '#6fa3c7'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); g.setLineDash([]); } });
-  // live modulated values on rows
+  if (node && ++scopeTick % 4 === 0) document.querySelectorAll('canvas[data-scope]').forEach(cv => { const p = byId(cv.dataset.scope); if (!p || p.bypass) return; const sc = p.scope; node.port.postMessage({ t: 'scope', id: p.id, span: sc.span, cols: Math.max(60, Math.round(cv.clientWidth)), trig: sc.trig, thr: sc.thr, lane: sc.lane, paused: sc.paused }); });
+  document.querySelectorAll('canvas[data-scope]').forEach(cv => { const [g, W, H] = sizeCanvas(cv); g.clearRect(0, 0, W, H); const m = scopeData[cv.dataset.scope]; g.strokeStyle = '#1d2128'; g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.stroke();
+    if (!m) { g.fillStyle = '#5c5a56'; g.fillText('waiting for audio', 10, 20); return; }
+    m.lanes.forEach((l, c) => { if (!l) return; g.strokeStyle = LANEC[c % 8]; g.fillStyle = LANEC[c % 8]; g.globalAlpha = 0.85; const y = v => H / 2 - v * H * 0.45;
+      if (l.raw) { g.beginPath(); for (let i = 0; i < l.raw.length; i++) { const x = i / (l.raw.length - 1) * W; i ? g.lineTo(x, y(l.raw[i])) : g.moveTo(x, y(l.raw[i])); } g.stroke(); }
+      else { for (let k = 0; k < l.mn.length; k++) { const x = k / l.mn.length * W; g.fillRect(x, y(l.mx[k]), Math.max(1, W / l.mn.length), Math.max(1, y(l.mn[k]) - y(l.mx[k]))); } } g.globalAlpha = 1; });
+    g.fillStyle = '#8d8a84'; g.font = '11px -apple-system, sans-serif'; g.fillText(fmt({ u: 's' }, m.span) + (m.period ? ' · ' + m.period.toFixed(1) + ' Hz' : ''), 6, 14); });
+  // live modulated values on rows: a thin marker shows where the engine's value actually is
+  if (tele && ++liveTick % 4 === 0) for (const id in rows) for (const r of rows[id]) { if (!r.live) continue; const L = r.live, has = S.patch.wires.some(w => w.dst === L.p.id && w.key === L.key && !!w.unit === (L.unit >= 0));
+    const val = r.children[2], mk = val.querySelector('b.live'); if (!has) { if (mk.style.display !== 'none') { mk.style.display = 'none'; val.classList.remove('moving'); } continue; }
+    const n = effN(L.p, L.key, L.unit, r.getN()); mk.style.display = 'block'; mk.style.left = (n * 100) + '%'; val.classList.add('moving'); }
   requestAnimationFrame(draw); }
 const countBits = (m, C) => { let n = 0; for (let c = 0; c < C; c++) if ((m >> c) & 1) n++; return n; };
 

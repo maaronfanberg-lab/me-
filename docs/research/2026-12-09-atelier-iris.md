@@ -61,5 +61,11 @@ Run `node apps/atelier-test.js` (52 checks) and `node apps/atelier-audit.js` (re
 Fixes from this stage: Band FFT frames staggered per lane pair (8-lane p99 block time 1.10 → 0.45 ms on the dev machine, latency unchanged, verified per lane); Time Bandpass now spreads filtering over its whole range (was saturated at 33 %); on-device load meter added (worklet times itself; warning above 85 %).
 Limit: Chrome CPU throttling does not slow the audio thread, so phone CPU still cannot be simulated; the in-app load meter measures it on the device.
 
+## Stage 3 (same day): Time Speed, oscilloscope, recorder, Play import, snapshot modulation, live values
+- Time Speed: Speed 1× is bit-identical to the stage-2 engine (max diff 0); Fade 0 keeps pitch (440.00 Hz at 0.5× and 2×) and scales delay (100 ms → 200.10 ms at 0.5×); Fade 300 ms repitches by 1/speed (880.0 / 220.0 Hz); speed switching joins without a click (step 0.02 vs 0.04 in-signal); 4×/1 s grains/10 s delay cannot wrap the buffer.
+- Viz oscilloscope (10 s ring, free/edge/autocorrelation; autocorrelation reads 220.2 Hz on 220 Hz), output recorder (valid stereo 32-bit float WAV, share or send to a new Play), Play file/track import, modulatable snapshot selector (agitation flips snapshots 1↔2), live modulated-value markers.
+- Re-run: 62/62 engine checks; audit 0 flags; browser: 127/127 controls reach the engine, 301 wires, scroll-safe, no page errors.
+- Independent review of stage 3 could not run (usage limit reached mid-review); queued for the next session.
+
 ## Post-change result
 Pending the owner's listening test on iPhone through Audius.

@@ -88,7 +88,8 @@ function renderCtx(type, ctx, edit) { const pt = procPatch(type, ctx, edit); ret
 // a few controls only act under a specific condition; give them that condition and their own baseline
 const NEEDS = { 'play.declick': c => { c.g.fade = 0; } };
 for (const type of Object.keys(CTX)) { const ctx0 = CTX[type](), base0 = renderCtx(type, ctx0); const d = D.DEF[type];
-  const params = [...Object.keys(d.glob).map(k => ({ k, unit: false })), ...Object.keys(d.unit).map(k => ({ k, unit: true }))];
+  // 'snap' (snapshot selector) is performed by the UI, so it is verified in the browser test (scripts: stage 3 UI), not here
+  const params = [...Object.keys(d.glob).filter(k => !d.glob[k].ui).map(k => ({ k, unit: false })), ...Object.keys(d.unit).map(k => ({ k, unit: true }))];
   for (const { k, unit } of params) { let best = { spec: 0, wave: -150 }, finite = true; let ctx = ctx0, base = base0; const need = NEEDS[type + '.' + k]; if (need) { ctx = CTX[type](); need(ctx); base = renderCtx(type, ctx); }
     for (const nval of [0, 1]) { const r = renderCtx(type, ctx, p => { if (unit) p.units[0][k] = nval; else p.g[k] = nval; }); if (!r.oL.every(isFinite)) finite = false; const dd = distance(base, r); if (dd.spec > best.spec) best.spec = dd.spec; if (dd.wave > best.wave) best.wave = dd.wave; }
     const pass = finite && (best.spec >= 0.5 || best.wave >= -30); // audible: ≥0.5 dB spectral change, or difference signal within 30 dB of the output

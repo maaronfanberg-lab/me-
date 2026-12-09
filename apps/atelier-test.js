@@ -191,3 +191,40 @@ const silence = n => new Float32Array(n);
   for (let i = 0; i + B <= N; i += B) { bl.set(imp.subarray(i, i + B)); e.process(bl, bl, ol, or); for (let c = 0; c < 8; c++) for (let k = 0; k < B; k++) { const v = Math.abs(e.lanes[c][k]); if (v > lanePk[c][0]) lanePk[c] = [v, i + k]; } }
   const pos = lanePk.map(q => q[1] - 3000); report('8 lanes: every lane pair has the same Band latency', 'latencies ' + [...new Set(pos)].join(','), new Set(pos).size === 1 && pos[0] === 2047); }
 { const failed3 = results.filter(r => !r.pass); console.log(`\nFINAL ${results.length - failed3.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = failed3.length ? 1 : 0; }
+
+// ===== Stage 3 tests =====
+// S1 Time Speed 1x is bit-identical to the pre-Speed engine (additive feature)
+{ const prev = require('/tmp/atelier-dsp.stage2.js'); const x = rngArr(SR, 21);
+  const t = { id: 't', type: 'time', bypass: false, g: { mix: 0.5, feedback: 0.6, rotate: 0.3, bandpass: 0.2, fade: 0 }, units: [{ uid: 1, delay: n('time', 'delay', 3.3, 1), gain: n('time', 'gain', -3, 1) }, { uid: 2, delay: n('time', 'delay', 77, 1), gain: n('time', 'gain', -6, 1) }] };
+  const a = render(patch({ lanes: 4, procs: [t] }), x, x); const e2 = new prev.Engine(SR); e2.setPatch(JSON.parse(JSON.stringify(patch({ lanes: 4, procs: [t] }))));
+  const b = run(e2, x, x); let d = 0; for (let i = 0; i < x.length; i++) d = Math.max(d, Math.abs(a.oL[i] - b.oL[i]));
+  report('Time Speed 1× identical to engine before Speed existed', 'max diff ' + d, d === 0, 'reference: committed stage-2 engine'); }
+// S2 Speed with Fade 0: no pitch change, delay = D / speed; Speed with Fade > 0: repitch by 1/speed
+{ for (const sp of [0.5, 2]) { const x = sine(SR * 3, 440), t = { id: 't', type: 'time', bypass: false, g: { mix: 1, fade: 0, speed: n('time', 'speed', sp) }, units: [{ uid: 1, delay: n('time', 'delay', 100, 1), gain: n('time', 'gain', 0, 1) }] };
+    const r = render(patch({ procs: [t] }), x, x); const f = domFreq(r.oL, SR * 2, 16384); report(`Time Speed ${sp}× with Fade 0 keeps pitch`, f.toFixed(2) + ' Hz (in 440)', Math.abs(1200 * Math.log2(f / 440)) < 5); }
+  for (const sp of [0.5, 2]) { const x = sine(SR * 3, 440), t = { id: 't', type: 'time', bypass: false, g: { mix: 1, fade: n('time', 'fade', 300), speed: n('time', 'speed', sp) }, units: [{ uid: 1, delay: n('time', 'delay', 300, 1), gain: n('time', 'gain', 0, 1) }] };
+    const r = render(patch({ procs: [t] }), x, x); const f = domFreq(r.oL, SR * 2, 16384, 100, 2000), want = 440 / sp; report(`Time Speed ${sp}× with Fade 300 ms repitches by 1/speed`, f.toFixed(1) + ' Hz (expect ' + want + ')', Math.abs(1200 * Math.log2(f / want)) < 10); }
+  { const imp = silence(SR); imp[1000] = 1; const t = { id: 't', type: 'time', bypass: false, g: { mix: 1, fade: 0, speed: n('time', 'speed', 0.5) }, units: [{ uid: 1, delay: n('time', 'delay', 100, 1), gain: n('time', 'gain', 0, 1) }] };
+    const r = render(patch({ procs: [t] }), imp, imp); let pi = 0, pv = 0; for (let i = 0; i < SR; i++) if (Math.abs(r.oL[i]) > pv) { pv = Math.abs(r.oL[i]); pi = i; } const ms = (pi - 1000) / SR * 1000;
+    report('Time Speed 0.5× doubles the delay (100 ms → 200 ms)', ms.toFixed(2) + ' ms', Math.abs(ms - 200) < 0.2); }
+  // switching speed back and forth stays finite and continuous
+  { const x = sine(SR * 2, 330), t = { id: 't', type: 'time', bypass: false, g: { mix: 1, fade: 0, feedback: 0.5 }, units: [{ uid: 1, delay: n('time', 'delay', 50, 1), gain: n('time', 'gain', 0, 1) }] };
+    const e = eng(patch({ gen: 's', procs: [t] })); let fin = true, jump = 0, natural = 0, prevV = null; const seg = 12032;
+    for (let k = 0; k < 7; k++) { t.g.speed = n('time', 'speed', k & 1 ? 1.5 : 1); e.setPatch(JSON.parse(JSON.stringify(patch({ gen: 's', procs: [t] })))); const r = run(e, x.subarray(k * seg, (k + 1) * seg), x.subarray(k * seg, (k + 1) * seg)); if (!r.oL.every(isFinite)) fin = false;
+      if (prevV !== null) jump = Math.max(jump, Math.abs(r.oL[0] - prevV)); for (let i = 1; i < r.oL.length; i++) natural = Math.max(natural, Math.abs(r.oL[i] - r.oL[i - 1])); prevV = r.oL[r.oL.length - 1]; }
+    report('Time Speed switching 1× ↔ 1.5×: finite, no join click', 'join step ' + jump.toFixed(4) + ' vs in-segment max ' + natural.toFixed(4), fin && jump <= natural * 1.5); } }
+// S3 Viz scope returns columns, raw samples, and an autocorrelation period
+{ const e = eng(patch({ procs: [{ id: 'v', type: 'viz', bypass: false, g: {}, units: [] }] })); const v = e.procs[0]; v.scopeOn(); const x = sine(SR, 220); run(e, x, x);
+  const a = v.scope({ span: 2, cols: 300, trig: 'free' }), b = v.scope({ span: 0.005, cols: 300, trig: 'auto' }), c = v.scope({ span: 0.01, trig: 'edge', thr: 0.1 });
+  const okA = a.lanes[0].mn.length === 300 && a.lanes[0].mx[150] > 0.45, okB = Math.abs(b.period - 220) < 3 && b.lanes[0].raw.length === 240, okC = c.lanes[0].raw[0] >= 0.1 && c.lanes[0].raw[0] < 0.2;
+  report('Viz scope: 2 s columns, autocorrelation period, edge trigger', `cols ${a.lanes[0].mn.length}, period ${b.period.toFixed(1)} Hz, edge starts at ${c.lanes[0].raw[0].toFixed(3)}`, okA && okB && okC); }
+// S4 Play.load plays the loaded audio
+{ const e = eng(patch({ procs: [{ id: 'p', type: 'play', bypass: false, g: { mix: 1, loop: 1, fade: 0.05 }, units: [{ uid: 1, play: 1, start: n('play', 'start', 0, 1), pitch: 0.5, gain: n('play', 'gain', 0, 1) }] }] }));
+  const src = sine(SR * 2, 523.25); e.procs[0].load(src, src); const r = run(e, silence(SR), silence(SR)); const f = domFreq(r.oL, SR / 4, 16384); report('Play plays a loaded file', f.toFixed(2) + ' Hz (file 523.25)', Math.abs(1200 * Math.log2(f / 523.25)) < 3); }
+{ const failed4 = results.filter(r => !r.pass); console.log(`\nSTAGE3 ${results.length - failed4.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = failed4.length ? 1 : 0; }
+// S5 extreme Speed: 4x, 1 s grains, delay near the buffer end, 8 lanes — no stale audio from wraparound, finite
+{ const t = { id: 't', type: 'time', bypass: false, g: { mix: 1, fade: 1, speed: 1, feedback: 0.3 }, units: [{ uid: 1, delay: 1, gain: n('time', 'gain', 0, 1) }] };
+  const e = eng(patch({ lanes: 8, procs: [t] })); const x = sine(SR * 2, 200); run(e, x, x); const r = run(e, silence(SR * 14), silence(SR * 14));
+  // after the input stops, everything decays; with wraparound the old 200 Hz tone would keep returning
+  const tail = peakOf(r.oL, SR * 13, SR * 14); report('Speed 4×, 1 s grains, 10 s delay: no wraparound replay, finite', 'last-second peak ' + tail.toExponential(2) + ', finite ' + r.oL.every(isFinite), r.oL.every(isFinite) && tail < 0.05); }
+{ const failed5 = results.filter(r => !r.pass); console.log(`\nSTAGE3b ${results.length - failed5.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = failed5.length ? 1 : 0; }
