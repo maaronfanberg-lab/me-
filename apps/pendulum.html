@@ -54,7 +54,7 @@ function rng(seed){let a=seed>>>0;return()=>{a=(a+0x6D2B79F5)>>>0;let t=Math.imu
 const $=id=>document.getElementById(id),inkC=$('ink'),armC=$('arm'),ix=inkC.getContext('2d'),ax=armC.getContext('2d');
 const MAXN=8,G=9.81,H=1/1200,S=makeSolver(MAXN);
 const SPEEDS=[0.125,0.25,0.5,1,2,4];
-let n=3,sel=0,si=3,spin=6,seed=1,paused=false,showArms=true;
+let n=2,sel=0,si=3,spin=6,seed=1,paused=false,showArms=true;
 const L=new Float64Array(MAXN).fill(1),Mw=new Float64Array(MAXN).fill(1),th=new Float64Array(MAXN),w=new Float64Array(MAXN);
 for(let i=0;i<MAXN;i++){L[i]=[1,0.7,0.5,0.4,0.6,0.3,0.5,0.4][i];Mw[i]=[2,1.5,1,1,1,0.5,0.5,0.5][i]}
 let W=0,Hh=0,DPR=1,last=null,SC=1;
