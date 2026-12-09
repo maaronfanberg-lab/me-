@@ -28,6 +28,10 @@ button.on{background:var(--ink);color:var(--paper)}
   <span class="grp"><span class="k">length</span><button id="ld">−</button><span class="v" id="lv"></span><button id="lu">+</button></span>
   <span class="grp"><span class="k">weight</span><button id="md">−</button><span class="v" id="mv"></span><button id="mu">+</button></span>
  </div>
+ <div class="bar">
+  <span class="grp"><span class="k">turn</span><button id="td">−</button><span class="v" id="tv"></span><button id="tu">+</button></span>
+  <span class="grp"><span class="k">divide</span><button id="dd">−</button><span class="v" id="dv"></span><button id="du">+</button></span>
+ </div>
  <div id="stage"><canvas id="ink"></canvas><canvas id="arm"></canvas></div>
  <div class="bar bot"><button id="rel">Release</button><button id="push">Push</button><button id="pause">Pause</button><button id="arms" class="on">Arms</button><button id="clr">Clear</button></div>
 </div>
@@ -54,6 +58,7 @@ function rng(seed){let a=seed>>>0;return()=>{a=(a+0x6D2B79F5)>>>0;let t=Math.imu
 const $=id=>document.getElementById(id),inkC=$('ink'),armC=$('arm'),ix=inkC.getContext('2d'),ax=armC.getContext('2d');
 const MAXN=8,G=9.81,H=1/1200,S=makeSolver(MAXN);
 const SPEEDS=[0.125,0.25,0.5,1,2,4];
+const TURNS=[0,1,2,3,5,8,12,20,30];let ti=0,div=1,phi=0;
 let n=2,sel=0,si=3,spin=6,seed=1,paused=false,showArms=true;
 const L=new Float64Array(MAXN).fill(1),Mw=new Float64Array(MAXN).fill(1),th=new Float64Array(MAXN),w=new Float64Array(MAXN);
 for(let i=0;i<MAXN;i++){L[i]=[1,0.7,0.5,0.4,0.6,0.3,0.5,0.4][i];Mw[i]=[2,1.5,1,1,1,0.5,0.5,0.5][i]}
@@ -70,7 +75,7 @@ function scale(){let s=0;for(let i=0;i<n;i++)s+=L[i];return Math.min(W,Hh)*0.47/
 function tip(){let x=0,y=0;for(let i=0;i<n;i++){x+=L[i]*Math.sin(th[i]);y+=L[i]*Math.cos(th[i])}return[x,y]}
 function rescale(){SC=scale()}
 function release(){rescale();const R=rng(seed++);for(let i=0;i<MAXN;i++){th[i]=(0.5+R()*2.6)*(R()<.5?-1:1);w[i]=spin*L[0]/L[i]*(i===0?1:0.5)}last=null}
-function ui(){$('nv').textContent=n;$('pv').textContent=spin+' rad/s';$('sv').textContent='×'+SPEEDS[si];
+function ui(){$('nv').textContent=n;$('tv').textContent=TURNS[ti]?TURNS[ti]+'°/s':'off';$('dv').textContent=div>1?div:'off';$('pv').textContent=spin+' rad/s';$('sv').textContent='×'+SPEEDS[si];
  const s=$('sel');s.innerHTML='';for(let i=0;i<n;i++){const b=document.createElement('button');b.textContent=i+1;if(i===sel)b.className='on';b.onclick=()=>{sel=i;ui()};s.appendChild(b)}
  $('lv').textContent=L[sel].toFixed(2)+' m';$('mv').textContent=Mw[sel].toFixed(2)+' kg'}
 const clampN=v=>Math.max(1,Math.min(MAXN,v));
@@ -80,23 +85,26 @@ $('sd').onclick=()=>{si=Math.max(0,si-1);ui()};$('su').onclick=()=>{si=Math.min(
 $('ld').onclick=()=>{L[sel]=Math.max(0.1,+(L[sel]-0.05).toFixed(2));last=null;ui()};$('lu').onclick=()=>{L[sel]=Math.min(2,+(L[sel]+0.05).toFixed(2));last=null;ui()};
 $('md').onclick=()=>{Mw[sel]=Math.max(0.25,+(Mw[sel]-0.25).toFixed(2));ui()};$('mu').onclick=()=>{Mw[sel]=Math.min(10,+(Mw[sel]+0.25).toFixed(2));ui()};
 $('rel').onclick=()=>release();
+$('td').onclick=()=>{ti=Math.max(0,ti-1);ui()};$('tu').onclick=()=>{ti=Math.min(TURNS.length-1,ti+1);ui()};
+$('dd').onclick=()=>{div=Math.max(1,div-1);ui()};$('du').onclick=()=>{div=Math.min(24,div+1);ui()};
 $('pd').onclick=()=>{spin=Math.max(0,spin-1);ui()};$('pu').onclick=()=>{spin=Math.min(20,spin+1);ui()};
 $('push').onclick=()=>{const k=Math.max(spin,3);w[sel]+=w[sel]<0?-k:k};
 $('pause').onclick=()=>{paused=!paused;$('pause').classList.toggle('on',paused);$('pause').textContent=paused?'Play':'Pause'};
 $('arms').onclick=()=>{showArms=!showArms;$('arms').classList.toggle('on',showArms)};
-$('clr').onclick=()=>{paper();rescale();last=null};
+$('clr').onclick=()=>{paper();rescale();last=null;phi=0};
 addEventListener('resize',fit);
 function frame(){const sc=SC,ox=W/2,oy=Hh/2;
- if(!paused){const steps=Math.round(SPEEDS[si]/60/H);
-  ix.strokeStyle='rgba(27,20,13,0.82)';ix.lineWidth=1.1;ix.lineCap='round';ix.lineJoin='round';ix.beginPath();
-  if(last)ix.moveTo(last[0],last[1]);
-  for(let k=0;k<steps;k++){S.step(n,th,w,L,Mw,G,H);if(k%2===1||k===steps-1){const[x,y]=tip(),p=[ox+x*sc,oy+y*sc];if(last)ix.lineTo(p[0],p[1]);else ix.moveTo(p[0],p[1]);last=p}}
-  ix.stroke()}
+ if(!paused){const steps=Math.round(SPEEDS[si]/60/H),om=TURNS[ti]*Math.PI/180,pts=last?[last]:[];
+  for(let k=0;k<steps;k++){S.step(n,th,w,L,Mw,G,H);phi+=om*H;
+   if(k%2===1||k===steps-1){const[x,y]=tip(),c=Math.cos(phi),sn=Math.sin(phi);pts.push([(x*c+y*sn)*sc,(-x*sn+y*c)*sc])}}
+  if(pts.length>1){ix.strokeStyle='rgba(27,20,13,0.82)';ix.lineWidth=1.1;ix.lineCap='round';ix.lineJoin='round';
+   for(let d=0;d<div;d++){ix.save();ix.translate(ox,oy);ix.rotate(2*Math.PI*d/div);ix.beginPath();ix.moveTo(pts[0][0],pts[0][1]);for(let i=1;i<pts.length;i++)ix.lineTo(pts[i][0],pts[i][1]);ix.stroke();ix.restore()}}
+  last=pts[pts.length-1]||last}
  ax.clearRect(0,0,W,Hh);
- if(showArms){let x=ox,y=oy;ax.strokeStyle='rgba(27,20,13,0.55)';ax.lineWidth=1;ax.beginPath();ax.moveTo(x,y);
+ if(showArms){ax.save();ax.translate(ox,oy);ax.rotate(-phi);ax.translate(-ox,-oy);let x=ox,y=oy;ax.strokeStyle='rgba(27,20,13,0.55)';ax.lineWidth=1;ax.beginPath();ax.moveTo(x,y);
   const pts=[];for(let i=0;i<n;i++){x+=L[i]*Math.sin(th[i])*sc;y+=L[i]*Math.cos(th[i])*sc;ax.lineTo(x,y);pts.push([x,y])}ax.stroke();
   ax.fillStyle='#1b140d';ax.beginPath();ax.arc(ox,oy,2.5,0,7);ax.fill();
-  pts.forEach((p,i)=>{const r=2.5+2.2*Math.sqrt(Mw[i]);ax.beginPath();ax.arc(p[0],p[1],r,0,7);i===sel?(ax.fillStyle='#eadcb8',ax.fill(),ax.lineWidth=1.5,ax.stroke()):(ax.fillStyle='#1b140d',ax.fill())})}
+  pts.forEach((p,i)=>{const r=2.5+2.2*Math.sqrt(Mw[i]);ax.beginPath();ax.arc(p[0],p[1],r,0,7);i===sel?(ax.fillStyle='#eadcb8',ax.fill(),ax.lineWidth=1.5,ax.stroke()):(ax.fillStyle='#1b140d',ax.fill())});ax.restore()}
  requestAnimationFrame(frame)}
 fit();release();ui();frame();
 }</script></body></html>
