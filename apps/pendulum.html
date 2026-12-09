@@ -13,6 +13,7 @@ html,body{margin:0;height:100%;background:var(--paper);color:var(--ink);font:15p
 .bot{padding-bottom:max(10px,env(safe-area-inset-bottom));border-top:1px solid rgba(27,20,13,.25)}
 button{background:transparent;color:var(--ink);border:1px solid var(--ink);border-radius:6px;min-width:38px;min-height:40px;padding:0 9px;font:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 button.on{background:var(--ink);color:var(--paper)}
+#view{position:absolute;inset:0;transform-origin:50% 50%;transition:transform .25s ease}
 #panel{position:absolute;left:0;right:0;top:0;padding:max(8px,env(safe-area-inset-top)) 6px 8px;background:rgba(234,220,184,.94);border-bottom:1px solid rgba(27,20,13,.3);max-height:100%;overflow:auto}
 #panel[hidden]{display:none}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px 8px;justify-items:center}
@@ -22,7 +23,7 @@ button.on{background:var(--ink);color:var(--paper)}
 button.wide{min-width:140px}
 </style></head><body>
 <div id="wrap">
- <div id="stage"><canvas id="pap"></canvas><canvas id="ink"></canvas><canvas id="arm"></canvas>
+ <div id="stage"><canvas id="pap"></canvas><div id="view"><canvas id="ink"></canvas><canvas id="arm"></canvas></div>
   <div id="panel" hidden>
    <div class="grid">
     <span class="grp"><span class="k">joints</span><button id="nd">−</button><span class="v" id="nv"></span><button id="nu">+</button></span>
@@ -90,7 +91,7 @@ function scale(){let s=0;for(let i=0;i<n;i++)s+=L[i];return Math.min(W,Hh)*0.47/
 function tip(){let x=0,y=0;for(let i=0;i<n;i++){x+=L[i]*Math.sin(th[i]);y+=L[i]*Math.cos(th[i])}return[x,y]}
 function rescale(){SC=scale()}
 function release(){rescale();const R=rng(seed++);for(let i=0;i<MAXN;i++){th[i]=(0.5+R()*2.6)*(R()<.5?-1:1);w[i]=spin*L[0]/L[i]*(i===0?1:0.5)}last=null}
-function ui(){$('nv').textContent=n;$('tv').textContent=TURNS[ti]?TURNS[ti]+'°/s':'off';$('dv').textContent=div>1?((pos%div)+1)+' / '+div+(pos>=div?' · '+(Math.floor(pos/div)+1):''):'off';$('pv').textContent=spin+' rad/s';$('sv').textContent='×'+SPEEDS[si];
+function ui(){setTimeout(placeView,0);$('nv').textContent=n;$('tv').textContent=TURNS[ti]?TURNS[ti]+'°/s':'off';$('dv').textContent=div>1?((pos%div)+1)+' / '+div+(pos>=div?' · '+(Math.floor(pos/div)+1):''):'off';$('pv').textContent=spin+' rad/s';$('sv').textContent='×'+SPEEDS[si];
  const s=$('sel');s.innerHTML='';for(let i=0;i<n;i++){const b=document.createElement('button');b.textContent=i+1;if(i===sel)b.className='on';b.onclick=()=>{sel=i;ui()};s.appendChild(b)}
  $('lv').textContent=L[sel].toFixed(2)+' m';$('mv').textContent=Mw[sel].toFixed(2)+' kg'}
 const clampN=v=>Math.max(1,Math.min(MAXN,v));
@@ -106,7 +107,11 @@ $('pd').onclick=()=>{spin=Math.max(0,spin-1);ui()};$('pu').onclick=()=>{spin=Mat
 $('push').onclick=()=>{const k=Math.max(spin,3);w[sel]+=w[sel]<0?-k:k};
 $('pause').onclick=()=>{paused=!paused;$('pause').classList.toggle('on',paused);$('pause').textContent=paused?'Play':'Pause'};
 $('arms').onclick=()=>{showArms=!showArms;$('arms').classList.toggle('on',showArms);$('arms').textContent=showArms?'shown':'hidden'};
-$('set').onclick=()=>{const p=$('panel');p.hidden=!p.hidden;$('set').classList.toggle('on',!p.hidden)};
+function placeView(){const p=$('panel'),v=$('view');if(p.hidden){v.style.transform='';return}
+ const pb=p.getBoundingClientRect().bottom-$('stage').getBoundingClientRect().top,free=Hh-pb;let sum=0;for(let i=0;i<n;i++)sum+=L[i];
+ const r=SC*sum+10,k=Math.min(1,free/(2*r),W/(2*r));v.style.transform=`translateY(${pb+free/2-Hh/2}px) scale(${k})`}
+$('set').onclick=()=>{const p=$('panel');p.hidden=!p.hidden;$('set').classList.toggle('on',!p.hidden);placeView()};
+addEventListener('resize',()=>setTimeout(placeView,50));
 $('clr').onclick=()=>{ix.clearRect(0,0,D,D);rescale();last=null;phi=0;resetOcc();ui()};
 addEventListener('resize',fit);
 function frame(){const sc=SC,ox=W/2,oy=Hh/2;
