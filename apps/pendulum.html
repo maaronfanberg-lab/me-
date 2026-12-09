@@ -63,6 +63,9 @@ const TURNS=[0,1,2,3,5,8,12,20,30];let ti=0,div=1,phi=0,pos=0,idxA=0,simT=0,posT
 let passDir=0,prevA=null;
 function wrap(a){a=(a+Math.PI)%(2*Math.PI);if(a<0)a+=2*Math.PI;return a-Math.PI}
 function resetOcc(){pos=0;idxA=0;done=false;passDir=0;prevA=null}
+// each later round lands between the earlier ones (halves, then quarters...), so no space is ever drawn twice
+function vdc(r){let f=0,b=0.5;while(r){if(r&1)f+=b;r>>=1;b/=2}return f}
+function slotAngle(p){const N=Math.max(div,1),r=Math.floor(p/N),k=p%N;return 2*Math.PI*((k+vdc(r))/N+r)}
 let n=2,sel=0,si=3,spin=6,seed=1,paused=false,showArms=true;
 const L=new Float64Array(MAXN).fill(1),Mw=new Float64Array(MAXN).fill(1),th=new Float64Array(MAXN),w=new Float64Array(MAXN);
 for(let i=0;i<MAXN;i++){L[i]=[1,0.7,0.5,0.4,0.6,0.3,0.5,0.4][i];Mw[i]=[2,1.5,1,1,1,0.5,0.5,0.5][i]}
@@ -81,7 +84,7 @@ function scale(){let s=0;for(let i=0;i<n;i++)s+=L[i];return Math.min(W,Hh)*0.47/
 function tip(){let x=0,y=0;for(let i=0;i<n;i++){x+=L[i]*Math.sin(th[i]);y+=L[i]*Math.cos(th[i])}return[x,y]}
 function rescale(){SC=scale()}
 function release(){rescale();const R=rng(seed++);for(let i=0;i<MAXN;i++){th[i]=(0.5+R()*2.6)*(R()<.5?-1:1);w[i]=spin*L[0]/L[i]*(i===0?1:0.5)}last=null}
-function ui(){$('nv').textContent=n;$('tv').textContent=TURNS[ti]?TURNS[ti]+'°/s':'off';$('dv').textContent=div>1?(done?'done':(pos+1)+' / '+div):'off';$('pv').textContent=spin+' rad/s';$('sv').textContent='×'+SPEEDS[si];
+function ui(){$('nv').textContent=n;$('tv').textContent=TURNS[ti]?TURNS[ti]+'°/s':'off';$('dv').textContent=div>1?((pos%div)+1)+' / '+div+(pos>=div?' · '+(Math.floor(pos/div)+1):''):'off';$('pv').textContent=spin+' rad/s';$('sv').textContent='×'+SPEEDS[si];
  const s=$('sel');s.innerHTML='';for(let i=0;i<n;i++){const b=document.createElement('button');b.textContent=i+1;if(i===sel)b.className='on';b.onclick=()=>{sel=i;ui()};s.appendChild(b)}
  $('lv').textContent=L[sel].toFixed(2)+' m';$('mv').textContent=Mw[sel].toFixed(2)+' kg'}
 const clampN=v=>Math.max(1,Math.min(MAXN,v));
@@ -103,10 +106,10 @@ function frame(){const sc=SC,ox=W/2,oy=Hh/2;
  if(!paused){const steps=Math.round(SPEEDS[si]/60/H),om=TURNS[ti]*Math.PI/180;
   ix.strokeStyle='rgba(27,20,13,0.82)';ix.lineWidth=1.1;ix.lineCap='round';ix.lineJoin='round';ix.save();ix.translate(D/2,D/2);ix.beginPath();
   for(let k=0;k<steps;k++){S.step(n,th,w,L,Mw,G,H);simT+=H;phi+=om*H;
-   const target=2*Math.PI*pos/Math.max(div,1),moving=Math.abs(idxA-target)>1e-9;if(moving){const st=Math.PI*2*H*0.8;idxA=idxA<target?Math.min(target,idxA+st):Math.max(target,idxA-st)}
+   const target=div>1?slotAngle(pos):0,moving=Math.abs(idxA-target)>1e-9;if(moving){const st=Math.PI*2*H*0.8;idxA=idxA<target?Math.min(target,idxA+st):Math.max(target,idxA-st)}
    if(div>1&&!done&&!moving){const a=wrap(th[0]);
     if(prevA!==null&&Math.abs(a-prevA)<Math.PI&&((prevA<0&&a>=0)||(prevA>0&&a<=0))){const d=a>=prevA?1:-1;
-     if(!passDir)passDir=d;else if(d===passDir){if(pos+1>=div)done=true;else pos++;queueMicrotask(ui)}}
+     if(!passDir)passDir=d;else if(d===passDir){pos++;queueMicrotask(ui)}}
     prevA=a}
    if(k%2===1||k===steps-1){const[x,y]=tip(),A=phi+idxA,c=Math.cos(A),sn=Math.sin(A),q=[(x*c+y*sn)*sc,(-x*sn+y*c)*sc];
     if(!moving&&!done){if(last){ix.moveTo(last[0],last[1]);ix.lineTo(q[0],q[1])}last=q}else last=null}}
