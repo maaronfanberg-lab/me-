@@ -72,5 +72,12 @@ Independent review of stage 3: 4 major, 6 minor, all fixed with regression check
 Space (Iris addition, research basis: Kendall 1995 decorrelation; mid/side): M is only delayed, so L+R is exact for any setting (error 8.9e-8); side reshaped per band with zero-phase FFT masks that sum to 1 (a first IIR-crossover version was rejected: its phase flips the side 180° at the crossover, which would throw a hard-left source right). Results: defaults = exact 2047-sample delay; high width 0 removes 10–18 kHz side by 143 dB with lows unchanged (0.00 dB); high diffuse takes highs' L/R correlation to 0.00 while lows stay 1.000; a hard-left source stays ≥ 12 dB left in every 1/3-octave band; 11/11 controls audible (sweep now also judges the stereo image via the side signal, since a spatial control can reshape the image while barely changing the full mix).
 Totals: 71/71 engine checks, audit 0 flags, browser 139/139 controls, 337 wires, scroll-safe, no page errors.
 
+## Stage 5 (same day): iPhone playback, fair A/B, undo
+Sources (opened 2026-12-09): WebKit bugs 237322 and 251532 (WebKit engineers: `navigator.audioSession.type = 'playback'` stops the ringer switch muting Web Audio, iOS 17+); WebKit bug 261554 (AudioContext still suspended in the background even with 'playback'; fixed in iOS 17.1, regressed after); MDN Audio Session API.
+- Audio session set to 'playback' before audio starts; lock-screen metadata and play/pause/next/previous (Media Session); auto-advance; recovery when iOS interrupts (resume on return, rebuild the context at the same track position if resume never settles). Background playback with the screen locked is not guaranteed on iOS (open WebKit bug) — to be checked on the phone.
+- Match loudness: output held at the input's 3 s level (±12 dB range, 2 s glide) for fair A/B. Off: bit-identical to stage 4. On: a +12 dB chain lands at +0.12 dB, a −12 dB chain at −0.02 dB.
+- Undo/redo (60 steps; morphs fold into one step).
+Totals: 74/74 engine checks; browser 139/139 controls, 337 wires, scroll-safe, no page errors; undo/redo, match, lock-screen metadata and audio rebuild verified in the browser.
+
 ## Post-change result
 Pending the owner's listening test on iPhone through Audius.

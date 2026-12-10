@@ -61,6 +61,7 @@ canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border
   <h1>ATELIER</h1>
   <button id="go" class="acc">Start audio</button>
   <button id="ab">Processing on</button>
+  <button id="undo" class="small" aria-label="undo">↶</button><button id="redo" class="small" aria-label="redo">↷</button>
   <button id="stepBtn" class="small">Step: fine</button>
   <div class="meter" title="output peak"><i id="outMeter"></i></div>
   <span id="lat" class="status" style="margin:0"></span>
@@ -82,8 +83,8 @@ canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border
 
   <div class="card" id="outCard"><div class="hd"><span class="name">Output and patch</span></div><div class="bd" id="outBody"></div></div>
 </main>
-<script src="atelier-dsp.js?v=6"></script>
-<script src="atelier-patches.js?v=4"></script>
+<script src="atelier-dsp.js?v=7"></script>
+<script src="atelier-patches.js?v=5"></script>
 <script>
 'use strict';
 // D and DEF come from atelier-patches.js
@@ -117,11 +118,15 @@ const nToV = (d, n) => { let v = D.mapN(d, n); if (d.ninf && n <= 0) v = -Infini
 
 // ---------------- audio ----------------
 let ctx = null, node = null, audio = null, mediaSrc = null, curSrc = null, analyser = null, inGain = null, tracks = [], tele = null, bypassAll = false, srcKind = 'audius';
+// iOS: 'playback' session = music app (plays with the ringer switch on silent). Must be set before audio starts.
+function setPlaybackSession() { try { if ('audioSession' in navigator) navigator.audioSession.type = 'playback'; } catch (e) {} }
+const withTimeout = (p, ms) => Promise.race([p.then(() => true, () => false), new Promise(r => setTimeout(() => r(false), ms))]);
 async function ensureAudio() {
-  if (ctx) { await ctx.resume(); return true; }
+  setPlaybackSession();
+  if (ctx) { if (ctx.state === 'running') return true; if (await withTimeout(ctx.resume(), 1500) && ctx.state === 'running') return true; return rebuildAudio(); }
   try {
-    ctx = new AudioContext({ latencyHint: 'playback' });
-    await ctx.audioWorklet.addModule('atelier-dsp.js?v=6'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=6');
+    ctx = new AudioContext({ latencyHint: 'playback' }); ctx.onstatechange = onCtxState;
+    await ctx.audioWorklet.addModule('atelier-dsp.js?v=7'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=7');
     node = new AudioWorkletNode(ctx, 'atelier-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
     inGain = ctx.createGain(); inGain.connect(node);
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.75;
@@ -129,21 +134,28 @@ async function ensureAudio() {
     node.port.onmessage = e => { const m = e.data; if (m.t === 'tele') onTele(m); else if (m.t === 'scope') scopeData[m.id] = m; else if (m.t === 'recChunk') onRecChunk(m); else if (m.t === 'recFull') status('Recording reached 3 minutes and stopped.'); };
     audio = new Audio(); audio.crossOrigin = 'anonymous'; audio.playsInline = true; audio.preload = 'auto';
     mediaSrc = ctx.createMediaElementSource(audio);
-    audio.addEventListener('ended', () => { $('playBtn').textContent = 'Play'; });
+    audio.addEventListener('ended', () => { $('playBtn').textContent = 'Play'; if (curTrackIdx >= 0 && curTrackIdx + 1 < tracks.length) startTrack(tracks[curTrackIdx + 1]); }); // auto-advance
     sendPatch(); await ctx.resume(); $('go').textContent = 'Audio on'; $('go').classList.add('on');
-    connectSource(srcKind); return true;
+    connectSource(srcKind, false); return true;
   } catch (e) { status('Audio could not start: ' + e.message, true); return false; }
 }
+// iOS can interrupt or suspend the context (lock screen, calls, other apps). Resume on return; rebuild if resume never settles.
+function onCtxState() { if (!ctx) return; const ok = ctx.state === 'running'; $('go').textContent = ok ? 'Audio on' : 'Restore audio'; $('go').classList.toggle('on', ok); if (!ok && audio && !audio.paused) status('iOS paused the sound. Tap Restore audio.', true); }
+document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && ctx && ctx.state !== 'running') { setPlaybackSession(); const ok = await withTimeout(ctx.resume(), 1500); onCtxState(); if (!ok) status('Tap Restore audio to bring the sound back.', true); } });
+async function rebuildAudio() { const src = audio ? audio.src : '', t = audio ? audio.currentTime : 0, playing = audio && !audio.paused; try { audio && audio.pause(); } catch (e) {} try { ctx && ctx.close(); } catch (e) {}
+  ctx = null; node = null; audio = null; mediaSrc = null; curSrc = null; analyser = null; inGain = null; noiseBuf = null;
+  const ok = await ensureAudio(); if (ok && src && (srcKind === 'audius' || srcKind === 'file')) { audio.src = src; try { audio.currentTime = t; } catch (e) {} if (playing) { try { await audio.play(); $('playBtn').textContent = 'Pause'; } catch (e) {} } }
+  if (ok) status('Audio restored.'); return ok; }
 function engineView() { // what the worklet receives (A/B bypass sends a pass-through patch)
   const p = JSON.parse(JSON.stringify(S.patch));
-  if (bypassAll) { p.procs.forEach(x => x.bypass = true); p.out.guard = 0; p.out.limit = 0; p.out.gain = 0; }
+  if (bypassAll) { p.procs.forEach(x => x.bypass = true); p.out.guard = 0; p.out.limit = 0; p.out.gain = 0; p.out.match = 0; }
   return p; }
 function sendPatch() { if (node) node.port.postMessage({ t: 'patch', patch: engineView() }); save(); }
 function sendSet(id, key, unit, n) { if (node && !bypassAll) node.port.postMessage({ t: 'set', id, key, unit, n }); saveSoon(); }
 function sendOut() { if (node && !bypassAll) node.port.postMessage({ t: 'out', out: S.patch.out }); save(); }
 let noiseBuf = null, micStream = null;
 function disconnectSrc() { try { if (curSrc && curSrc !== mediaSrc) { curSrc.stop && curSrc.stop(); } curSrc && curSrc.disconnect(); } catch (e) {} curSrc = null; }
-async function connectSource(kind) {
+async function connectSource(kind, prompt = true) {
   srcKind = kind; document.querySelectorAll('[data-src]').forEach(b => b.classList.toggle('on', b.dataset.src === kind)); $('audiusBox').style.display = kind === 'audius' ? '' : 'none';
   if (!ctx) return; disconnectSrc(); if (kind !== 'audius' && kind !== 'file' && audio) audio.pause();
   if (kind === 'audius' || kind === 'file') { mediaSrc.connect(inGain); curSrc = mediaSrc; }
@@ -151,7 +163,7 @@ async function connectSource(kind) {
       for (let i = 0; i < n; i++) { const w = r() * 2 - 1; b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852; b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898; d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.06; b6 = w * 0.115926; } } }
     const s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true; s.connect(inGain); s.start(); curSrc = s; }
   if (kind === 'mic') { try { if (!micStream) micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); const s = ctx.createMediaStreamSource(micStream); s.connect(inGain); curSrc = s; status('Mic live. Keep the volume low if speakers are near the mic.'); } catch (e) { status('Mic unavailable: ' + e.message, true); } }
-  if (kind === 'file') $('file').click();
+  if (kind === 'file' && prompt) $('file').click();
 }
 $('file').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; await ensureAudio(); audio.src = URL.createObjectURL(f); try { await audio.play(); $('playBtn').textContent = 'Pause'; status('Playing ' + f.name); } catch (err) { status(err.message, true); } });
 document.querySelectorAll('[data-src]').forEach(b => b.addEventListener('click', async () => { await ensureAudio(); connectSource(b.dataset.src); }));
@@ -168,8 +180,15 @@ $('find').addEventListener('click', async () => { const q = $('q').value.trim();
     tracks = (list || []).filter(t => t && t.id && t.is_streamable !== false && !t.stream_conditions); const box = $('tracks'); box.innerHTML = '';
     tracks.forEach(t => { const b = document.createElement('button'); b.type = 'button'; b.innerHTML = `${esc(t.title)}<br><small>${esc(t.user && t.user.name)}</small>`; b.addEventListener('click', () => startTrack(t)); box.appendChild(b); });
     status(tracks.length ? 'Tap a track.' : 'No playable tracks found.', !tracks.length); } catch (e) { status('Audius did not answer: ' + e.message, true); } });
-async function startTrack(t) { if (!(await ensureAudio())) return; if (srcKind !== 'audius') connectSource('audius'); curTrackUrl = `${API}/tracks/${t.id}/stream?app_name=${APP}`; audio.src = curTrackUrl;
-  try { await audio.play(); $('playBtn').textContent = 'Pause'; status('Playing: ' + t.title); } catch (e) { status('Playback failed: ' + e.message, true); } }
+async function startTrack(t) { if (!(await ensureAudio())) return; if (srcKind !== 'audius') connectSource('audius'); curTrackIdx = tracks.indexOf(t); curTrackUrl = `${API}/tracks/${t.id}/stream?app_name=${APP}`; audio.src = curTrackUrl;
+  setMediaSession(t); try { await audio.play(); $('playBtn').textContent = 'Pause'; status('Playing: ' + t.title); } catch (e) { status('Playback failed: ' + e.message, true); } }
+let curTrackIdx = -1;
+function setMediaSession(t) { if (!('mediaSession' in navigator)) return; try { const art = t.artwork || {};
+    navigator.mediaSession.metadata = new MediaMetadata({ title: t.title || '', artist: (t.user && t.user.name) || '', album: 'Atelier', artwork: ['150x150', '480x480', '1000x1000'].filter(k => art[k]).map(k => ({ src: art[k], sizes: k, type: 'image/jpeg' })) });
+    const ms = navigator.mediaSession; ms.setActionHandler('play', async () => { await ensureAudio(); await audio.play(); $('playBtn').textContent = 'Pause'; });
+    ms.setActionHandler('pause', () => { audio.pause(); $('playBtn').textContent = 'Play'; });
+    ms.setActionHandler('nexttrack', () => { if (curTrackIdx + 1 < tracks.length) startTrack(tracks[curTrackIdx + 1]); });
+    ms.setActionHandler('previoustrack', () => { if (audio.currentTime > 3 || curTrackIdx <= 0) audio.currentTime = 0; else startTrack(tracks[curTrackIdx - 1]); }); } catch (e) {} }
 $('playBtn').addEventListener('click', async () => { if (!audio || !audio.src) { status('Pick a track first.', true); return; } await ensureAudio(); if (!audio.paused) { audio.pause(); $('playBtn').textContent = 'Play'; } else { await audio.play(); $('playBtn').textContent = 'Pause'; } });
 
 // ---------------- stepper control (tap / hold, never drag) ----------------
@@ -327,7 +346,7 @@ function renderOut() { const b = $('outBody'); b.innerHTML = ''; const o = S.pat
   const flex = () => { const f = document.createElement('div'); f.className = 'flex'; b.appendChild(f); return f; };
   const btn = (f, t, fn, on) => { const x = document.createElement('button'); x.className = 'small' + (on ? ' on' : ''); x.textContent = t; x.addEventListener('click', fn); f.appendChild(x); return x; };
   sect('Lanes'); let f = flex(); [2, 4, 8].forEach(n => btn(f, n + ' lanes', () => { S.patch.lanes = n; o.pan = []; o.lev = []; S.patch.procs.forEach(p => p.lanes = 255); sendPatch(); render(); }, S.patch.lanes === n));
-  sect('Bass and safety'); f = flex(); btn(f, 'Bass mono below crossover', () => { o.guard = o.guard ? 0 : 1; sendOut(); renderOut(); }, !!o.guard); btn(f, 'Limiter −1 dBFS', () => { o.limit = o.limit ? 0 : 1; sendOut(); renderOut(); }, !!o.limit);
+  sect('Bass and safety'); f = flex(); btn(f, 'Bass mono below crossover', () => { o.guard = o.guard ? 0 : 1; sendOut(); renderOut(); }, !!o.guard); btn(f, 'Match loudness (fair A/B)', () => { o.match = o.match ? 0 : 1; sendOut(); renderOut(); }, !!o.match); btn(f, 'Limiter −1 dBFS', () => { o.limit = o.limit ? 0 : 1; sendOut(); renderOut(); }, !!o.limit);
   b.appendChild(makeRow('Crossover', OUTD.xover, () => D.unmapV(OUTD.xover, o.xover), n => { o.xover = Math.round(D.mapN(OUTD.xover, n)); sendOut(); }));
   b.appendChild(makeRow('Output gain', OUTD.gain, () => D.unmapV(OUTD.gain, o.gain), n => { o.gain = Math.round(D.mapN(OUTD.gain, n) * 10) / 10; sendOut(); }));
   sect('Lane placement in stereo'); f = flex();
@@ -426,7 +445,14 @@ function draw() {
 const countBits = (m, C) => { let n = 0; for (let c = 0; c < C; c++) if ((m >> c) & 1) n++; return n; };
 
 // ---------------- persistence + boot ----------------
-let saveT = 0; function save() { try { localStorage.setItem('atelier-iris-current', JSON.stringify(S)); } catch (e) {} } function saveSoon() { clearTimeout(saveT); saveT = setTimeout(save, 400); }
+let saveT = 0; function save() { try { localStorage.setItem('atelier-iris-current', JSON.stringify(S)); } catch (e) {} recordSoon(); } function saveSoon() { clearTimeout(saveT); saveT = setTimeout(save, 400); }
+// undo / redo: patch states recorded 700 ms after edits settle (morph steps fold into one entry); engine state kept (same patch identity)
+let hist = [], fut = [], histT = 0, applying = false;
+function recordSoon() { if (applying) return; clearTimeout(histT); histT = setTimeout(() => { if (morphs.length) { recordSoon(); return; } const j = JSON.stringify(S.patch); if (hist[hist.length - 1] === j) return; if (hist.length && hist[hist.length - 1].includes('"gen":"' + S.patch.gen + '"') === false) hist = []; hist.push(j); if (hist.length > 60) hist.shift(); fut = []; undoUI(); }, 700); }
+function applyHist(j) { applying = true; morphs = []; S.patch = JSON.parse(j); sendPatch(); render(); applying = false; undoUI(); }
+function undoUI() { $('undo').disabled = hist.length < 2; $('redo').disabled = !fut.length; }
+$('undo').addEventListener('click', () => { if (hist.length < 2) return; fut.push(hist.pop()); applyHist(hist[hist.length - 1]); });
+$('redo').addEventListener('click', () => { if (!fut.length) return; const j = fut.pop(); hist.push(j); applyHist(j); });
 addBar();
 let booted = false; try { const t = localStorage.getItem('atelier-iris-current'); if (t) { S = freshState(); adopt(JSON.parse(t)); booted = true; } } catch (e) { booted = false; }
 if (!booted) { S = freshState(); adopt(FACTORY['Bass-safe space (4 lanes)']()); }

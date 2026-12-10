@@ -528,7 +528,7 @@ const BASSN = 1 << 16; // 1.36 s at 48 kHz: room for the latency of 32 Band modu
 class Engine {
   constructor(sr) { this.sr = sr; this.C = 2; this.seed = 1; this.procs = []; this.mods = []; this.wires = []; this.byId = {}; this.mstate = {}; this.modOut = {}; this.lanes = []; for (let c = 0; c < 8; c++) this.lanes.push(new Float64Array(BLOCK));
     this.hpL = new LR4('hp'); this.hpR = new LR4('hp'); this.lpM = new LR4('lp'); this.bassBuf = new Float64Array(BASSN); this.bw = 0; this.lcCur = -1; this.lcOld = 0; this.lcX = 1; this.bassBlk = new Float64Array(BLOCK);
-    this.limBuf = [new Float64Array(128), new Float64Array(128)]; this.lw = 0; this.limG = 1; this.out = { guard: 1, xover: 120, limit: 1, gain: 0, pan: [] }; this.patch = null; this.gen = null; this.assignCache = {}; this.pobj = {}; }
+    this.limBuf = [new Float64Array(128), new Float64Array(128)]; this.lw = 0; this.limG = 1; this.msIn = 0; this.msOut = 0; this.matchG = 1; this.out = { guard: 1, xover: 120, limit: 1, gain: 0, pan: [] }; this.patch = null; this.gen = null; this.assignCache = {}; this.pobj = {}; }
   setPatch(pt) {
     if (pt.gen !== this.gen) { this.gen = pt.gen; this.byId = {}; this.mstate = {}; this.modOut = {}; this.bassBuf.fill(0); this.limBuf[0].fill(0); this.limBuf[1].fill(0); this.limG = 1; this.lcCur = -1; } // new patch: no state carries over
     this.patch = pt; this.C = pt.lanes; this.seed = pt.seed >>> 0; this.out = pt.out;
@@ -576,6 +576,7 @@ class Engine {
     this.runMods();
     const bass = this.bassBlk, Lc = Math.min(this.latency(), BASSN - BLOCK - 1);
     if (this.lcCur < 0) { this.lcCur = Lc; this.lcX = 1; } else if (Lc !== this.lcCur) { this.lcOld = this.lcCur; this.lcCur = Lc; this.lcX = 0; } // latency changed: crossfade the bass read point
+    if (o.match) { let e = 0; for (let n = 0; n < BLOCK; n++) e += inL[n] * inL[n] + inR[n] * inR[n]; this.msIn += (e / BLOCK - this.msIn) * (1 - Math.exp(-BLOCK / (3 * this.sr))); }
     for (let n = 0; n < BLOCK; n++) { let l = inL[n], r = inR[n];
       if (o.guard) { const m = this.lpM.tick(0.5 * (l + r)), M = BASSN - 1; this.bassBuf[this.bw & M] = m; let b = this.bassBuf[(this.bw - this.lcCur) & M];
         if (this.lcX < 1) { b = this.lcX * b + (1 - this.lcX) * this.bassBuf[(this.bw - this.lcOld) & M]; this.lcX = Math.min(1, this.lcX + 1 / 2048); } bass[n] = b; this.bw++; l = this.hpL.tick(l); r = this.hpR.tick(r); }
@@ -587,9 +588,13 @@ class Engine {
         p.padW = (p.padW + BLOCK) & 4095; } }
     const K = C / 2, pan = o.pan || [], gl = this.gl || (this.gl = new Float64Array(8)), gr = this.gr || (this.gr = new Float64Array(8));
     for (let c = 0; c < C; c++) { const pp = clamp(pan[c] === undefined ? ((c & 1) ? 1 : -1) : pan[c], -1, 1), th = (pp + 1) * Math.PI / 4, lev = (o.lev && o.lev[c] !== undefined) ? o.lev[c] : 1; gl[c] = Math.cos(th) * lev / K; gr[c] = Math.sin(th) * lev / K; }
+    // loudness match: compare 3 s mean-square of input and of the mix, move the gain slowly (2 s), never more than ±12 dB
+    let mg0 = this.matchG, mgi = 0; if (o.match) { let e = 0; for (let n = 0; n < BLOCK; n++) { let l = 0, r = 0; for (let c = 0; c < C; c++) { const v = lanes[c][n]; l += gl[c] * v; r += gr[c] * v; } if (o.guard) { l += bass[n]; r += bass[n]; } e += l * l + r * r; }
+      this.msOut += (e / BLOCK - this.msOut) * (1 - Math.exp(-BLOCK / (3 * this.sr))); const want = this.msOut > 1e-10 && this.msIn > 1e-10 ? clamp(Math.sqrt(this.msIn / this.msOut), 0.25, 4) : this.matchG;
+      const next = this.matchG + (want - this.matchG) * (1 - Math.exp(-BLOCK / (2 * this.sr))); mgi = (next - this.matchG) / BLOCK; this.matchG = next; } else this.matchG = 1;
     const og = dbToLin(o.gain || 0), LA = 64, ceil = 0.891, att = 1 - Math.exp(-4 / LA), rel = 1 - Math.exp(-1 / (0.08 * this.sr)), B0 = this.limBuf[0], B1 = this.limBuf[1];
     for (let n = 0; n < BLOCK; n++) { let l = 0, r = 0; for (let c = 0; c < C; c++) { const v = lanes[c][n]; l += gl[c] * v; r += gr[c] * v; }
-      if (o.guard) { l += bass[n]; r += bass[n]; } l *= og; r *= og;
+      if (o.guard) { l += bass[n]; r += bass[n]; } const mg = o.match ? mg0 + mgi * n : 1; l *= og * mg; r *= og * mg;
       if (o.limit) { // 64-sample lookahead: gain settles within the lookahead, no instant steps; final clamp guarantees the ceiling
         B0[this.lw & 127] = l; B1[this.lw & 127] = r; let pk = 0; for (let k = 0; k < LA; k++) { const i = (this.lw - k) & 127, a = Math.max(Math.abs(B0[i]), Math.abs(B1[i])); if (a > pk) pk = a; }
         const tgt = pk > ceil ? ceil / pk : 1; this.limG += (tgt - this.limG) * (tgt < this.limG ? att : rel);
