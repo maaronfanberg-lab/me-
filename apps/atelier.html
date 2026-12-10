@@ -83,7 +83,7 @@ canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border
 
   <div class="card" id="outCard"><div class="hd"><span class="name">Output and patch</span></div><div class="bd" id="outBody"></div></div>
 </main>
-<script src="atelier-dsp.js?v=10"></script>
+<script src="atelier-dsp.js?v=11"></script>
 <script src="atelier-patches.js?v=8"></script>
 <script>
 'use strict';
@@ -127,7 +127,7 @@ async function ensureAudio() {
   if (ctx) { if (ctx.state === 'running') return true; if (await withTimeout(ctx.resume(), 1500) && ctx.state === 'running') return true; return rebuildAudio(); }
   try {
     ctx = new AudioContext({ latencyHint: 'playback' }); ctx.onstatechange = onCtxState;
-    await ctx.audioWorklet.addModule('atelier-dsp.js?v=10'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=10');
+    await ctx.audioWorklet.addModule('atelier-dsp.js?v=11'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=11');
     node = new AudioWorkletNode(ctx, 'atelier-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
     inGain = ctx.createGain(); inGain.connect(node);
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.75;

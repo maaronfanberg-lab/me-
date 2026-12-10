@@ -223,7 +223,7 @@ class Time extends Proc {
           if (bp > 0) { const f = T.svf[c]; f.tick(v); v = (1 - bpw) * v + bpw * f.bp * f.k; }
           wet[c][n] += a * gl * v; } }
       for (let c = 0; c < C; c++) { const L = this.L[c], y = wet[c][n];
-        const s = softLimit(y), hp = s - L.dcx + 0.9987 * L.dc; L.dcx = s; L.dc = hp; L.fb = hp; // soft clip + 10 Hz DC blocker in feedback
+        const s = softLimit(y), hp0 = s - L.dcx + 0.9987 * L.dc, hp = Math.abs(hp0) < 1e-30 ? 0 : hp0; L.dcx = s; L.dc = hp; L.fb = hp; // soft clip + 10 Hz DC blocker in feedback
         const dry = L.dry[(this.dw - 2) & 7]; L.dry[this.dw & 7] = lanes[c][n]; wet[c][n] = dry; lanes[c][n] = y; } // wet[] now carries the 2-sample-aligned dry
       this.w++; this.dw++; }
     this.mixOut(lanes, C, wet, true); }
@@ -264,7 +264,7 @@ class Time extends Proc {
           if (bp > 0) { const f = T.svf[c]; f.tick(v); v = (1 - bpw) * v + bpw * f.bp * f.k; }
           wet[c][n] += a * gl * v; } }
       for (let c = 0; c < C; c++) { const L = this.L[c], y = wet[c][n];
-        const s = softLimit(y), hp = s - L.dcx + 0.9987 * L.dc; L.dcx = s; L.dc = hp; L.fb = hp;
+        const s = softLimit(y), hp0 = s - L.dcx + 0.9987 * L.dc, hp = Math.abs(hp0) < 1e-30 ? 0 : hp0; L.dcx = s; L.dc = hp; L.fb = hp;
         const dry = L.dry[(this.dw - 2) & 7]; L.dry[this.dw & 7] = lanes[c][n]; wet[c][n] = dry; lanes[c][n] = y; }
       this.dw++; }
     this.mixOut(lanes, C, wet, true); }
@@ -384,7 +384,8 @@ class Gain extends Proc {
           if (rg > 0) for (let k = 0; k < 4; k++) v += rg * RG[k] * lagrange(L.buf, 32767, L.w, L.d + 1 + REF[k] * sr / 1000 * (1 + 0.07 * c)); }
         L.w++;
         if (muf > 0 && att > 0) { L.lp = (1 - lpA) * v + lpA * L.lp; v = L.lp; } else L.lp = v;
-        if (hOn) v = L.eq.tick(v); x[n] = v * L.g; } } }
+        if (hOn) v = L.eq.tick(v); x[n] = v * L.g; }
+      if (gt === 0 && Math.abs(L.g) < 1e-15) L.g = 0; } } // a fade to silence lands exactly on 0 instead of decaying into subnormals (other targets untouched: bit-identical)
 }
 
 // ===== PLAY: 60 s stereo recorder with up to 16 enveloped, looping playheads =====
@@ -515,7 +516,7 @@ class ModState {
         while (this.x >= 1 && guard++ < 512) { if (p.running < 0.5) { this.x = 1; break; } const excess = (this.x - 1) * T; this.agNext(p); T = this.agT(p); this.x = excess / T; } }
       return this.out = (this.v0 + (this.v1 - this.v0) * easeShape(Math.min(this.x, 1), p.ease)) * p.amp; }
     if (this.type === 'control') {
-      if (p.running >= 0.5) { const up = p.value > this.s, tau = p.smooth * (up ? 1 + p.slant : 1 - p.slant); this.s = tau <= 1e-4 ? p.value : this.s + (p.value - this.s) * (1 - Math.exp(-dt / tau)); }
+      if (p.running >= 0.5) { const up = p.value > this.s, tau = p.smooth * (up ? 1 + p.slant : 1 - p.slant); this.s = tau <= 1e-4 ? p.value : this.s + (p.value - this.s) * (1 - Math.exp(-dt / tau)); if (Math.abs(this.s - p.value) < 1e-12) this.s = p.value; }
       const D = Math.round(p.delay / dt); if (D < 1) return this.out = this.s;
       const N = 4096, old = this.buf[(this.w - Math.min(D, N - 1)) & (N - 1)]; this.buf[this.w & (N - 1)] = clamp(this.s + p.loop * old, -4, 4); this.w++; return this.out = clamp(old, -4, 4); }
     // peak
@@ -540,7 +541,7 @@ class Engine {
     this.hpL = new LR4('hp'); this.hpR = new LR4('hp'); this.lpM = new LR4('lp'); this.bassBuf = new Float64Array(BASSN); this.bw = 0; this.lcCur = -1; this.lcOld = 0; this.lcX = 1; this.bassBlk = new Float64Array(BLOCK);
     this.limBuf = [new Float64Array(128), new Float64Array(128)]; this.lw = 0; this.limG = 1; this.msIn = 0; this.msOut = 0; this.matchG = 1; this.out = { guard: 1, xover: 120, limit: 1, gain: 0, pan: [] }; this.patch = null; this.gen = null; this.assignCache = {}; this.pobj = {}; }
   setPatch(pt) {
-    if (pt.gen !== this.gen) { this.gen = pt.gen; this.byId = {}; this.mstate = {}; this.modOut = {}; this.bassBuf.fill(0); this.limBuf[0].fill(0); this.limBuf[1].fill(0); this.limG = 1; this.lcCur = -1; } // new patch: no state carries over
+    if (pt.gen !== this.gen) { this.gen = pt.gen; this.dz = mulberry(0x5eed); this.byId = {}; this.mstate = {}; this.modOut = {}; this.bassBuf.fill(0); this.limBuf[0].fill(0); this.limBuf[1].fill(0); this.limG = 1; this.lcCur = -1; } // new patch: no state carries over
     this.patch = pt; this.C = pt.lanes; this.seed = pt.seed >>> 0; this.out = pt.out;
     this.hpL.set(pt.out.xover, this.sr); this.hpR.set(pt.out.xover, this.sr); this.lpM.set(pt.out.xover, this.sr);
     const old = this.byId; this.byId = {}; this.procs = []; this.assignCache = {};
@@ -589,12 +590,19 @@ class Engine {
     this.runMods();
     const bass = this.bassBlk, Lc = Math.min(this.latency(), BASSN - BLOCK - 1);
     if (this.lcCur < 0) { this.lcCur = Lc; this.lcX = 1; } else if (Lc !== this.lcCur) { this.lcOld = this.lcCur; this.lcCur = Lc; this.lcX = 0; } // latency changed: crossfade the bass read point
-    if (o.match) { let e = 0; for (let n = 0; n < BLOCK; n++) e += inL[n] * inL[n] + inR[n] * inR[n]; this.msIn += (e / BLOCK - this.msIn) * (1 - Math.exp(-BLOCK / (3 * this.sr))); }
-    for (let n = 0; n < BLOCK; n++) { let l = inL[n], r = inR[n];
+    if (o.match) { let e = 0; for (let n = 0; n < BLOCK; n++) e += inL[n] * inL[n] + inR[n] * inR[n]; this.msIn += (e / BLOCK - this.msIn) * (1 - Math.exp(-BLOCK / (3 * this.sr))); if (this.msIn < 1e-30) this.msIn = 0; }
+    // denormal guard: a silent input lets every filter's memory decay into subnormal numbers, which CPUs process many times slower.
+    // While the input is digitally silent, a −400 dB seeded noise floor keeps all state normal; any real signal leaves the path untouched (bit-identical).
+    let silent = true; for (let n = 0; n < BLOCK; n++) if (inL[n] !== 0 || inR[n] !== 0) { silent = false; break; } const dz = this.dz || (this.dz = mulberry(0x5eed));
+    for (let n = 0; n < BLOCK; n++) { let l = inL[n], r = inR[n]; if (silent) { l = (dz() - 0.5) * 2e-20; r = (dz() - 0.5) * 2e-20; }
       if (o.guard) { const m = this.lpM.tick(0.5 * (l + r)), M = BASSN - 1; this.bassBuf[this.bw & M] = m; let b = this.bassBuf[(this.bw - this.lcCur) & M];
         if (this.lcX < 1) { b = this.lcX * b + (1 - this.lcX) * this.bassBuf[(this.bw - this.lcOld) & M]; this.lcX = Math.min(1, this.lcX + 1 / 2048); } bass[n] = b; this.bw++; l = this.hpL.tick(l); r = this.hpR.tick(r); }
       for (let c = 0; c < C; c++) lanes[c][n] = (c & 1) ? r : l; }
-    for (const p of this.procs) { if (p.spec.bypass) continue; p.process(p.Cs === C ? lanes : p.sub, p.Cs);
+    for (const p of this.procs) { if (p.spec.bypass) continue;
+      const zc = p.zc || (p.zc = new Int32Array(8)); // same floor for a lane silenced mid-chain (e.g. a Gain at −∞): at once if the lane has carried signal, else after 0.25 s (start-up latency gaps stay bit-identical)
+      for (const c of p.sel) { const x = lanes[c]; let z = true; for (let n = 0; n < BLOCK; n++) if (x[n] !== 0) { z = false; break; } if (!z) { zc[c] = -1; continue; }
+        if (zc[c] >= 0 && zc[c] < 1e6) zc[c]++; if (zc[c] < 0 || zc[c] > 0.25 * this.sr / BLOCK) for (let n = 0; n < BLOCK; n++) x[n] = (dz() - 0.5) * 2e-20; }
+      p.process(p.Cs === C ? lanes : p.sub, p.Cs);
       if (p.Cs < C && p.latency > 0) { if (!p.pad) { p.pad = []; p.padW = 0; } const Lt = p.latency;
         for (let c = 0; c < C; c++) { if (p.sel.includes(c)) continue; const pb = p.pad[c] || (p.pad[c] = new Float64Array(4096)), x = lanes[c];
           for (let n = 0; n < BLOCK; n++) { const w = (p.padW + n) & 4095; pb[w] = x[n]; x[n] = pb[(w - Lt) & 4095]; } }
@@ -603,7 +611,7 @@ class Engine {
     for (let c = 0; c < C; c++) { const pp = clamp(pan[c] === undefined ? ((c & 1) ? 1 : -1) : pan[c], -1, 1), th = (pp + 1) * Math.PI / 4, lev = (o.lev && o.lev[c] !== undefined) ? o.lev[c] : 1; gl[c] = Math.cos(th) * lev / K; gr[c] = Math.sin(th) * lev / K; }
     // loudness match: compare 3 s mean-square of input and of the mix, move the gain slowly (2 s), never more than ±12 dB
     let mg0 = this.matchG, mgi = 0; if (o.match) { let e = 0; for (let n = 0; n < BLOCK; n++) { let l = 0, r = 0; for (let c = 0; c < C; c++) { const v = lanes[c][n]; l += gl[c] * v; r += gr[c] * v; } if (o.guard) { l += bass[n]; r += bass[n]; } e += l * l + r * r; }
-      this.msOut += (e / BLOCK - this.msOut) * (1 - Math.exp(-BLOCK / (3 * this.sr))); const want = this.msOut > 1e-10 && this.msIn > 1e-10 ? clamp(Math.sqrt(this.msIn / this.msOut), 0.25, 4) : this.matchG;
+      this.msOut += (e / BLOCK - this.msOut) * (1 - Math.exp(-BLOCK / (3 * this.sr))); if (this.msOut < 1e-30) this.msOut = 0; const want = this.msOut > 1e-10 && this.msIn > 1e-10 ? clamp(Math.sqrt(this.msIn / this.msOut), 0.25, 4) : this.matchG;
       const next = this.matchG + (want - this.matchG) * (1 - Math.exp(-BLOCK / (2 * this.sr))); mgi = (next - this.matchG) / BLOCK; this.matchG = next; } else this.matchG = 1;
     const og = dbToLin(o.gain || 0), LA = 64, ceil = 0.891, att = 1 - Math.exp(-4 / LA), rel = 1 - Math.exp(-1 / (0.08 * this.sr)), B0 = this.limBuf[0], B1 = this.limBuf[1];
     for (let n = 0; n < BLOCK; n++) { let l = 0, r = 0; for (let c = 0; c < C; c++) { const v = lanes[c][n]; l += gl[c] * v; r += gr[c] * v; }

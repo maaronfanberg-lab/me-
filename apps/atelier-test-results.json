@@ -174,7 +174,7 @@
  },
  {
   "name": "CPU, heavy 4-lane patch (dev machine, not phone)",
-  "value": "4.4× realtime",
+  "value": "6.5× realtime",
   "pass": true,
   "note": "Band 4, Time 16 taps, Pitch 4, Comb 8"
  },
@@ -190,7 +190,7 @@
  },
  {
   "name": "Play stress (60 extreme patches): finite, bounded voices",
-  "value": "0 bad, max 2 voices, 1135 ms",
+  "value": "0 bad, max 2 voices, 986 ms",
   "pass": true
  },
  {
@@ -200,12 +200,12 @@
  },
  {
   "name": "Time un-bypass replays nothing",
-  "value": "peak 0.00e+0",
+  "value": "peak 1.00e-20",
   "pass": true
  },
  {
   "name": "Comb: a new unit starts silent (no inherited ringing)",
-  "value": "peak 0.00e+0",
+  "value": "peak 1.27e-19",
   "pass": true
  },
  {
@@ -452,6 +452,16 @@
  {
   "name": "Evolve leaves Height at level alone; drifts it once moved",
   "value": "at level: held, moved: drifts",
+  "pass": true
+ },
+ {
+  "name": "No filter memory goes subnormal: 18 s silence, behind a Gain at −∞, and a muted delay during music",
+  "value": "0 subnormal values (stage-8 engine 300593; without the mid-chain floor 48027; without the delay flush 4)",
+  "pass": true
+ },
+ {
+  "name": "With music playing, output is identical to the stage-8 engine",
+  "value": "max diff 0",
   "pass": true
  }
 ]

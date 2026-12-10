@@ -118,3 +118,31 @@ Independent review of stage 8: nothing critical or major; 4 minor, all fixed. (1
 Test faults: the smoothness check first compared against a limited output (64-sample lookahead delay); a misplaced comment hid a variable.
 
 Totals: offline 90/90, audit 0 flags, browser 142/142 controls, 340 wires, scroll-safe, stage-7 browser checks 6/6, no page errors.
+
+## Stage 9 — Endurance: soak, denormals, robot UI test (2026-12-10)
+
+Observed (measured): a new soak run (`apps/atelier-soak.js`) showed every factory patch spending 2–13× more time per block in silence than with music (e.g. Bass-safe space 0.156 → 2.023 ms per block; Viz-only 0.029 → 0.129 ms). A trace showed filter memory decaying to ~1e-322, i.e. subnormal floating-point numbers, which x86 and ARM handle far slower than normal numbers unless flush-to-zero is set (it is not available to JavaScript or AudioWorklet). On a phone this would mean dropouts in quiet passages and between tracks.
+
+Fix (standard practice: a tiny noise floor keeps state normal): while the engine input is digitally silent, a seeded −400 dB noise floor (±1e-20) replaces it. A lane that reaches a processor exactly silent gets the same floor: at once if it has carried signal, otherwise after 0.25 s, so start-up latency gaps stay bit-identical. A fade to silence in Gain lands on exactly 0 once it is below −300 dB. Time's DC blocker, the loudness meters and the Control smoother flush values below 1e-30.
+
+Measured after the fix:
+- Silent blocks cost 0.037 ms instead of 0.15 ms (Viz-only patch).
+- A memory scan after 18–22 s of silence finds 0 subnormal values in all 9 factory patches and in a trap patch (muted Gain before Comb, Band, Space and Pitch). The stage-8 engine has 151,184.
+- With music playing, the output is bit-identical to stage 8 (max diff 0). A first version added the floor during the start-up latency gap (5.8e-21 difference against stage 4); the 0.25 s rule removed that.
+- Soak: 9/9 patches pass 240 s each, with Evolve at Amount 100 % and a 10 s time scale on every control, 11 structural events per patch (units added and removed, processors bypassed and restored, Peak fired) and 30 s of closing silence. Results: 0 non-finite samples; peak 0.891, at the −1 dBFS ceiling; worst DC 0.0051; block time first/last/silence stable (e.g. 0.201/0.155/0.165 ms); heap growth ≤ 1.41 MB.
+
+Independent review of stage 9: 2 major, 6 minor, all fixed.
+- **Time's DC blocker parked a subnormal forever when the delay was muted, even with music playing** (1.65× slower). Fixed with a flush at both sites.
+- **The test could not see the mid-chain floor.** New traps cover a Time behind a muted Gain, a delay muted mid-music and checked after 16 s, and scans every 0.5 s for 12 s after muting a Gain feeding a short Comb. Each fix is proved by a copy of the engine without it: the stage-8 engine shows 300,593 subnormal values, the copy without the mid-chain floor 48,027, the copy without the delay flush 4, and the current engine 0.
+- **Smaller items:**
+  - A short subnormal burst after a mute: the floor now starts at once on a lane that has carried signal.
+  - The loudness meter and the Control smoother stuck at subnormal after 6–35 min of silence: both now flush.
+  - The Gain snap shifted output by 1 float32 step: it now applies only to a fade to silence; output with music is bit-identical to stage 8.
+  - The lane counter could overflow after 66 days: it is now capped.
+  - The noise generator is reseeded per patch.
+  - Soak script: the timing check was meaningless for runs with a single music minute, compared against a warm-up minute, and had no state scan. Silence is now compared with the last music minute (the same patch state; structural events make the patch heavier over time). A subnormal scan was added. An optional engine path shows the soak fails 0/9 on the stage-8 engine and passes 9/9 on this one.
+- **Timing on this shared 2-core machine:** results wander about ±30 % between runs (Precedence lab silence 0.047–0.067 ms against music 0.047–0.061). The timing checks therefore catch slowdowns of 2× or more; the denormal slowdowns measured 4–13×. Measured directly, Bass-safe space now costs the same in silence as with music (0.146 vs 0.149 ms per block); the stage-8 engine took 1.87 ms in silence. Generating the floor costs 0.006 ms per block, 0.2 % of the 2.67 ms budget.
+
+Robot UI test (scripts outside the repo, headless Chrome at phone size): 3 runs of random actions, 8,000 in all (seeds 7, 11 and 23). Actions: taps on every button, select changes, cursor-pad taps, factory-patch loads, undo/redo, Evolve at Amount 100 %, and prompts answered with junk. Health was checked every 250 actions: engine telemetry fresh (largest gap 64 ms), output finite, state serialises, audio context running. Result: 0 errors, 0 unhealthy checks; reload round trip exact apart from the deliberately cleared snapshot marker.
+
+Totals: offline 92/92, soak 9/9 (240 s each), audit 0 flags, browser 142/142 controls, 340 wires, scroll-safe, stage-7 browser checks 6/6, robot 0 errors. Phone load is still unmeasured on the device.
