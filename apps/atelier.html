@@ -83,16 +83,17 @@ canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border
 
   <div class="card" id="outCard"><div class="hd"><span class="name">Output and patch</span></div><div class="bd" id="outBody"></div></div>
 </main>
-<script src="atelier-dsp.js?v=13"></script>
-<script src="atelier-patches.js?v=10"></script>
+<script src="atelier-dsp.js?v=15"></script>
+<script src="atelier-patches.js?v=12"></script>
 <script>
 'use strict';
 // D and DEF come from atelier-patches.js
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const NAMES = { space: 'Space', band: 'Band', time: 'Time', pitch: 'Pitch', comb: 'Comb', gen: 'Gen', gain: 'Gain', play: 'Play', viz: 'Viz', agitation: 'Agitation', control: 'Control', peak: 'Peak' };
+const lab = (type, k) => LABEL[type + '.' + k] || LABEL[k]; // processor-specific label first (Room's 'distance' is not Gain's)
+const NAMES = { room: 'Room', space: 'Space', band: 'Band', time: 'Time', pitch: 'Pitch', comb: 'Comb', gen: 'Gen', gain: 'Gain', play: 'Play', viz: 'Viz', agitation: 'Agitation', control: 'Control', peak: 'Peak' };
 const AXES = { band: ['pitch', 'gain', 'width'], time: ['delay', 'gain', 'cutoff'], pitch: ['delay', 'pitch', 'gain'], comb: ['pitch', 'decay', 'gain'], gen: ['pitch', 'gain'], play: ['start', 'pitch', 'gain'] };
- const LABEL = { height: 'Height (− down, + up)', snap: 'Snapshot', speed: 'Speed', lowW: 'Low width', midW: 'Mid width', highW: 'High width', lowD: 'Low diffuse', midD: 'Mid diffuse', highD: 'High diffuse', xlo: 'Low/mid split', xhi: 'Mid/high split', crossfeed: 'Headphone crossfeed', sineG: 'Sine gain', sineT: 'Sine PM', triG: 'Tri gain', triT: 'Saw→tri', rectG: 'Rect gain', rectT: 'Pulse width', noiseG: 'Noise gain', noiseT: 'Noise LP→BP', dscale: 'Decay scale', all: 'All play (invert)', amp: 'Amplitude', freq: 'Frequency' };
+ const LABEL = { 'room.size': 'Room size', 'room.distance': 'Speaker distance', 'room.angle': 'Speaker angle', 'room.early': 'Early reflections', 'room.tail': 'Tail level', 'room.decay': 'Tail decay (T60)', 'room.damp': 'Wall damping', height: 'Height (− down, + up)', snap: 'Snapshot', speed: 'Speed', lowW: 'Low width', midW: 'Mid width', highW: 'High width', lowD: 'Low diffuse', midD: 'Mid diffuse', highD: 'High diffuse', xlo: 'Low/mid split', xhi: 'Mid/high split', crossfeed: 'Headphone crossfeed', sineG: 'Sine gain', sineT: 'Sine PM', triG: 'Tri gain', triT: 'Saw→tri', rectG: 'Rect gain', rectT: 'Pulse width', noiseG: 'Noise gain', noiseT: 'Noise LP→BP', dscale: 'Decay scale', all: 'All play (invert)', amp: 'Amplitude', freq: 'Frequency' };
 const RAND_CAP = { feedback: 0.85 };
 const API = 'https://api.audius.co/v1', APP = 'AtelierIris';
 
@@ -128,7 +129,7 @@ async function ensureAudio() {
   if (ctx) { if (ctx.state === 'running') return true; if (await withTimeout(ctx.resume(), 1500) && ctx.state === 'running') return true; return rebuildAudio(); }
   try {
     ctx = new AudioContext({ latencyHint: 'playback' }); ctx.onstatechange = onCtxState;
-    await ctx.audioWorklet.addModule('atelier-dsp.js?v=13'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=12');
+    await ctx.audioWorklet.addModule('atelier-dsp.js?v=15'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=15');
     node = new AudioWorkletNode(ctx, 'atelier-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
     inGain = ctx.createGain(); inGain.connect(node);
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.75;
@@ -219,7 +220,7 @@ function makeRow(label, d, getN, setN, opts = {}) {
 const rows = {}; // id -> array of rows (for refresh)
 function render() { renderRack(); renderMods(); renderOut(); }
 function addBar() {
-  const a = $('addProc'); a.innerHTML = ''; ['band', 'time', 'pitch', 'comb', 'gen', 'gain', 'play', 'space', 'viz'].forEach(t => { const b = document.createElement('button'); b.className = 'small'; b.textContent = '+ ' + NAMES[t];
+  const a = $('addProc'); a.innerHTML = ''; ['band', 'time', 'pitch', 'comb', 'gen', 'gain', 'play', 'space', 'room', 'viz'].forEach(t => { const b = document.createElement('button'); b.className = 'small'; b.textContent = '+ ' + NAMES[t];
     b.addEventListener('click', () => { const p = newProc(t, DEF[t].max ? [unitDefaults(t)] : []); S.patch.procs.push(p); sendPatch(); render(); }); a.appendChild(b); });
   const m = $('addMod'); m.innerHTML = ''; ['agitation', 'control', 'peak'].forEach(t => { const b = document.createElement('button'); b.className = 'small'; b.textContent = '+ ' + NAMES[t];
     b.addEventListener('click', () => { S.patch.mods.push(newMod(t)); sendPatch(); render(); }); m.appendChild(b); }); }
@@ -271,7 +272,7 @@ function renderRack() { const rack = $('rack'); rack.innerHTML = '';
       const lt = document.createElement('button'); lt.className = 'small'; lt.textContent = 'Load current track'; lt.addEventListener('click', () => loadTrackIntoPlay(p.id));
       f.append(rb, lf, lt, st); bd.appendChild(f); }
     if (Object.keys(d.glob).length) { const s = document.createElement('div'); s.className = 'sect'; s.textContent = 'Global'; bd.appendChild(s);
-      for (const k in d.glob) { const r = makeRow(LABEL[k] || (k[0].toUpperCase() + k.slice(1)), d.glob[k], () => p.g[k] ?? d.glob[k].def, n => { p.g[k] = n; sendSet(p.id, k, -1, n); }, { lockKey: p.id + '|' + k + '|g', modKey: p.id + '|' + k + '|0', live: { p, key: k, unit: -1 } }); bd.appendChild(r); rows[p.id].push(r); } }
+      for (const k in d.glob) { const r = makeRow(lab(p.type, k) || (k[0].toUpperCase() + k.slice(1)), d.glob[k], () => p.g[k] ?? d.glob[k].def, n => { p.g[k] = n; sendSet(p.id, k, -1, n); }, { lockKey: p.id + '|' + k + '|g', modKey: p.id + '|' + k + '|0', live: { p, key: k, unit: -1 } }); bd.appendChild(r); rows[p.id].push(r); } }
     // lanes this processor acts on (Iris addition)
     if (S.patch.lanes > 2 || p.lanes !== 255) { const s = document.createElement('div'); s.className = 'sect'; s.textContent = 'Acts on lanes'; bd.appendChild(s); const f = document.createElement('div'); f.className = 'flex lanechk';
       for (let c = 0; c < S.patch.lanes; c++) { const b = document.createElement('button'); b.className = 'small' + ((p.lanes >> c) & 1 ? ' on' : ''); b.textContent = laneLabel(c);
@@ -313,7 +314,7 @@ function refreshRows() { for (const id in rows) rows[id].forEach(r => r.show());
 
 // ---------------- modulators ----------------
 function paramList(target) { const t = byId(target); if (!t) return []; const d = DEF[t.type], out = [];
-  for (const k in d.glob) out.push({ key: k, unit: false, label: (LABEL[k] || k) + (d.glob[k].inst ? ' (per unit)' : '') });
+  for (const k in d.glob) out.push({ key: k, unit: false, label: (lab(t.type, k) || k) + (d.glob[k].inst ? ' (per unit)' : '') });
   for (const k in (d.unit || {})) out.push({ key: k, unit: true, label: 'each unit: ' + k }); return out; }
 function wouldCycle(src, dst) { // modulator src -> modulator dst creates a loop if dst already reaches src
   const reach = new Set([dst]); let grew = true; while (grew) { grew = false; for (const w of S.patch.wires) if (reach.has(w.src) && !reach.has(w.dst) && S.patch.mods.find(m => m.id === w.dst)) { reach.add(w.dst); grew = true; } } return reach.has(src) || src === dst; }
@@ -328,10 +329,10 @@ function renderMods() { const box = $('modRack'); box.innerHTML = '';
     mk(S.collapsed[m.id] ? 'Show' : 'Hide', () => { S.collapsed[m.id] = !S.collapsed[m.id]; renderMods(); });
     mk('×', () => { if (!confirm('Remove modulator?')) return; S.patch.mods.splice(idx, 1); S.patch.wires = S.patch.wires.filter(w => w.src !== m.id && w.dst !== m.id); sendPatch(); render(); });
     card.appendChild(hd); const bd = document.createElement('div'); bd.className = 'bd'; card.appendChild(bd);
-    for (const k in d.glob) { if (k === 'trigger') continue; const r = makeRow(LABEL[k] || (k[0].toUpperCase() + k.slice(1)), d.glob[k], () => m.g[k] ?? d.glob[k].def, n => { m.g[k] = n; sendSet(m.id, k, -1, n); }, { lockKey: m.id + '|' + k + '|g', modKey: m.id + '|' + k + '|0' }); bd.appendChild(r); rows[m.id].push(r); }
+    for (const k in d.glob) { if (k === 'trigger') continue; const r = makeRow(lab(m.type, k) || (k[0].toUpperCase() + k.slice(1)), d.glob[k], () => m.g[k] ?? d.glob[k].def, n => { m.g[k] = n; sendSet(m.id, k, -1, n); }, { lockKey: m.id + '|' + k + '|g', modKey: m.id + '|' + k + '|0' }); bd.appendChild(r); rows[m.id].push(r); }
     const s = document.createElement('div'); s.className = 'sect'; s.textContent = 'Wires'; bd.appendChild(s);
     S.patch.wires.filter(w => w.src === m.id).forEach(w => { const t = byId(w.dst); const row = document.createElement('div'); row.className = 'wire';
-      row.innerHTML = `<span>→ ${esc(t ? NAMES[t.type] + ' ' + (t.id) : '?')} · ${esc(w.unit ? 'each unit ' + w.key : (LABEL[w.key] || w.key))}</span><button type="button">−</button><span class="val">${Math.round(w.depth * 100)}%</span><button type="button">+</button><button type="button">×</button>`;
+      row.innerHTML = `<span>→ ${esc(t ? NAMES[t.type] + ' ' + (t.id) : '?')} · ${esc(w.unit ? 'each unit ' + w.key : (lab(t ? t.type : '', w.key) || w.key))}</span><button type="button">−</button><span class="val">${Math.round(w.depth * 100)}%</span><button type="button">+</button><button type="button">×</button>`;
       const [ , dn, v, up, x] = row.children; const upd = () => { v.textContent = Math.round(w.depth * 100) + '%'; };
       repeatBtn(dn, () => { w.depth = Math.max(-2, Math.round((w.depth - (fine ? 0.01 : 0.05)) * 100) / 100); upd(); sendPatchSoon(); }); repeatBtn(up, () => { w.depth = Math.min(2, Math.round((w.depth + (fine ? 0.01 : 0.05)) * 100) / 100); upd(); sendPatchSoon(); });
       x.addEventListener('click', () => { S.patch.wires = S.patch.wires.filter(q => q !== w); sendPatch(); renderMods(); }); bd.appendChild(row); });

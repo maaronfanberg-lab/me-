@@ -66,6 +66,7 @@ const FACTORY = {
   'Height drift (works on one speaker)': () => { S = base(2); const p = S.patch; const g = newProc('gain'), a = newMod('agitation');
     a.g.freq = nv('agitation', 'freq', 0.05); a.g.cyclic = 1; a.g.amp = 1; a.polyadic = false; p.procs.push(g, newProc('viz')); p.mods.push(a);
     p.wires.push({ id: nid('w'), src: a.id, dst: g.id, key: 'height', unit: false, depth: 0.9 }); return S; },
+  'Headphones: out of your head (Room)': () => { S = base(2); const p = S.patch; const r = newProc('room'); p.procs.push(r, newProc('viz')); return S; },
   'Clean start (Viz only)': () => { S = base(2); S.patch.procs.push(newProc('viz')); return S; },
 };
 

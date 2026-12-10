@@ -31,7 +31,7 @@ class SVF {
 // 2nd-order Butterworth biquad; two in series = Linkwitz-Riley 4th order
 class Biquad { constructor() { this.z1 = 0; this.z2 = 0; this.b0 = 1; this.b1 = 0; this.b2 = 0; this.a1 = 0; this.a2 = 0; }
   set(type, fc, sr) { const w = TAU * fc / sr, c = Math.cos(w), s = Math.sin(w), al = s / (2 * Math.SQRT1_2), a0 = 1 + al;
-    if (type === 'lp') { this.b0 = (1 - c) / 2 / a0; this.b1 = (1 - c) / a0; this.b2 = this.b0; } else { this.b0 = (1 + c) / 2 / a0; this.b1 = -(1 + c) / a0; this.b2 = this.b0; }
+    if (type === 'lp') { this.b0 = (1 - c) / 2 / a0; this.b1 = (1 - c) / a0; this.b2 = this.b0; } else if (type === 'ap') { this.b0 = (1 - al) / a0; this.b1 = -2 * c / a0; this.b2 = (1 + al) / a0; } else { this.b0 = (1 + c) / 2 / a0; this.b1 = -(1 + c) / a0; this.b2 = this.b0; }
     this.a1 = -2 * c / a0; this.a2 = (1 - al) / a0; }
   tick(x) { const y = this.b0 * x + this.z1; this.z1 = this.b1 * x - this.a1 * y + this.z2; this.z2 = this.b2 * x - this.a2 * y; return y; } }
 // RBJ peaking EQ (Bristow-Johnson cookbook), bandwidth form: BW in octaves holds at every sample rate (bilinear warping compensated); dB < 0 cuts
@@ -75,6 +75,9 @@ const DEF = {
     lowD: P(0, 1, 0, 'lin', { u: '%' }), midD: P(0, 1, 0, 'lin', { u: '%' }), highD: P(0, 1, 0, 'lin', { u: '%' }),
     xlo: P(80, 1000, Math.log(250 / 80) / Math.log(12.5), 'log', { u: 'Hz' }), xhi: P(1000, 12000, Math.log(4) / Math.log(12), 'log', { u: 'Hz' }),
     motion: P(0, 1, 0, 'lin', { u: '%' }), crossfeed: P(0, 1, 0, 'lin', { u: '%' }), mix: P(0, 1, 1, 'lin', { u: '%' }) } },
+  // Iris addition: each lane pair played as two virtual speakers in a shoebox room, heard at two ears (image sources to 2nd order + decorrelated tail)
+  room: { max: 0, unit: {}, pairs: 1, glob: { size: P(0.4, 3, Math.log(1 / 0.4) / Math.log(7.5), 'log', { u: '×' }), distance: P(0.3, 6, Math.log(1.5 / 0.3) / Math.log(20), 'log', { u: 'm' }), angle: P(5, 80, 1 / 3, 'lin', { u: '°' }),
+    early: P(-60, 6, 57 / 66, 'db', { u: 'dB' }), tail: P(-60, 6, 54 / 66, 'db', { u: 'dB' }), decay: P(0.1, 3, Math.log(4) / Math.log(30), 'log', { u: 's' }), damp: P(0, 1, 0.4, 'lin', { u: '%' }), mix: P(0, 1, 1, 'lin', { u: '%' }) } },
   // modulators
   agitation: { mod: 1, bip: 1, glob: { amp: P(0, 1, 1, 'lin', { u: '%' }), freq: P(0, 50, 0.3, 'cube', { u: 'Hz' }), ease: P(-1, 1, 0.5, 'lin', { u: '%' }), slant: P(-1, 1, 0.5, 'lin', { u: '%' }), cyclic: P(0, 1, 0, 'lin', { u: '%' }), jitter: P(0, 1, 0, 'lin', { u: '%' }), running: P(0, 1, 1, 'bool') } },
   control: { mod: 1, bip: 1, glob: { value: P(-1, 1, 0.5, 'lin', { u: '' }), smooth: P(0, 30, 0.1, 'sq', { u: 's' }), slant: P(-1, 1, 0.5, 'lin', { u: '%' }), delay: P(0, 10, 0, 'sq', { u: 's' }), loop: P(0, 1, 0, 'lin', { u: '%' }), running: P(0, 1, 1, 'bool') } },
@@ -494,6 +497,113 @@ class Space extends Proc {
     this.t += BLOCK; }
 }
 
+// ===== ROOM: headphone externalization. Each lane pair = two virtual speakers at ±angle, `distance` ahead, in a shoebox room (6 × 5 × 3 m × size,
+// enlarged if the speakers would not fit). Image sources to 2nd order (Allen & Berkley 1979) give every path its own arrival time at each ear (ears 17.5 cm
+// apart, plus Woodworth's path around the head for the far ear). Direct and first-order paths pass a Brown & Duda (1998) spherical-head filter for their
+// direction; walls darken with each bounce. A 4-line feedback delay network adds a tail decorrelated between the ears (decay = T60), fed by each speaker
+// separately so mono and stereo carry the same tail. A per-frequency analysis sets two shelves and the wet level so the room is level and tonally even.
+// Below 1.6 × the crossover the signal stays dry (LR4 split; the engine gives the guarded bass the same allpass, so nothing moves in phase).
+// Settings glide: parameters are smoothed (40 ms) and every path glides its delay, level and filter. Latency 0. Basis: Hartmann & Wittenberg 1996; Catic et al. 2015.
+function bqResp(b0, b1, b2, a1, a2, w) { const c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+  const nr = b0 + b1 * c1 + b2 * c2, ni = -(b1 * s1 + b2 * s2), dr = 1 + a1 * c1 + a2 * c2, di = -(a1 * s1 + a2 * s2), dd = dr * dr + di * di; return [(nr * dr + ni * di) / dd, (ni * dr - nr * di) / dd]; }
+function shelf(type, f0, gdb, sr) { const A = Math.pow(10, gdb / 40), w = TAU * Math.min(f0, 0.45 * sr) / sr, c = Math.cos(w), al = Math.sin(w) / 2 * Math.SQRT2, q = 2 * Math.sqrt(A) * al;
+  let b0, b1, b2, a0, a1, a2;
+  if (type === 'low') { b0 = A * ((A + 1) - (A - 1) * c + q); b1 = 2 * A * ((A - 1) - (A + 1) * c); b2 = A * ((A + 1) - (A - 1) * c - q); a0 = (A + 1) + (A - 1) * c + q; a1 = -2 * ((A - 1) + (A + 1) * c); a2 = (A + 1) + (A - 1) * c - q; }
+  else { b0 = A * ((A + 1) + (A - 1) * c + q); b1 = -2 * A * ((A - 1) + (A + 1) * c); b2 = A * ((A + 1) + (A - 1) * c - q); a0 = (A + 1) - (A - 1) * c + q; a1 = 2 * ((A - 1) - (A + 1) * c); a2 = (A + 1) - (A - 1) * c - q; }
+  return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }; }
+class Room extends Proc {
+  constructor(eng, spec) { super(eng, spec); this.latency = 0; this.P = []; this.taps = null; this.sp = null; this.cnt = 0; this.norm = 1; this.eqLo = 0; this.eqHi = 0; this.tl = 0; }
+  prepare() { for (let k = 0; k * 2 + 1 < this.Cs; k++) if (!this.P[k]) { const r = mulberry(hash(this.eng.seed, this.id, k, 'room'));
+      this.P.push({ xs: [new LR4('lp'), new LR4('lp'), new LR4('hp'), new LR4('hp')], bL: new Float32Array(16384), bR: new Float32Array(16384), w: 0, st: new Float64Array(64), eq: [0, 1, 2, 3].map(() => ({ z1: 0, z2: 0 })), wz: new Float64Array(8),
+        fd: [0, 1, 2, 3].map(() => ({ buf: new Float32Array(16384), w: 0, z: 0, dc: -1 })), fdJ: [0, 1, 2, 3].map(() => 0.85 + 0.3 * r()) }); } }
+  target() { return { size: this.g('size'), distance: this.g('distance'), angle: this.g('angle'), damp: this.g('damp'), early: dbToLin(this.g('early')), tail: dbToLin(this.g('tail')), decay: this.g('decay') }; }
+  geometry(sp) { const sr = this.eng.sr, sz = sp.size, D0 = sp.distance, ang = sp.angle * Math.PI / 180, c = 343, a = 0.0875, taps = [];
+    const Lx = Math.max(6 * sz, 2 * (D0 * Math.sin(ang) + 0.3)), Ly = Math.max(5 * sz, (D0 * Math.cos(ang) + 0.3) / 0.62), Lz = 3 * sz, lx = Lx / 2, ly = Ly * 0.62, lz = 1.2 * Math.min(1, sz + 0.2); // room grows to fit the speakers
+    for (const side of [-1, 1]) { const sx = lx + side * D0 * Math.sin(ang), sy = ly - D0 * Math.cos(ang), sz0 = lz;
+      for (let kx = -1; kx <= 1; kx++) for (let px = 0; px <= 1; px++) for (let ky = -1; ky <= 1; ky++) for (let py = 0; py <= 1; py++) for (let kz = -1; kz <= 1; kz++) for (let pz = 0; pz <= 1; pz++) {
+        const ord = Math.abs(2 * kx - px) + Math.abs(2 * ky - py) + Math.abs(2 * kz - pz); if (ord > 2) continue;
+        const ix = (px ? -sx : sx) + 2 * kx * Lx, iy = (py ? -sy : sy) + 2 * ky * Ly, iz = (pz ? -sz0 : sz0) + 2 * kz * Lz, dx = ix - lx, dy = iy - ly, dz = iz - lz;
+        const lat = Math.sin(Math.atan2(dx, -dy)) * Math.cos(Math.atan2(dz, Math.hypot(dx, dy))), phi = Math.asin(Math.min(1, Math.abs(lat))); // lateral component: +1 = fully right
+        for (const ear of [-1, 1]) { const far = ear * lat < 0, d = Math.hypot(ix - (lx + ear * a), iy - ly, iz - lz) + (far ? a * (phi - Math.sin(phi)) : 0); // Woodworth: the far ear's path wraps round the head
+          const th = Math.acos(clamp(ear * lat, -1, 1)) * 180 / Math.PI, al = 1.05 + 0.95 * Math.cos(th * Math.PI / 150), K = sr / (c / a), a0 = 1 + K;
+          const t = { src: side, ear, ord, d: Math.min(16000, d / c * sr), g: (D0 / d) * Math.pow(0.85, ord) * (ord ? sp.early : 1), b0: 1, b1: 0, a1: 0 };
+          if (ord <= 1) { t.b0 = (1 + al * K) / a0; t.b1 = (1 - al * K) / a0; t.a1 = (1 - K) / a0; } // head filter on direct and first-order paths
+          taps.push(t); } } }
+    // pack: filtered taps first (direct + first order), then plain second-order taps; group = source*6 + ear*3 + order
+    taps.sort((p, q) => (p.ord > 1) - (q.ord > 1)); const n = taps.length, T = { n, nf: taps.filter(t => t.ord <= 1).length, d: new Float64Array(n), g: new Float64Array(n), b0: new Float64Array(n), b1: new Float64Array(n), a1: new Float64Array(n), grp: new Uint8Array(n), raw: taps, sp };
+    taps.forEach((t, j) => { T.d[j] = t.d; T.g[j] = t.g; T.b0[j] = t.b0; T.b1[j] = t.b1; T.a1[j] = t.a1; T.grp[j] = (t.src > 0 ? 6 : 0) + (t.ear > 0 ? 3 : 0) + t.ord; }); return T; }
+  // per-frequency analysis of the left ear (both speakers, uncorrelated): two shelves flatten the wet spectrum, then the wet level n gives unity power with the dry low part
+  analyse(T) { const sr = this.eng.sr, sp = T.sp, taps = T.raw, damp = sp.damp, out = this.eng.out || {}, fx = 1.6 * Math.max(40, out.xover || 120), fLo = out.guard ? Math.max(40, out.xover || 120) : 30, NF = 40;
+    const wa1 = Math.exp(-TAU * Math.min(0.45 * sr, 16000 * (1 - 0.6 * damp)) / sr), wa2 = Math.exp(-TAU * Math.min(0.45 * sr, 16000 * (1 - 0.6 * damp) ** 2) / sr);
+    let ed = 0; for (const t of taps) if (t.ord === 0 && t.src === -1) ed += t.g * t.g; const tailE = sp.tail * sp.tail * sp.decay / 0.4 * (sp.distance / 1.5) ** 2 * ed;
+    // the tail's spectrum: the loop lowpass darkens it on every pass, so S(f) ∝ 1 / (1 − g²|LP(f)|²); scaled so its linear-frequency mean (= impulse energy, the calibration) is 1
+    const fa = Math.exp(-TAU * 12000 * (1 - 0.8 * damp) / sr), gl = Math.pow(10, -3 * 0.0379 * Math.sqrt(sp.size) / sp.decay), g2 = gl * gl, lp2 = w => (1 - fa) ** 2 / (1 - 2 * fa * Math.cos(w) + fa * fa), S = w => (1 - g2) / (1 - g2 * lp2(w));
+    let Sm = 0; for (let q = 0; q < 64; q++) Sm += S(Math.PI * (q + 0.5) / 64) / 64;
+    const lp = new Biquad(), hp = new Biquad(); lp.set('lp', fx, sr); hp.set('hp', fx, sr); const F = [];
+    for (let q = 0; q < NF; q++) { const f = fLo * Math.pow(16000 / fLo, q / (NF - 1)), w = TAU * f / sr, cw = Math.cos(w), sw = Math.sin(w);
+      const l2 = bqResp(lp.b0, lp.b1, lp.b2, lp.a1, lp.a2, w), h2 = bqResp(hp.b0, hp.b1, hp.b2, hp.a1, hp.a2, w), LPc = [l2[0] * l2[0] - l2[1] * l2[1], 2 * l2[0] * l2[1]], HPc = [h2[0] * h2[0] - h2[1] * h2[1], 2 * h2[0] * h2[1]];
+      const pole = (aa) => { const dr = 1 - aa * cw, di = aa * sw, m = (1 - aa) / (dr * dr + di * di); return [m * dr, -m * di]; }, W1 = pole(wa1), P2 = pole(wa2), W2 = [P2[0] * P2[0] - P2[1] * P2[1], 2 * P2[0] * P2[1]];
+      const H = [[0, 0], [0, 0]];
+      for (const t of taps) { if (t.ear !== -1) continue; const nr = t.b0 + t.b1 * cw, ni = -t.b1 * sw, dr = 1 + t.a1 * cw, di = -t.a1 * sw, dd = dr * dr + di * di; let Hr = (nr * dr + ni * di) / dd, Hi = (ni * dr - nr * di) / dd;
+        const Wf = t.ord === 1 ? W1 : t.ord === 2 ? W2 : null; if (Wf) { const xr = Hr * Wf[0] - Hi * Wf[1]; Hi = Hr * Wf[1] + Hi * Wf[0]; Hr = xr; }
+        const ph = -w * t.d, s = t.src < 0 ? 0 : 1; H[s][0] += t.g * (Hr * Math.cos(ph) - Hi * Math.sin(ph)); H[s][1] += t.g * (Hr * Math.sin(ph) + Hi * Math.cos(ph)); }
+      const tE = tailE * S(w) / Sm; F.push({ f, w, LPc, HPc, H, tE, wet: H[0][0] ** 2 + H[0][1] ** 2 + H[1][0] ** 2 + H[1][1] ** 2 + tE }); }
+    const band = (lo, hi) => { let s = 0, c = 0; for (const x of F) if (x.f >= lo && x.f <= hi) { s += 10 * Math.log10(x.wet); c++; } return c ? s / c : 0; };
+    const mid = band(600, 2500), eqLo = clamp(mid - band(Math.max(fx, fLo), 450), -12, 12), eqHi = clamp(mid - band(4000, 12000), -12, 12);
+    const sl = shelf('low', 350, eqLo, sr), sh = shelf('high', 3500, eqHi, sr); let A = 0, C = 0, B = 0;
+    for (const x of F) { const e1 = bqResp(sl.b0, sl.b1, sl.b2, sl.a1, sl.a2, x.w), e2 = bqResp(sh.b0, sh.b1, sh.b2, sh.a1, sh.a2, x.w), Er = e1[0] * e2[0] - e1[1] * e2[1], Ei = e1[0] * e2[1] + e1[1] * e2[0];
+      const HEr = x.HPc[0] * Er - x.HPc[1] * Ei, HEi = x.HPc[0] * Ei + x.HPc[1] * Er, ar = x.LPc[0], ai = x.LPc[1];
+      const b0r = HEr * x.H[0][0] - HEi * x.H[0][1], b0i = HEr * x.H[0][1] + HEi * x.H[0][0], b1r = HEr * x.H[1][0] - HEi * x.H[1][1], b1i = HEr * x.H[1][1] + HEi * x.H[1][0];
+      A += (ar * ar + ai * ai) / NF; C += (ar * b0r + ai * b0i) / NF; B += (b0r * b0r + b0i * b0i + b1r * b1r + b1i * b1i + x.tE * (HEr * HEr + HEi * HEi)) / NF; }
+    const disc = C * C - B * (A - 1); return { norm: disc > 0 ? Math.max(1e-4, (-C + Math.sqrt(disc)) / B) : 1 / Math.sqrt(B + 1e-12), sl, sh, eqLo, eqHi }; }
+  process(lanes, C) { const sr = this.eng.sr, tgt = this.target(), out = this.eng.out || {}, fx = 1.6 * Math.max(40, out.xover || 120);
+    // smooth the settings (40 ms), rebuild the paths while they move; re-analyse level/EQ when they settle or every 8 blocks
+    let moving = false; if (!this.sp) this.sp = Object.assign({}, tgt); else { const k = 1 - Math.exp(-BLOCK / (0.04 * sr)); for (const q in tgt) { const d = tgt[q] - this.sp[q]; if (Math.abs(d) <= 1e-5 * (Math.abs(tgt[q]) + 1e-3)) this.sp[q] = tgt[q]; else { this.sp[q] += d * k; moving = true; } } }
+    const O = this.taps, key = Object.values(this.sp).join() + '|' + (out.guard ? 1 : 0) + (out.xover || 120); let T = O;
+    if (!O || key !== this.key) { T = this.geometry(this.sp); this.key = key; if (!moving || !O || ++this.cnt % 8 === 0) { const an = this.analyse(T); this.normT = an.norm; this.eqT = an; } this.taps = T; }
+    if (this.fxAt !== fx) { this.fxAt = fx; for (const Pk of this.P) for (const f of Pk.xs) f.set(fx, sr); }
+    const ks = 1 - Math.exp(-BLOCK / (0.03 * sr)), n0 = this.norm, nt = this.normT === undefined ? n0 : this.normT, n1 = this.normInit ? n0 + (nt - n0) * ks : nt; this.normInit = true; this.norm = n1; // level and tone glide (30 ms) toward each new analysis
+    if (this.eqT) { const lo = this.eqLoC === undefined ? this.eqT.eqLo : this.eqLoC + (this.eqT.eqLo - this.eqLoC) * ks, hi = this.eqHiC === undefined ? this.eqT.eqHi : this.eqHiC + (this.eqT.eqHi - this.eqHiC) * ks;
+      if (lo !== this.eqLoC || hi !== this.eqHiC) { this.eqLoC = lo; this.eqHiC = hi; this.eqCur = { sl: shelf('low', 350, lo, sr), sh: shelf('high', 3500, hi, sr) }; } }
+    const eq = this.eqCur, tl0 = this.tl, tl1 = this.sp.tail * 4.6 * this.sp.distance / 1.5; this.tl = tl1;
+    const glide = O && O !== T && O.n === T.n, [m0, mi] = this.rp('mix', this.g('mix')), damp = this.sp.damp, sz = this.sp.size, T60 = this.sp.decay, sq = Math.sqrt(sz);
+    const base = [29.7, 37.1, 41.1, 43.7], fa = Math.exp(-TAU * 12000 * (1 - 0.8 * damp) / sr), outv = this.o12 || (this.o12 = new Float64Array(12));
+    const wa1 = Math.exp(-TAU * Math.min(0.45 * sr, 16000 * (1 - 0.6 * damp)) / sr), wa2 = Math.exp(-TAU * Math.min(0.45 * sr, 16000 * (1 - 0.6 * damp) ** 2) / sr);
+    for (let k = 0; k * 2 + 1 < C; k++) { const Pk = this.P[k], L = lanes[2 * k], R = lanes[2 * k + 1], X = Pk.xs, q0 = Pk.fd[0], q1 = Pk.fd[1], q2 = Pk.fd[2], q3 = Pk.fd[3], J = Pk.fdJ, st = Pk.st.length >= 2 * T.n ? Pk.st : (Pk.st = new Float64Array(2 * T.n)), wz = Pk.wz;
+      const dl = base.map((ms, i) => Math.min(15000, ms * sq * J[i] * sr / 1000)); if (q0.dc < 0) { q0.dc = dl[0]; q1.dc = dl[1]; q2.dc = dl[2]; q3.dc = dl[3]; }
+      const gT = dl.map(d => Math.pow(10, -3 * d / (T60 * sr))), gP = Pk.gP || gT; Pk.gP = gT; // feedback gains ramp across the block (no step when decay moves)
+      const E = Pk.eq, sl = eq ? eq.sl : null, sh = eq ? eq.sh : null;
+      for (let n = 0; n < BLOCK; n++) { const l0 = L[n], r0 = R[n], lowL = X[0].tick(l0), lowR = X[1].tick(r0), l = X[2].tick(l0), r = X[3].tick(r0), M = Pk.w; Pk.bL[M & 16383] = l; Pk.bR[M & 16383] = r;
+        const x = (n + 1) / BLOCK, y0 = 1 - x; outv.fill(0); const bL = Pk.bL, bR = Pk.bR;
+        if (glide) for (let j = 0; j < T.n; j++) { const gp = T.grp[j], b = gp >= 6 ? bR : bL, dj = O.d[j] * y0 + T.d[j] * x, pos = M - dj, i0 = Math.floor(pos), f = pos - i0, a0 = b[i0 & 16383], v = a0 + (b[(i0 + 1) & 16383] - a0) * f;
+          const gj = O.g[j] * y0 + T.g[j] * x;
+          if (j < T.nf) { const B0 = O.b0[j] * y0 + T.b0[j] * x, B1 = O.b1[j] * y0 + T.b1[j] * x, A1 = O.a1[j] * y0 + T.a1[j] * x;
+            const y = B0 * v + B1 * st[2 * j] - A1 * st[2 * j + 1]; st[2 * j] = v; st[2 * j + 1] = y; outv[gp] += gj * y; } else outv[gp] += gj * v; }
+        else { const Td = T.d, Tg = T.g, Tb0 = T.b0, Tb1 = T.b1, Ta1 = T.a1, Tgr = T.grp, nf = T.nf, nt = T.n; // settings still: the lean path
+          for (let j = 0; j < nf; j++) { const gp = Tgr[j], b = gp >= 6 ? bR : bL, pos = M - Td[j], i0 = pos | 0, f = pos - i0, a0 = b[i0 & 16383], v = a0 + (b[(i0 + 1) & 16383] - a0) * f;
+            const y = Tb0[j] * v + Tb1[j] * st[2 * j] - Ta1[j] * st[2 * j + 1]; st[2 * j] = v; st[2 * j + 1] = y; outv[gp] += Tg[j] * y; }
+          for (let j = nf; j < nt; j++) { const gp = Tgr[j], b = gp >= 6 ? bR : bL, pos = M - Td[j], i0 = pos | 0, f = pos - i0, a0 = b[i0 & 16383]; outv[gp] += Tg[j] * (a0 + (b[(i0 + 1) & 16383] - a0) * f); } }
+        const e1L = outv[1] + outv[7], e2L = outv[2] + outv[8], e1R = outv[4] + outv[10], e2R = outv[5] + outv[11];
+        wz[0] = e1L + wa1 * (wz[0] - e1L); wz[1] = e1R + wa1 * (wz[1] - e1R); wz[2] = e2L + wa2 * (wz[2] - e2L); wz[3] = wz[2] + wa2 * (wz[3] - wz[2]); wz[4] = e2R + wa2 * (wz[4] - e2R); wz[5] = wz[4] + wa2 * (wz[5] - wz[4]);
+        let wL = outv[0] + outv[6] + wz[0] + wz[3], wR = outv[3] + outv[9] + wz[1] + wz[5];
+        // tail: 4-line FDN (Hadamard/2), delays glide slowly (~100 ms) when size moves, gains and input level ramp per sample
+        q0.dc += (dl[0] - q0.dc) * 2e-4; q1.dc += (dl[1] - q1.dc) * 2e-4; q2.dc += (dl[2] - q2.dc) * 2e-4; q3.dc += (dl[3] - q3.dc) * 2e-4;
+        let p = q0.w - q0.dc, i = Math.floor(p), fr = p - i, v0 = q0.buf[i & 16383] + (q0.buf[(i + 1) & 16383] - q0.buf[i & 16383]) * fr;
+        p = q1.w - q1.dc; i = Math.floor(p); fr = p - i; const v1 = q1.buf[i & 16383] + (q1.buf[(i + 1) & 16383] - q1.buf[i & 16383]) * fr;
+        p = q2.w - q2.dc; i = Math.floor(p); fr = p - i; const v2 = q2.buf[i & 16383] + (q2.buf[(i + 1) & 16383] - q2.buf[i & 16383]) * fr;
+        p = q3.w - q3.dc; i = Math.floor(p); fr = p - i; const v3 = q3.buf[i & 16383] + (q3.buf[(i + 1) & 16383] - q3.buf[i & 16383]) * fr;
+        q0.z = v0 + fa * (q0.z - v0); q1.z = v1 + fa * (q1.z - v1); q2.z = v2 + fa * (q2.z - v2); q3.z = v3 + fa * (q3.z - v3);
+        const o0 = q0.z * (gP[0] * y0 + gT[0] * x), o1 = q1.z * (gP[1] * y0 + gT[1] * x), o2 = q2.z * (gP[2] * y0 + gT[2] * x), o3 = q3.z * (gP[3] * y0 + gT[3] * x), tk = tl0 * y0 + tl1 * x;
+        q0.buf[q0.w & 16383] = 0.5 * (o0 + o1 + o2 + o3) + l * tk; q1.buf[q1.w & 16383] = 0.5 * (o0 - o1 + o2 - o3) + r * tk; q2.buf[q2.w & 16383] = 0.5 * (o0 + o1 - o2 - o3) - l * tk; q3.buf[q3.w & 16383] = 0.5 * (o0 - o1 - o2 + o3) - r * tk;
+        q0.w++; q1.w++; q2.w++; q3.w++;
+        wL += 0.35 * (o0 + o1 - o2 - o3); wR += 0.35 * (o0 - o1 + o2 - o3);
+        if (sl) { let y = sl.b0 * wL + E[0].z1; E[0].z1 = sl.b1 * wL - sl.a1 * y + E[0].z2; E[0].z2 = sl.b2 * wL - sl.a2 * y; wL = y; y = sh.b0 * wL + E[1].z1; E[1].z1 = sh.b1 * wL - sh.a1 * y + E[1].z2; E[1].z2 = sh.b2 * wL - sh.a2 * y; wL = y;
+          y = sl.b0 * wR + E[2].z1; E[2].z1 = sl.b1 * wR - sl.a1 * y + E[2].z2; E[2].z2 = sl.b2 * wR - sl.a2 * y; wR = y; y = sh.b0 * wR + E[3].z1; E[3].z1 = sh.b1 * wR - sh.a1 * y + E[3].z2; E[3].z2 = sh.b2 * wR - sh.a2 * y; wR = y; }
+        const nn = n0 * y0 + n1 * x, m = m0 + mi * n; L[n] = (1 - m) * l0 + m * (lowL + wL * nn); R[n] = (1 - m) * r0 + m * (lowR + wR * nn); Pk.w++; } } }
+  // the allpass the guarded bass needs so it lines up with this Room's LR4 split (LP + HP of an LR4 pair = 2nd-order Butterworth allpass)
+  splitFreq() { return 1.6 * Math.max(40, (this.eng.out && this.eng.out.xover) || 120); }
+}
+
 // ---------- modulators ----------
 function easeShape(x, e) { if (e >= 0) x = e >= 0.999 ? 1 : Math.min(1, x / (1 - e)); else x = e <= -0.999 ? (x >= 1 ? 1 : 0) : Math.max(0, (x + e) / (1 + e)); return 0.5 - 0.5 * Math.cos(Math.PI * x); }
 const PEAK_CURVES = [x => Math.log1p(9 * x) / Math.log(10), x => Math.sin(x * Math.PI / 2), x => x, x => x * x * (3 - 2 * x), x => (Math.exp(3 * x) - 1) / (Math.exp(3) - 1)];
@@ -534,7 +644,7 @@ class ModState {
 }
 
 // ---------- engine ----------
-const PROC = { band: Band, time: Time, pitch: Pitch, comb: Comb, gen: Gen, gain: Gain, play: Play, viz: Viz, space: Space };
+const PROC = { band: Band, time: Time, pitch: Pitch, comb: Comb, gen: Gen, gain: Gain, play: Play, viz: Viz, space: Space, room: Room };
 const BASSN = 1 << 16; // 1.36 s at 48 kHz: room for the latency of 32 Band modules
 class Engine {
   constructor(sr) { this.sr = sr; this.C = 2; this.seed = 1; this.procs = []; this.mods = []; this.wires = []; this.byId = {}; this.mstate = {}; this.modOut = {}; this.lanes = []; for (let c = 0; c < 8; c++) this.lanes.push(new Float64Array(BLOCK));
@@ -594,9 +704,11 @@ class Engine {
     // denormal guard: a silent input lets every filter's memory decay into subnormal numbers, which CPUs process many times slower.
     // While the input is digitally silent, a −400 dB seeded noise floor keeps all state normal; any real signal leaves the path untouched (bit-identical).
     let silent = true; for (let n = 0; n < BLOCK; n++) if (inL[n] !== 0 || inR[n] !== 0) { silent = false; break; } const dz = this.dz || (this.dz = mulberry(0x5eed));
+    // each Room that covers every lane splits at its own frequency with an LR4 pair (LP + HP = allpass); the guarded bass gets the same allpass so the two still sum flat
+    const aps = this.bassAP || (this.bassAP = []); let nap = 0; if (o.guard) for (const p of this.procs) if (p.type === 'room' && !p.spec.bypass && p.Cs === C) { const f = p.splitFreq(); let ap = aps[nap]; if (!ap) ap = aps[nap] = new Biquad(); if (ap.f !== f) { ap.set('ap', f, this.sr); ap.f = f; } nap++; }
     for (let n = 0; n < BLOCK; n++) { let l = inL[n], r = inR[n]; if (silent) { l = (dz() - 0.5) * 2e-20; r = (dz() - 0.5) * 2e-20; }
       if (o.guard) { const m = this.lpM.tick(0.5 * (l + r)), M = BASSN - 1; this.bassBuf[this.bw & M] = m; let b = this.bassBuf[(this.bw - this.lcCur) & M];
-        if (this.lcX < 1) { b = this.lcX * b + (1 - this.lcX) * this.bassBuf[(this.bw - this.lcOld) & M]; this.lcX = Math.min(1, this.lcX + 1 / 2048); } bass[n] = b; this.bw++; l = this.hpL.tick(l); r = this.hpR.tick(r); }
+        if (this.lcX < 1) { b = this.lcX * b + (1 - this.lcX) * this.bassBuf[(this.bw - this.lcOld) & M]; this.lcX = Math.min(1, this.lcX + 1 / 2048); } for (let q = 0; q < nap; q++) b = aps[q].tick(b); bass[n] = b; this.bw++; l = this.hpL.tick(l); r = this.hpR.tick(r); }
       for (let c = 0; c < C; c++) lanes[c][n] = (c & 1) ? r : l; }
     for (const p of this.procs) { if (p.spec.bypass) continue;
       const zc = p.zc || (p.zc = new Int32Array(8)); // same floor for a lane silenced mid-chain (e.g. a Gain at −∞): at once if the lane has carried signal, else after 0.25 s (start-up latency gaps stay bit-identical)

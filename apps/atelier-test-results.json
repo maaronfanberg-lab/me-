@@ -174,7 +174,7 @@
  },
  {
   "name": "CPU, heavy 4-lane patch (dev machine, not phone)",
-  "value": "6.5× realtime",
+  "value": "6.4× realtime",
   "pass": true,
   "note": "Band 4, Time 16 taps, Pitch 4, Comb 8"
  },
@@ -190,7 +190,7 @@
  },
  {
   "name": "Play stress (60 extreme patches): finite, bounded voices",
-  "value": "0 bad, max 2 voices, 1093 ms",
+  "value": "0 bad, max 2 voices, 1043 ms",
   "pass": true
  },
  {
@@ -482,6 +482,71 @@
  {
   "name": "Whole picture per third octave: bass exact and mono, sides balanced, mono-safe, mids widened, flat but for the 8 kHz height lift",
   "value": "bass -0.01 dB (side -55 dB); worst |L−R| 0.6 dB; lowest mono -2.4 dB; mid width side/mid -10.7 dB; worst level off 8 kHz 0.5 dB; 8 kHz 3.8 dB",
+  "pass": true
+ },
+ {
+  "name": "Room: direct sound reaches each ear at the geometric time (natural interaural delay)",
+  "value": "left 204 (geometry 204.1), right 216 (geometry 216.6), ITD 250 µs",
+  "pass": true
+ },
+ {
+  "name": "Room: head shadow — far ear loses highs, keeps lows",
+  "value": "far vs near ear above 5 kHz -9.2 dB, 200–800 Hz -0.1 dB",
+  "pass": true
+ },
+ {
+  "name": "Room: farther speakers, less direct sound (direct-to-reverberant ratio)",
+  "value": "0.75 m 14.5 dB, 3 m 3.2 dB",
+  "pass": true
+ },
+ {
+  "name": "Room: tail decay time matches the T60 setting",
+  "value": "set 0.4 s → 0.396 s, set 1.2 s → 1.203 s",
+  "pass": true
+ },
+ {
+  "name": "Room: tail is decorrelated between the ears",
+  "value": "interaural coherence 150–600 ms 0.10",
+  "pass": true
+ },
+ {
+  "name": "Room: level stays within 1.5 dB of the dry chain (10 settings, bass guard on and off)",
+  "value": "-0.0, -0.3, -0.4, 0.1, 0.0, 0.3, -0.3, -0.3, 0.1, 0.1 dB (worst 0.39)",
+  "pass": true
+ },
+ {
+  "name": "Room: bass passes untouched (no room build-up below the crossover)",
+  "value": "50 Hz level change -0.06 dB",
+  "pass": true
+ },
+ {
+  "name": "Room: mix 0 passes the input exactly; distance and size swept every block without clicks",
+  "value": "mix 0 max diff 0; broadband residue above 6 kHz -64.9 dB",
+  "pass": true
+ },
+ {
+  "name": "Patches without Room: identical to the stage-10 engine",
+  "value": "max diff 0",
+  "pass": true
+ },
+ {
+  "name": "Room: the dry low part arriving first stays well under the room’s direct sound above 400 Hz (precedence keeps the image outside)",
+  "value": "dry lead at most -18.2 dB relative to the direct sound",
+  "pass": true
+ },
+ {
+  "name": "Room: tonally even — every third octave 250 Hz–12.5 kHz within ±2 dB at default, ±4.5 dB in extreme rooms",
+  "value": "default -1.1…1.1; heavy tail -4.0…2.1; far, big -3.5…1.6 dB",
+  "pass": true
+ },
+ {
+  "name": "Room: one tap on any control makes no click (broadband residue around the step)",
+  "value": "size -77, distance -79, angle -80, early -89, tail -108, decay -117, damp -96 dB",
+  "pass": true
+ },
+ {
+  "name": "Room: mono and stereo programme come out at the same level (heavy tail)",
+  "value": "mono -1.28 dB, stereo -1.95 dB",
   "pass": true
  }
 ]

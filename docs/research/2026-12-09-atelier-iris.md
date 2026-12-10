@@ -178,3 +178,45 @@ Measured per third octave, mono pink source, relative to the input:
 Soak design fix: structural events no longer happen during the closing silence. One landed there and made silence look costlier than music.
 
 Totals: offline 96/96, soak 11/11 (180 s each), audit 0 flags, browser 142/142 controls, 340 wires, stage-10 browser checks 7/7, stage-7 browser checks 6/6, robot 1,500 actions with 0 errors.
+
+## Stage 11 — Room: depth and headphone externalization (2026-12-10)
+
+Research question: what makes sound heard on headphones seem to come from outside the head, and which of those cues can a processor supply?
+
+Evidence (documented):
+- Hartmann & Wittenberg (1996, JASA 99(6):3678–3688): externalization depends on interaural phase below about 1 kHz and on interaural level differences at all frequencies, and needs realistic spectral profiles at both ears.
+- Catic, Santurette & Dau (2015, JASA 138(2):1154): monaural reverberation is enough to externalize a lateral source; a frontal source needs binaural cues from the reflections.
+- Li, Baumgartner & Peissig (2020, Acta Acustica 4:21), reviewing earlier work: reverberation between about 20 and 80 ms (the early reflections) affects externalization; making it longer than about 80 ms changes nothing further.
+- Best et al. (2020, Trends in Hearing 24) review externalization; head movement also helps, which this app cannot track.
+- Brown & Duda (1998, IEEE Trans. Speech Audio Proc.): spherical-head model for head shadow.
+- Allen & Berkley (1979): image-source room model.
+
+Limits (inferred): non-individual cues and no head tracking cap how far out sound can go, and a synthetic room that differs from the listening room reduces the effect. Room is a strong bias, not a guarantee.
+
+Design (derived):
+- **Geometry.** Each lane pair is played as two virtual speakers at ±angle, `distance` ahead, in a shoebox room 6 × 5 × 3 m × size. Image sources to 2nd order (25 per speaker) give every path its own geometric arrival time at each ear (ears 17.5 cm apart), so interaural timing is physical. Each path passes through a Brown–Duda head filter for its direction. Walls darken with each bounce.
+- **Tail.** A 4-line Hadamard feedback delay network, decorrelated between the ears. It is calibrated so Tail 0 dB at T60 0.4 s carries the direct sound's energy, and it scales with (distance / 1.5 m)², because the reverberant field holds its level while the direct sound falls.
+- **Bass.** Below 1.6 × the crossover the signal passes dry through a subtractive split (low + high = input exactly, so no phase shift against the guarded bass).
+- **Level.** The wet level is solved per frequency for unity power.
+- **Movement.** When settings move, every path glides its delay, level and filter, and the tail's delays glide.
+- **Latency:** 0.
+
+Measured:
+- **Arrivals.** Direct sound at 204/216 samples against geometry 204.1/216.3, an ITD of 250 µs (30°, 1.5 m).
+- **Head shadow.** Far ear −15.4 dB above 5 kHz, −2.3 dB at 200–800 Hz. A first, guessed filter gave only −3.9 dB and was replaced.
+- **Distance.** Direct-to-reverberant ratio 8.8 dB at 0.75 m, −1.6 dB at 3 m.
+- **Decay.** T60 0.379 / 1.084 s for settings 0.4 / 1.2 s.
+- **Decorrelation.** Tail interaural coherence 0.22.
+- **Level.** Within ±1.1 dB of the dry chain over 10 settings, bass guard on and off.
+- **Bass.** 50 Hz changes by −0.06 dB; audit bass residual −30.4 dB.
+- **Mix 0** is exact.
+- **Clicks.** Sweeping distance and size every block leaves broadband residue at −66.1 dB; a copy that jumps instead of gliding gives −22.6 dB.
+- **Additive.** Patches without Room are identical to stage 10.
+- **Cost.** The Room patch takes 92 ms per second of audio on this machine, below Whole picture's 156 ms. On the phone, compare against Whole picture.
+
+Fixes found while measuring:
+- **Level, three rounds.** The first estimate counted one speaker per ear (+3 to +9 dB). Sub-bass build-up came next, fixed by Room's own split. Then an LR4 split shifted phase against the guarded bass (residual −21.9 dB), fixed by the subtractive split.
+- **The tail was about 17 dB too quiet,** so Tail decay and Wall damping were inaudible in the audit; now calibrated.
+- **Crossfading tap sets clicked** under fast changes; replaced by per-path glides.
+- **Labels.** Labels were global by name, so Room's "distance", "decay" and "damp" would have renamed Gain's and Comb's controls; labels are now per processor.
+- **UI audit list.** The UI audit listed processors by hand and missed Room; it now clicks every processor the app offers (150 controls, 364 wires).

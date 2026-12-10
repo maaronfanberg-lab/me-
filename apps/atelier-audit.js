@@ -79,6 +79,7 @@ const CTX = {
   comb: () => ({ lanes: 2, g: { mix: 0.5, damp: 0.3, warp: 0.2, phase: 0.2, predelay: nv('comb', 'predelay', 20) }, units: [110, 220, 330].map(f => ({ pitch: nv('comb', 'pitch', f, 1), decay: nv('comb', 'decay', 1.5, 1), gain: nv('comb', 'gain', -12, 1) })) }),
   gen: () => ({ lanes: 2, g: { mix: 1, gain: nv('gen', 'gain', 0), duck: nv('gen', 'duck', 0.4), react: nv('gen', 'react', 0.05), select: nv('gen', 'select', 4), sineG: 0.5, triG: 0.5, rectG: 0.5, noiseG: 0.5, sineT: 0.3, triT: 0.5, rectT: 0.3, noiseT: 0.5 }, units: [110, 330, 880].map(f => ({ pitch: nv('gen', 'pitch', f, 1), gain: nv('gen', 'gain', -6, 1) })) }),
   gain: () => ({ lanes: 2, g: { gain: nv('gain', 'gain', -12), muffle: 0.5, distance: 0.5 }, units: [] }),
+  room: () => ({ lanes: 2, g: {}, units: [] }),
   space: () => ({ lanes: 2, g: { lowW: 0.2, midW: 0.55, highW: 0.9, lowD: 0, midD: 0.3, highD: 0.8, motion: 0.3, crossfeed: 0.3 }, units: [] }), // bands set differently so the split points have something to move
   play: () => ({ lanes: 2, g: { mix: 0.7, fade: 0.2, duration: nv('play', 'duration', 0.5), position: 0.5 }, units: [0, 1].map(k => ({ start: nv('play', 'start', 0.2 * k, 1), pitch: nv('play', 'pitch', k ? 7 : 0, 1), gain: nv('play', 'gain', -3, 1), play: 1 })), rec: 1 }),
 };
