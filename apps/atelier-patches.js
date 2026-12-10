@@ -49,6 +49,9 @@ const FACTORY = {
   'Wide air, mono-safe (Space)': () => { S = base(2); const p = S.patch;
     const sp = newProc('space'); sp.g.midW = nv('space', 'midW', 1.15); sp.g.highW = nv('space', 'highW', 1.35); sp.g.midD = 0.25; sp.g.highD = 0.55; sp.g.motion = 0.35;
     p.procs.push(sp, newProc('viz')); return S; },
+  'Height drift (works on one speaker)': () => { S = base(2); const p = S.patch; const g = newProc('gain'), a = newMod('agitation');
+    a.g.freq = nv('agitation', 'freq', 0.05); a.g.cyclic = 1; a.g.amp = 1; a.polyadic = false; p.procs.push(g, newProc('viz')); p.mods.push(a);
+    p.wires.push({ id: nid('w'), src: a.id, dst: g.id, key: 'height', unit: false, depth: 0.9 }); return S; },
   'Clean start (Viz only)': () => { S = base(2); S.patch.procs.push(newProc('viz')); return S; },
 };
 
@@ -58,10 +61,10 @@ const FACTORY = {
 // Each control walks inside its safe range [lo, hi]: never onto an 'infinite' or 'off' special value, feedback never above max(0.85, home).
 // Near an edge the spread narrows to a third of the distance to it, so the walk stays symmetric about home (no wall pushing the mean inward);
 // a control sitting at an edge (dry, off, fully wet) therefore stays exactly where it is.
-const EVOLVE_SKIP = { snap: 1, running: 1, trigger: 1 }, EVOLVE_CAP = { feedback: 0.85 };
+const EVOLVE_SKIP = { snap: 1, running: 1, trigger: 1 }, EVOLVE_CAP = { feedback: 0.85 }, EVOLVE_HOLD_NEUTRAL = { height: 1 }; // Height left at level stays level (exact bypass); once moved, it drifts
 function evolveTargets(st, isLocked) { const out = [];
   for (const p of st.patch.procs) { if (p.bypass || p.type === 'viz') continue; const d = DEF[p.type];
-    for (const k in d.glob) { const q = d.glob[k]; if (EVOLVE_SKIP[k] || q.map === 'bool' || q.map === 'int' || isLocked(p, k, 'g')) continue; out.push({ o: p, k, unit: -1, d: q }); }
+    for (const k in d.glob) { const q = d.glob[k]; if (EVOLVE_SKIP[k] || q.map === 'bool' || q.map === 'int' || isLocked(p, k, 'g') || (EVOLVE_HOLD_NEUTRAL[k] && (p.g[k] ?? q.def) === q.def)) continue; out.push({ o: p, k, unit: -1, d: q }); }
     p.units.forEach((u, i) => { for (const k in d.unit) { const q = d.unit[k]; if (q.map === 'bool' || q.map === 'int' || isLocked(p, k, 'u')) continue; out.push({ o: p, k, unit: i, d: q }); } }); }
   for (const m of st.patch.mods) { const d = DEF[m.type]; for (const k in d.glob) { const q = d.glob[k]; if (EVOLVE_SKIP[k] || q.map === 'bool' || q.map === 'int' || isLocked(m, k, 'g')) continue; out.push({ o: m, k, unit: -1, d: q }); } }
   return out; }

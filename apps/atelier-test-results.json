@@ -174,7 +174,7 @@
  },
  {
   "name": "CPU, heavy 4-lane patch (dev machine, not phone)",
-  "value": "4.2× realtime",
+  "value": "4.4× realtime",
   "pass": true,
   "note": "Band 4, Time 16 taps, Pitch 4, Comb 8"
  },
@@ -190,7 +190,7 @@
  },
  {
   "name": "Play stress (60 extreme patches): finite, bounded voices",
-  "value": "0 bad, max 2 voices, 1413 ms",
+  "value": "0 bad, max 2 voices, 1135 ms",
   "pass": true
  },
  {
@@ -417,6 +417,41 @@
  {
   "name": "Feedback set above the 85% cap holds still; below it, the cap holds",
   "value": "home 0.95 stays 0.95–0.95; home 0.5 max 0.850",
+  "pass": true
+ },
+ {
+  "name": "Height at level: identical to the stage-7 engine",
+  "value": "max diff 0",
+  "pass": true
+ },
+ {
+  "name": "Height up: +10 dB 1/4-octave peak at 8 kHz, lows and mids untouched",
+  "value": "200 Hz 0.00, 1 kHz 0.01, 3 kHz 0.08, 8 kHz 10.00 dB",
+  "pass": true
+ },
+ {
+  "name": "Height down: −12 dB octave notch slides to 4.6 kHz; half-way sits at 6.1 kHz",
+  "value": "full: 200 Hz -0.02, 1 kHz -0.43, 4.6 kHz -12.00, 8 kHz -3.26 dB; half: 6.1 kHz -6.00, 1 kHz -0.10 dB",
+  "pass": true
+ },
+ {
+  "name": "Height keeps a mono source mono",
+  "value": "max L−R 0",
+  "pass": true
+ },
+ {
+  "name": "Height bandwidth holds at 44.1 and 48 kHz (peak edges +5 ±0.2 dB, notch edge −6 ±0.4) and stays close at 22.05 kHz (±0.75)",
+  "value": "44.1 kHz: 5.09/4.90 · -6.11/-5.82; 48 kHz: 5.07/4.92 · -6.09/-5.85; 22.05 kHz: 5.52/4.32 · -6.48/-5.12",
+  "pass": true
+ },
+ {
+  "name": "Height jumps stay smooth: matches a per-sample-tuned filter",
+  "value": "error -34.7 dB (engine without smoothing: -9.5 dB)",
+  "pass": true
+ },
+ {
+  "name": "Evolve leaves Height at level alone; drifts it once moved",
+  "value": "at level: held, moved: drifts",
   "pass": true
  }
 ]

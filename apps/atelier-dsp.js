@@ -34,6 +34,12 @@ class Biquad { constructor() { this.z1 = 0; this.z2 = 0; this.b0 = 1; this.b1 = 
     if (type === 'lp') { this.b0 = (1 - c) / 2 / a0; this.b1 = (1 - c) / a0; this.b2 = this.b0; } else { this.b0 = (1 + c) / 2 / a0; this.b1 = -(1 + c) / a0; this.b2 = this.b0; }
     this.a1 = -2 * c / a0; this.a2 = (1 - al) / a0; }
   tick(x) { const y = this.b0 * x + this.z1; this.z1 = this.b1 * x - this.a1 * y + this.z2; this.z2 = this.b2 * x - this.a2 * y; return y; } }
+// RBJ peaking EQ (Bristow-Johnson cookbook), bandwidth form: BW in octaves holds at every sample rate (bilinear warping compensated); dB < 0 cuts
+class PeakEQ { constructor() { this.z1 = 0; this.z2 = 0; this.b0 = 1; this.b1 = 0; this.b2 = 0; this.a1 = 0; this.a2 = 0; }
+  set(fc, bw, dB, sr) { const A = Math.pow(10, dB / 40), w = TAU * Math.min(fc, 0.45 * sr) / sr, c = Math.cos(w), sw = Math.sin(w), al = sw * Math.sinh(Math.LN2 / 2 * bw * w / sw), a0 = 1 + al / A;
+    this.b0 = (1 + al * A) / a0; this.b1 = -2 * c / a0; this.b2 = (1 - al * A) / a0; this.a1 = -2 * c / a0; this.a2 = (1 - al / A) / a0; }
+  tick(x) { const y = this.b0 * x + this.z1; this.z1 = this.b1 * x - this.a1 * y + this.z2; this.z2 = this.b2 * x - this.a2 * y; return y; }
+  reset() { this.z1 = this.z2 = 0; } }
 class LR4 { constructor(type) { this.a = new Biquad(); this.b = new Biquad(); this.type = type; } set(fc, sr) { this.a.set(this.type, fc, sr); this.b.set(this.type, fc, sr); } tick(x) { return this.b.tick(this.a.tick(x)); } }
 
 // ---------- parameter definitions ----------
@@ -59,7 +65,7 @@ const DEF = {
       ratio: P(0, 4, 0.25, 'lin', { u: '×', inst: 1 }), spread: P(0, 1, 0, 'lin', { u: '%', inst: 1 }), gain: P(-60, 12, 0.6, 'db', { u: 'dB', inst: 1 }),
       duck: P(-1, 1, 0.5, 'lin', { u: '%' }), react: P(0, 2, 0.1, 'sq', { u: 's' }), select: P(0, 40, 0, 'sq', { u: 'Q' }), mix: P(0, 1, 0.5, 'lin', { u: '%' }) } },
   gain: { max: 0, unit: {}, perLane: 1,
-    glob: { gain: P(-60, 0, 1, 'db', { u: 'dB', inst: 1 }), trim: P(-24, 24, 0.5, 'lin', { u: 'dB', inst: 1 }), muffle: P(0, 1, 0, 'lin', { u: '%', inst: 1 }), distance: P(0, 1, 0, 'lin', { u: '%', inst: 1 }) } },
+    glob: { gain: P(-60, 0, 1, 'db', { u: 'dB', inst: 1 }), trim: P(-24, 24, 0.5, 'lin', { u: 'dB', inst: 1 }), muffle: P(0, 1, 0, 'lin', { u: '%', inst: 1 }), distance: P(0, 1, 0, 'lin', { u: '%', inst: 1 }), height: P(-1, 1, 0.5, 'lin', { u: '%', inst: 1 }) } },
   play: { max: 16, unit: { start: P(-1, 2, 0.3333, 'lin', { u: '%' }), pitch: P(-24, 24, 0.5, 'lin', { u: 'st' }), gain: P(-60, 12, 5 / 6, 'db', { u: 'dB' }), play: P(0, 1, 0, 'bool') },
     glob: { position: P(0, 1, 0.5, 'lin', { u: '%', inst: 1 }), duration: P(0.001, 1, 1, 'log', { u: '%', inst: 1 }), rate: P(-4, 4, 0.625, 'lin', { u: '×', inst: 1 }), spread: P(0, 1, 0, 'lin', { u: '%', inst: 1 }), gain: P(-60, 12, 5 / 6, 'db', { u: 'dB', inst: 1 }),
       fade: P(0, 1, 0.1, 'lin', { u: '%' }), slant: P(0, 1, 0.5, 'lin', { u: '%' }), ease: P(0, 1, 0, 'lin', { u: '%' }), declick: P(0, 50, 0.2, 'sq', { u: 'ms' }), loop: P(0, 1, 1, 'bool'), all: P(0, 1, 0, 'bool'), mix: P(0, 1, 1, 'lin', { u: '%' }) } },
@@ -363,10 +369,14 @@ class Gen extends Proc {
 class Gain extends Proc {
   constructor(eng, spec) { super(eng, spec); this.L = []; }
   units() { return this.Cs; }
-  prepare() { while (this.L.length < this.Cs) this.L.push({ buf: new Float32Array(1 << 15), w: 0, lp: 0, d: 0, g: 1, t: 1 }); }
+  prepare() { while (this.L.length < this.Cs) this.L.push({ buf: new Float32Array(1 << 15), w: 0, lp: 0, d: 0, g: 1, t: 1, h: 0, eq: new PeakEQ(), hOn: false }); }
   process(lanes, C) { const sr = this.eng.sr, sm = 1 - Math.exp(-1 / (0.03 * sr)), REF = [2.9, 5.3, 7.7, 11.3], RG = [1, -0.8, 0.6, -0.45];
     for (let c = 0; c < C; c++) { const L = this.L[c], gdb = this.g('gain', c), trim = dbToLin(this.g('trim', c)), muf = this.g('muffle', c), dist = this.g('distance', c);
       const att = gdb === -Infinity ? 60 : -gdb, gt = dbToLin(gdb), fc = Math.max(200, 20000 * Math.pow(2, -muf * att / 6)), lpA = Math.exp(-TAU * fc / sr);
+      // Height: median-plane spectral cues that work from a single speaker (Blauert 1969/70; Hebrank & Wright 1974).
+      // Up: 1/4-octave peak at 8 kHz, +10 dB at full height. Down: 1-octave notch, −12 dB at full depth, sliding from 8 kHz down to 4.6 kHz.
+      const ht = this.g('height', c); L.h += (ht - L.h) * (1 - Math.exp(-BLOCK / (0.03 * sr))); if (Math.abs(ht) < 1e-9 && Math.abs(L.h) < 1e-4) L.h = 0;
+      const hOn = L.h !== 0; if (hOn) { if (!L.hOn) L.eq.reset(); if (L.h > 0) L.eq.set(8000, 0.25, 10 * L.h, sr); else L.eq.set(8000 * Math.pow(2, 0.8 * L.h), 1, 12 * L.h, sr); } L.hOn = hOn;
       const dm = Math.pow(10, att / 20), Dt = dist > 0 ? Math.min(0.3, dist * 3 * (dm - 1) / 343) * sr : 0, rg = dist * 0.18 * (1 - 1 / dm), x = lanes[c];
       for (let n = 0; n < BLOCK; n++) { L.t += (trim - L.t) * sm; let v = x[n] * L.t; L.g += (gt - L.g) * sm;
         L.buf[L.w & 32767] = v; // always written, so switching Distance on never replays old audio
@@ -374,7 +384,7 @@ class Gain extends Proc {
           if (rg > 0) for (let k = 0; k < 4; k++) v += rg * RG[k] * lagrange(L.buf, 32767, L.w, L.d + 1 + REF[k] * sr / 1000 * (1 + 0.07 * c)); }
         L.w++;
         if (muf > 0 && att > 0) { L.lp = (1 - lpA) * v + lpA * L.lp; v = L.lp; } else L.lp = v;
-        x[n] = v * L.g; } } }
+        if (hOn) v = L.eq.tick(v); x[n] = v * L.g; } } }
 }
 
 // ===== PLAY: 60 s stereo recorder with up to 16 enveloped, looping playheads =====
@@ -606,6 +616,6 @@ class Engine {
   modDisplay() { const o = {}; for (const w of this.wires) if (this.byId[w.src] && this.byId[w.src].mod) o[w.id] = Array.from(w.vals.slice(0, 16)); return o; }
 }
 
-const API = { Engine, DEF, mapN, unmapV, assign, BLOCK, softLimit, lagrange, hash, mulberry, ModState, easeShape, FFT };
+const API = { PeakEQ, Engine, DEF, mapN, unmapV, assign, BLOCK, softLimit, lagrange, hash, mulberry, ModState, easeShape, FFT };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.AtelierDSP = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
