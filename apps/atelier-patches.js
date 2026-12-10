@@ -52,4 +52,19 @@ const FACTORY = {
   'Clean start (Viz only)': () => { S = base(2); S.patch.procs.push(newProc('viz')); return S; },
 };
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { FACTORY, freshState, newProc, newMod, unitDefaults, newGen, setS: v => { globalThis.S = v; }, getS: () => globalThis.S };
+// ---------- Evolve: every unlocked control drifts around its home value (Ornstein–Uhlenbeck, exact discretisation) ----------
+// x' = home + (x - home)·e^(-dt/tau) + sigma·sqrt(1 - e^(-2dt/tau))·z, z ~ N(0,1) from a seeded generator.
+// Stationary spread = sigma, correlation time = tau, independent of the update rate. Values stay in [0, 1].
+const EVOLVE_SKIP = { snap: 1, running: 1, trigger: 1 }, EVOLVE_CAP = { feedback: 0.85 };
+function evolveTargets(st, isLocked) { const out = [];
+  for (const p of st.patch.procs) { if (p.bypass || p.type === 'viz') continue; const d = DEF[p.type];
+    for (const k in d.glob) { const q = d.glob[k]; if (EVOLVE_SKIP[k] || q.map === 'bool' || q.map === 'int' || isLocked(p, k, 'g')) continue; out.push({ o: p, k, unit: -1 }); }
+    p.units.forEach((u, i) => { for (const k in d.unit) { const q = d.unit[k]; if (q.map === 'bool' || q.map === 'int' || isLocked(p, k, 'u')) continue; out.push({ o: p, k, unit: i }); } }); }
+  for (const m of st.patch.mods) { const d = DEF[m.type]; for (const k in d.glob) { const q = d.glob[k]; if (EVOLVE_SKIP[k] || q.map === 'bool' || q.map === 'int' || isLocked(m, k, 'g')) continue; out.push({ o: m, k, unit: -1 }); } }
+  return out; }
+function evolveKey(t) { return t.o.id + '|' + t.k + '|' + (t.unit >= 0 ? (t.o.units[t.unit].uid ?? t.unit) : 'g'); }
+function evolveGet(t) { const d = t.unit >= 0 ? DEF[t.o.type].unit[t.k] : DEF[t.o.type].glob[t.k]; const v = t.unit >= 0 ? t.o.units[t.unit][t.k] : t.o.g[t.k]; return v === undefined ? d.def : v; }
+function gaussPair(rng) { let u = 0; while (u <= 1e-12) u = rng(); const v = rng(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+function evolveStep(x, home, dt, tau, sigma, z, cap) { const a = Math.exp(-dt / tau); let y = home + (x - home) * a + sigma * Math.sqrt(1 - a * a) * z; y = Math.min(1, Math.max(0, y)); return cap !== undefined ? Math.min(cap, y) : y; }
+
+if (typeof module !== 'undefined' && module.exports) module.exports = { evolveTargets, evolveKey, evolveGet, evolveStep, gaussPair, EVOLVE_CAP, FACTORY, freshState, newProc, newMod, unitDefaults, newGen, setS: v => { globalThis.S = v; }, getS: () => globalThis.S };

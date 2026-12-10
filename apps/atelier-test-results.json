@@ -174,7 +174,7 @@
  },
  {
   "name": "CPU, heavy 4-lane patch (dev machine, not phone)",
-  "value": "6.9× realtime",
+  "value": "4.0× realtime",
   "pass": true,
   "note": "Band 4, Time 16 taps, Pitch 4, Comb 8"
  },
@@ -190,7 +190,7 @@
  },
  {
   "name": "Play stress (60 extreme patches): finite, bounded voices",
-  "value": "0 bad, max 2 voices, 996 ms",
+  "value": "0 bad, max 2 voices, 1444 ms",
   "pass": true
  },
  {
@@ -372,6 +372,26 @@
  {
   "name": "Match loudness pulls a -12 dB chain back to input level",
   "value": "output − input -0.02 dB after 10 s",
+  "pass": true
+ },
+ {
+  "name": "Evolve statistics at 100 ms steps",
+  "value": "mean 0.501 (home 0.5), spread 0.0782 (σ 0.08), autocorrelation at τ 0.355 (1/e = 0.368)",
+  "pass": true
+ },
+ {
+  "name": "Evolve statistics at 500 ms steps",
+  "value": "mean 0.502 (home 0.5), spread 0.0789 (σ 0.08), autocorrelation at τ 0.360 (1/e = 0.368)",
+  "pass": true
+ },
+ {
+  "name": "Evolve targets: locks, switches, snapshot selector and Viz excluded; feedback cap holds",
+  "value": "44 targets, 0 wrongly included, cap held true",
+  "pass": true
+ },
+ {
+  "name": "Evolve path is deterministic for a given seed",
+  "value": "identical",
   "pass": true
  }
 ]

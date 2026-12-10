@@ -11,6 +11,7 @@ class AtelierProcessor extends AudioWorkletProcessor {
         const o = eng.byId[m.id]; if (!o) return;
         const spec = o.spec; if (m.unit >= 0) { if (spec.units[m.unit]) spec.units[m.unit][m.key] = m.n; } else spec.g[m.key] = m.n;
       }
+      else if (m.t === 'setMany' && eng.patch) { for (const [id, key, unit, n] of m.items) { const o = eng.byId[id]; if (!o) continue; const spec = o.spec; if (unit >= 0) { if (spec.units[unit]) spec.units[unit][key] = n; } else spec.g[key] = n; } }
       else if (m.t === 'out' && eng.patch) { Object.assign(eng.out, m.out); if (m.out.xover) { eng.hpL.set(m.out.xover, sampleRate); eng.hpR.set(m.out.xover, sampleRate); eng.lpM.set(m.out.xover, sampleRate); } }
       else if (m.t === 'trig') { const o = eng.byId[m.id]; if (o && o.spec) o.spec.trig = m.down; }
       else if (m.t === 'rec') { const p = eng.byId[m.id]; if (p && p.setRec) p.setRec(m.on); }

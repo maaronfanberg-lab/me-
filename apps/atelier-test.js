@@ -286,3 +286,20 @@ const rms = (a, s0, e0) => { let q = 0; for (let i = s0; i < e0; i++) q += a[i] 
 { for (const gdb of [12, -12]) { const x = sine(SR * 12, 330, 0.1), pt = patch({ out: { guard: 1, xover: 120, limit: 1, gain: 0, pan: [], lev: [], match: 1 }, procs: [band([{ pitch: 0, width: 1, gain: n('band', 'gain', Math.min(gdb, 12), 1) }], { slope: n('band', 'slope', 2), gain: n('band', 'gain', 0) })] }); // unit gain alone sets the chain to ±12 dB (the match range is ±12 dB)
     const r = render(pt, x, x), lvl = db(rms(r.oL, SR * 10, SR * 12)) - db(rms(x, SR * 10, SR * 12)); report(`Match loudness pulls a ${gdb > 0 ? '+' : ''}${gdb} dB chain back to input level`, `output − input ${lvl.toFixed(2)} dB after 10 s`, Math.abs(lvl) < 1 && r.oL.every(isFinite)); } }
 { const failed7 = results.filter(r => !r.pass); console.log(`\nSTAGE5 ${results.length - failed7.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = failed7.length ? 1 : 0; }
+
+// ===== Stage 6: Evolve (Ornstein–Uhlenbeck drift) =====
+{ globalThis.S = { nid: 1, uid: 1 }; const P = require('./atelier-patches.js');
+  // E1 statistics: stationary spread = sigma, autocorrelation at lag tau = 1/e, mean = home, rate-independent
+  for (const dt of [0.1, 0.5]) { const rng = D.mulberry(99), tau = 20, sigma = 0.08, home = 0.5, N = Math.round(40000 / dt); let x = home, s1 = 0, s2 = 0; const xs = new Float32Array(N);
+    for (let i = 0; i < N; i++) { x = P.evolveStep(x, home, dt, tau, sigma, P.gaussPair(rng)); xs[i] = x; s1 += x; s2 += x * x; }
+    const mean = s1 / N, sd = Math.sqrt(s2 / N - mean * mean), lag = Math.round(tau / dt); let c = 0, v = 0; for (let i = 0; i + lag < N; i++) { c += (xs[i] - mean) * (xs[i + lag] - mean); v += (xs[i] - mean) ** 2; } const ac = c / v;
+    report(`Evolve statistics at ${dt * 1000} ms steps`, `mean ${mean.toFixed(3)} (home 0.5), spread ${sd.toFixed(4)} (σ 0.08), autocorrelation at τ ${ac.toFixed(3)} (1/e = 0.368)`, Math.abs(mean - 0.5) < 0.01 && Math.abs(sd - 0.08) < 0.006 && Math.abs(ac - 0.368) < 0.05); }
+  // E2 targets respect locks, skip booleans/ints/snap/running/trigger and Viz; caps hold
+  { const st = P.FACTORY['Granular air on highs (4 lanes)'](); const locked = (o, k, sc) => k === 'window' || (k === 'delay' && sc === 'u'); const T = P.evolveTargets(st, locked);
+    const bad = T.filter(t => t.k === 'window' || (t.k === 'delay' && t.unit >= 0) || ['snap', 'running', 'trigger', 'freeze', 'loop', 'all', 'hold', 'infinite', 'repeat'].includes(t.k) || t.o.type === 'viz');
+    let capOk = true; const rng = D.mulberry(3); let x = 0.84; for (let i = 0; i < 2000; i++) { x = P.evolveStep(x, 0.84, 0.1, 5, 0.3, P.gaussPair(rng), P.EVOLVE_CAP.feedback); if (x > 0.85) capOk = false; }
+    report('Evolve targets: locks, switches, snapshot selector and Viz excluded; feedback cap holds', `${T.length} targets, ${bad.length} wrongly included, cap held ${capOk}`, bad.length === 0 && T.length > 20 && capOk); }
+  // E3 deterministic: same seed, same path
+  { const run1 = () => { const r = D.mulberry(D.hash(777, 'evolve')); let x = 0.3; const o = []; for (let i = 0; i < 500; i++) { x = P.evolveStep(x, 0.3, 0.1, 30, 0.1, P.gaussPair(r)); o.push(x); } return o; }; const a = run1(), b = run1();
+    report('Evolve path is deterministic for a given seed', a.every((v, i) => v === b[i]) ? 'identical' : 'differs', a.every((v, i) => v === b[i])); } }
+{ const failed8 = results.filter(r => !r.pass); console.log(`\nSTAGE6 ${results.length - failed8.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = failed8.length ? 1 : 0; }

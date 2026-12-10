@@ -83,8 +83,8 @@ canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border
 
   <div class="card" id="outCard"><div class="hd"><span class="name">Output and patch</span></div><div class="bd" id="outBody"></div></div>
 </main>
-<script src="atelier-dsp.js?v=7"></script>
-<script src="atelier-patches.js?v=5"></script>
+<script src="atelier-dsp.js?v=8"></script>
+<script src="atelier-patches.js?v=6"></script>
 <script>
 'use strict';
 // D and DEF come from atelier-patches.js
@@ -101,7 +101,8 @@ let loadWarned = false, liveTick = 0, curTrackUrl = '', recChunks = null, recBlo
 var S = null; // { patch, snaps:{id:[8]}, locks:{}, morph, ramt, sel:{id:unitIdx}, collapsed:{}, nid }
 // every patch replacement goes through here: stops morphs, repairs missing fields, gives the engine a fresh start
 function adopt(ns) { if (!ns || !ns.patch || !Array.isArray(ns.patch.procs) || !Array.isArray(ns.patch.mods) || !Array.isArray(ns.patch.wires)) throw new Error('not a patch');
-  morphs = []; clearInterval(morphTimer); morphTimer = 0; saveMode = {};
+  morphs = []; clearInterval(morphTimer); morphTimer = 0; saveMode = {}; if (typeof stopEvolve === 'function' && evolveTimer) { clearInterval(evolveTimer); evolveTimer = 0; }
+  if (ns.evolve && typeof ns.evolve === 'object') { if (!(ns.evolve.amount >= 0)) ns.evolve.amount = 0.3; if (!(ns.evolve.tau > 0)) ns.evolve.tau = 120; if (!ns.evolve.home || typeof ns.evolve.home !== 'object') ns.evolve.home = {}; }
   const d = freshState(); for (const k of ['snaps', 'locks', 'sel', 'collapsed']) if (!ns[k] || typeof ns[k] !== 'object') ns[k] = {};
   if (!(ns.morph >= 0)) ns.morph = d.morph; if (!(ns.ramt >= 0)) ns.ramt = d.ramt; if (!ns.nid) ns.nid = 1000; if (!ns.uid) ns.uid = 1;
   ns.patch.out = Object.assign(d.patch.out, ns.patch.out || {}); if (![2, 4, 8].includes(ns.patch.lanes)) ns.patch.lanes = 2; if (!(ns.patch.seed >= 0)) ns.patch.seed = d.patch.seed;
@@ -126,7 +127,7 @@ async function ensureAudio() {
   if (ctx) { if (ctx.state === 'running') return true; if (await withTimeout(ctx.resume(), 1500) && ctx.state === 'running') return true; return rebuildAudio(); }
   try {
     ctx = new AudioContext({ latencyHint: 'playback' }); ctx.onstatechange = onCtxState;
-    await ctx.audioWorklet.addModule('atelier-dsp.js?v=7'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=7');
+    await ctx.audioWorklet.addModule('atelier-dsp.js?v=8'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=8');
     node = new AudioWorkletNode(ctx, 'atelier-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
     inGain = ctx.createGain(); inGain.connect(node);
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.75;
@@ -340,6 +341,17 @@ let patchTimer = 0; function sendPatchSoon() { clearTimeout(patchTimer); patchTi
 // ---------------- output / patch panel ----------------
 const SCOPE = { span: { min: 0.001, max: 10, def: 0.5, map: 'log', u: 's' }, thr: { min: -1, max: 1, def: 0.5, map: 'lin', u: '' } };
 const scopeData = {}; let scopeTick = 0;
+const EVD = { amount: { min: 0, max: 1, def: 0.3, map: 'lin', u: '%' }, tau: { min: 10, max: 1800, def: 0.5, map: 'log', u: 's' } };
+let evolveTimer = 0, evRng = null;
+function startEvolve() { const ev = S.evolve || (S.evolve = { amount: 0.3, tau: 120, home: {} }); evRng = D.mulberry(D.hash(S.patch.seed, 'evolve')); clearInterval(evolveTimer); evolveTimer = setInterval(evolveTick, 100); status('Evolving. Locked controls stay put.'); }
+function stopEvolve() { clearInterval(evolveTimer); evolveTimer = 0; save(); }
+function setHome() { const ev = S.evolve || (S.evolve = { amount: 0.3, tau: 120, home: {} }); ev.home = {}; for (const t of evolveTargets(S, locked)) ev.home[evolveKey(t)] = evolveGet(t); save(); }
+function backHome() { const ev = S.evolve; if (!ev) return; const tg = []; for (const t of evolveTargets(S, locked)) { const h = ev.home[evolveKey(t)]; if (h !== undefined && t.o.type) tg.push([t.o, t.k, t.unit, h]); } if (tg.length) startMorph(tg.filter(x => DEF[x[0].type] && !DEF[x[0].type].mod)); for (const t of evolveTargets(S, locked)) { const h = ev.home[evolveKey(t)]; if (h !== undefined && DEF[t.o.type].mod) { t.o.g[t.k] = h; sendSet(t.o.id, t.k, -1, h); } } refreshRows(); }
+function evolveTick() { const ev = S.evolve, dt = 0.1, items = []; if (!ev || bypassAll) return;
+  for (const t of evolveTargets(S, locked)) { const key = evolveKey(t); if (ev.home[key] === undefined) ev.home[key] = evolveGet(t);
+    const y = evolveStep(evolveGet(t), ev.home[key], dt, ev.tau, ev.amount * 0.2, gaussPair(evRng), EVOLVE_CAP[t.k]); if (t.unit >= 0) t.o.units[t.unit][t.k] = y; else t.o.g[t.k] = y; items.push([t.o.id, t.k, t.unit, y]); }
+  if (node && items.length) node.port.postMessage({ t: 'setMany', items }); if (++evTick % 3 === 0) refreshRows(); }
+let evTick = 0;
 const OUTD = { xover: { min: 40, max: 250, def: 0.5, map: 'log', u: 'Hz' }, gain: { min: -24, max: 12, def: 2 / 3, map: 'lin', u: 'dB' }, morph: { min: 0, max: 300, def: 0.1, map: 'sq', u: 's' }, ramt: { min: 0, max: 1, def: 0.3, map: 'lin', u: '%' }, pan: { min: -1, max: 1, def: 0.5, map: 'lin', u: '' }, lev: { min: -60, max: 6, def: 60 / 66, map: 'db', u: 'dB' } };
 function renderOut() { const b = $('outBody'); b.innerHTML = ''; const o = S.patch.out;
   const sect = t => { const s = document.createElement('div'); s.className = 'sect'; s.textContent = t; b.appendChild(s); };
@@ -360,6 +372,11 @@ function renderOut() { const b = $('outBody'); b.innerHTML = ''; const o = S.pat
   btn(f, recChunks ? 'Stop' : 'Record', () => { if (!node) { status('Start audio first.', true); return; } if (recChunks) { node.port.postMessage({ t: 'recOut', on: false }); } else { recChunks = []; if (recBlobUrl) { URL.revokeObjectURL(recBlobUrl); recBlobUrl = ''; } node.port.postMessage({ t: 'recOut', on: true, max: ctx.sampleRate * 180 }); } renderOut(); }, !!recChunks);
   const rtm = document.createElement('span'); rtm.className = 'status'; rtm.id = 'recTime'; f.appendChild(rtm);
   if (recBlobUrl) { btn(f, 'Save or share', shareRecording); btn(f, 'Send to new Play', sendRecordingToPlay); }
+  sect('Evolve (slow drift around home)'); const ev = S.evolve || (S.evolve = { amount: 0.3, tau: 120, home: {} }); f = flex();
+  btn(f, evolveTimer ? 'Stop evolving' : 'Start evolving', () => { evolveTimer ? stopEvolve() : startEvolve(); renderOut(); }, !!evolveTimer);
+  btn(f, 'Set home here', () => { setHome(); status('Home set to the current sound.'); }); btn(f, 'Back to home', () => { stopEvolve(); backHome(); renderOut(); });
+  b.appendChild(makeRow('Evolve amount', EVD.amount, () => ev.amount, n => { ev.amount = n; save(); }));
+  b.appendChild(makeRow('Evolve time scale', EVD.tau, () => D.unmapV(EVD.tau, ev.tau), n => { ev.tau = D.mapN(EVD.tau, n); save(); }));
   sect('Morph and randomize'); b.appendChild(makeRow('Morph time', OUTD.morph, () => D.unmapV(OUTD.morph, S.morph), n => { S.morph = D.mapN(OUTD.morph, n); save(); }));
   b.appendChild(makeRow('Random amount', OUTD.ramt, () => S.ramt, n => { S.ramt = n; save(); }));
   f = flex(); btn(f, 'Randomize whole patch', () => randomize([...S.patch.procs.filter(p => p.type !== 'viz'), ...S.patch.mods])); btn(f, 'New seed', () => { S.patch.seed = (Math.random() * 1e9) | 0; sendPatch(); renderOut(); });

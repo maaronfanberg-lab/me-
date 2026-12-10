@@ -79,5 +79,10 @@ Sources (opened 2026-12-09): WebKit bugs 237322 and 251532 (WebKit engineers: `n
 - Undo/redo (60 steps; morphs fold into one step).
 Totals: 74/74 engine checks; browser 139/139 controls, 337 wires, scroll-safe, no page errors; undo/redo, match, lock-screen metadata and audio rebuild verified in the browser.
 
+## Stage 6 (2026-12-10): Evolve
+Owner reported the app works on his iPhone and keeps playing with the screen locked (stage 5 gate).
+Evolve: every unlocked control drifts around a home value as an Ornstein–Uhlenbeck process, exact discretisation x' = h + (x − h)e^(−dt/τ) + σ√(1 − e^(−2dt/τ))·z (seeded), σ = 0.2 × Amount, τ = 10 s – 30 min. Excludes locked controls, switches, integer controls, the snapshot selector and Viz; feedback capped at 85 %.
+Checks: spread 0.0782/0.0789 for σ 0.08 and lag-τ autocorrelation 0.355/0.360 (1/e = 0.368) at 100 ms and 500 ms steps (rate-independent); 44 targets on a factory patch, none wrongly included; deterministic per seed; in the browser 8/8 eligible controls drift, the locked one holds, updates arrive batched (one message per tick), Stop freezes, Back to home returns exactly (difference 0). Totals: 78/78 engine checks, 141/141 controls, 337 wires, scroll-safe, no page errors.
+
 ## Post-change result
 Pending the owner's listening test on iPhone through Audius.
