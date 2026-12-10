@@ -193,30 +193,46 @@ Evidence (documented):
 
 Limits (inferred): non-individual cues and no head tracking cap how far out sound can go, and a synthetic room that differs from the listening room reduces the effect. Room is a strong bias, not a guarantee.
 
-Design (derived):
-- **Geometry.** Each lane pair is played as two virtual speakers at ±angle, `distance` ahead, in a shoebox room 6 × 5 × 3 m × size. Image sources to 2nd order (25 per speaker) give every path its own geometric arrival time at each ear (ears 17.5 cm apart), so interaural timing is physical. Each path passes through a Brown–Duda head filter for its direction. Walls darken with each bounce.
-- **Tail.** A 4-line Hadamard feedback delay network, decorrelated between the ears. It is calibrated so Tail 0 dB at T60 0.4 s carries the direct sound's energy, and it scales with (distance / 1.5 m)², because the reverberant field holds its level while the direct sound falls.
-- **Bass.** Below 1.6 × the crossover the signal passes dry through a subtractive split (low + high = input exactly, so no phase shift against the guarded bass).
-- **Level.** The wet level is solved per frequency for unity power.
-- **Movement.** When settings move, every path glides its delay, level and filter, and the tail's delays glide.
+Design (derived, final):
+- **Geometry.** Each lane pair is played as two virtual speakers at ±angle, `distance` ahead, in a shoebox room 6 × 5 × 3 m × size, enlarged if the speakers would not fit. Image sources to 2nd order (25 per speaker) give each path its own arrival time at each ear (ears 17.5 cm apart, plus Woodworth's path round the head for the far ear).
+- **Filtering.** Direct and first-order paths pass a Brown–Duda head filter. Walls darken with each bounce.
+- **Tail.** A 4-line Hadamard feedback delay network, fed by each speaker separately so mono and stereo carry the same tail, decorrelated between the ears. Calibrated so Tail 0 dB at T60 0.4 s equals the direct energy, scaled by (distance / 1.5 m)².
+- **Tone and level.** A per-frequency analysis (40 log-spaced points, including the tail's darkening loop filter) sets two shelves and solves the wet level for unity power.
+- **Bass.** Below 1.6 × the crossover the signal stays dry through an LR4 split. The engine gives the guarded bass the matching 2nd-order allpass, so the two still sum flat.
+- **Movement.** Settings are smoothed (40 ms), every path glides its delay, level and filter, and the tail's gains and level ramp per sample.
+- **Cost.** A lean inner loop runs when settings are still.
 - **Latency:** 0.
 
-Measured:
-- **Arrivals.** Direct sound at 204/216 samples against geometry 204.1/216.3, an ITD of 250 µs (30°, 1.5 m).
-- **Head shadow.** Far ear −15.4 dB above 5 kHz, −2.3 dB at 200–800 Hz. A first, guessed filter gave only −3.9 dB and was replaced.
-- **Distance.** Direct-to-reverberant ratio 8.8 dB at 0.75 m, −1.6 dB at 3 m.
-- **Decay.** T60 0.379 / 1.084 s for settings 0.4 / 1.2 s.
-- **Decorrelation.** Tail interaural coherence 0.22.
-- **Level.** Within ±1.1 dB of the dry chain over 10 settings, bass guard on and off.
-- **Bass.** 50 Hz changes by −0.06 dB; audit bass residual −30.4 dB.
-- **Mix 0** is exact.
-- **Clicks.** Sweeping distance and size every block leaves broadband residue at −66.1 dB; a copy that jumps instead of gliding gives −22.6 dB.
-- **Additive.** Patches without Room are identical to stage 10.
-- **Cost.** The Room patch takes 92 ms per second of audio on this machine, below Whole picture's 156 ms. On the phone, compare against Whole picture.
+Measured (final):
+- **Arrivals.** 204/217 samples against geometry 204.1/216.6, an ITD of 271 µs.
+- **Head shadow.** Far ear −16.0 dB above 5 kHz, −2.4 dB at 200–800 Hz.
+- **Distance.** Direct-to-reverberant ratio 12.4 dB at 0.75 m, 1.4 dB at 3 m.
+- **Decay.** T60 0.396 / 1.203 s for settings 0.4 / 1.2 s.
+- **Decorrelation.** Tail interaural coherence 0.10.
+- **Level.** Within ±0.4 dB of the dry chain over 10 settings, bass guard on and off.
+- **Tone.** Third octaves 250 Hz–12.5 kHz within −1.1…+1.1 dB at default; −4.0…+2.1 dB with a heavy tail; −3.5…+1.6 dB far and large.
+- **Dry lead.** The dry low part arriving first stays at least 17.9 dB under the room's direct sound above 400 Hz.
+- **Bass.** 50 Hz changes by −0.07 dB; audit bass residual −25.5 dB (limit −25), the residue being room sound on what the split leaves below 100 Hz.
+- **Mono and stereo** come out within 0.7 dB of each other with a heavy tail.
+- **Clicks.** One tap on any control leaves broadband residue at −77 dB or lower. Sweeping distance and size every block leaves −64.9 dB; a copy that jumps instead of gliding gives −22.6 dB.
+- **Mix 0** is exact, and patches without Room are identical to stage 10.
+- **Cost on this machine:** 38 ms per second of audio on 2 lanes, 123 ms on 8 (Whole picture: 156 ms).
 
-Fixes found while measuring:
-- **Level, three rounds.** The first estimate counted one speaker per ear (+3 to +9 dB). Sub-bass build-up came next, fixed by Room's own split. Then an LR4 split shifted phase against the guarded bass (residual −21.9 dB), fixed by the subtractive split.
-- **The tail was about 17 dB too quiet,** so Tail decay and Wall damping were inaudible in the audit; now calibrated.
-- **Crossfading tap sets clicked** under fast changes; replaced by per-path glides.
-- **Labels.** Labels were global by name, so Room's "distance", "decay" and "damp" would have renamed Gain's and Comb's controls; labels are now per processor.
+Independent review (1 critical, 4 major, 7 minor), all addressed:
+- **Critical.** The first bass split (subtractive, phase-free) leaked the dry signal through the mids (+0.2 dB at 500 Hz), so the in-head copy arrived first and precedence pulled the image inside. Now an LR4 split plus a matching allpass on the guarded bass; a new check measures the dry lead against the direct sound.
+- **Major:**
+  - About 10 dB of tonal tilt: a single scalar level only. Now two shelves from the per-frequency analysis, plus a third-octave check.
+  - The level floor of 0.05 broke unity at extreme settings: now 1e-4.
+  - CPU: 8 lanes 314 → 123 ms, from plain second-order taps and the lean path.
+  - Clicks on tail, decay and level steps: now smoothed and ramped, with a per-control tap check.
+- **Minor.** Fixed: the room grows to fit the speakers; jitter applied to delay lengths, which corrected the T60 skew; a slower tail delay glide, which reduced the pitch chirp; separate tail feeds, which fixed mono's +3 dB tail; the Woodworth ITD correction; the unused filters are now used. Remains: with an odd number of selected lanes, the last lane is not processed (Room works in pairs).
+
+Fixes found while measuring (before the review):
+- **Level, three rounds:** one speaker per ear was counted; sub-bass build-up; LR4 phase against the guarded bass.
+- **The tail was about 17 dB too quiet.**
+- **Crossfading tap sets clicked;** replaced by glides.
+- **Labels.** Global labels would have renamed Gain's and Comb's controls; labels are now per processor.
 - **UI audit list.** The UI audit listed processors by hand and missed Room; it now clicks every processor the app offers (150 controls, 364 wires).
+- **Test fault:** the click check first used sample-step size, which a moving room legitimately raises; it now measures broadband residue.
+
+Totals: offline 109/109, audit 0 flags, soak 12/12, browser 150/150 controls with 364 wires, Room UI 3/3, stage-10 UI 7/7, stage-7 UI 6/6, robot 1,500 actions with 0 errors.
