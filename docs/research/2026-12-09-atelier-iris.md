@@ -150,3 +150,31 @@ Totals: offline 92/92, soak 9/9 (240 s each), audit 0 flags, browser 142/142 con
 ## Phone measurement (2026-12-10)
 
 First on-device number, read from the app's own load meter on Alex's iPhone and reported by him: typically about 6 % of real time, highest seen 12 %. Patch and source not recorded. This closes the "phone CPU unmeasured" limit from stage 2: there is roughly 8× headroom at typical load.
+
+## Stage 10 — Whole-picture patches; split-band level fix (2026-12-10)
+
+Observed (measured): measuring new patches band by band with a mono pink source showed every band above the bass guard 6 dB low in 4-lane split-band patches and 12 dB low with 8 lanes, while the guarded bass stayed at full level. Cause (derived): the output mixdown divides by the number of lane pairs. That is correct when every pair carries a copy of the music, but when Band sends a different band to each pair, the pairs must add back to the whole.
+
+Fix:
+- **"Lanes carry split bands" output setting (out.sum).** With it on, the mixdown divisor follows the splitting Band's live values: K = P(1−m) + m(r + s(P−r)), with P lane pairs, Band mix m, mean spread s and r = pairs per band. K glides over 30 ms instead of stepping. With the setting off and settled, the original path runs, bit-identical to stage 9 (max diff 0).
+- **Measured.** Unity across 72 combinations of mix 0–1, spread 0–1, 4 or 8 lanes and 1 or 2 pairs per band (worst 0.000 dB). Averaging gave down to −12 dB. A first version used a plain sum: the independent review measured up to +12 dB from Band mix or spread below/above their defaults (reachable through Randomize, a turned-down mix, or modulation), which this formula removed.
+- **Automatic switching.** The setting follows the patch: on when a Band on all lanes in pairs mode has a unit count that divides the lane pairs, off when that stops; a status line says so. Older saves decide it once on load, and their narrowed pans are reset because they summed centred content about 2 dB hot. Undo restores the saved setting exactly; a review found it was being forced back on. The toggle is hidden on 2-lane patches, where it does nothing.
+
+Second finding: constant-power pans at ±0.55 sum centred content about +2 dB hot. The bass below the crossover is already mono, so the narrowing was removed from the factory patches. Granular air on highs then measured bass L−R −39.5 dB (limit −40) from its 0.6 ms low-lane delay; its crossover moved to 150 Hz (−44.2 dB).
+
+Review finding fixed: in Whole picture the granular shimmer was about 8 dB louder on the left, because each of Pitch's two units landed on one lane. The earlier test summed mid and side power, which cannot see an imbalance. Pitch now has a unison and an octave voice on each side (4 units). Wet level is +4.5 dB, chosen by measurement: +8 dB made the highs +2 to +3 dB hot, +3 dB left them −1.5 dB. Granular air got the same voice layout and +5.5 dB.
+
+Measured per third octave, mono pink source, relative to the input:
+- **Whole picture (8 lanes):**
+  - Bass −0.01 dB, mono (side −55 dB).
+  - Left and right agree within 0.6 dB from 315 Hz to 12.7 kHz.
+  - Flat within 0.5 dB except the intended 8 kHz height lift (+3.8 dB).
+  - Mids widened (side/mid −10.7 dB).
+  - Mono fold-down never below −2.4 dB; the dip is in the top octave, where the shimmer is decorrelated.
+- **Overhead shimmer (4 lanes):** flat and mono below 2 kHz, +6 to +8 dB around 8 kHz (height), highs decorrelated.
+- **Granular air on highs (4 lanes):** left and right within 0.6 dB, highs within ±0.5 dB. Its 0.6 ms left–right delay (precedence) makes mono fold-down dip up to 18 dB in the mids, by design.
+- **Bass-safe space (4 lanes):** its per-lane delays dip the mono fold-down at 0.8–1 kHz (by design, unchanged) and leave a −2.2 dB dip at the 1.8 kHz split.
+
+Soak design fix: structural events no longer happen during the closing silence. One landed there and made silence look costlier than music.
+
+Totals: offline 96/96, soak 11/11 (180 s each), audit 0 flags, browser 142/142 controls, 340 wires, stage-10 browser checks 7/7, stage-7 browser checks 6/6, robot 1,500 actions with 0 errors.

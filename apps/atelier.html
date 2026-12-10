@@ -83,8 +83,8 @@ canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border
 
   <div class="card" id="outCard"><div class="hd"><span class="name">Output and patch</span></div><div class="bd" id="outBody"></div></div>
 </main>
-<script src="atelier-dsp.js?v=11"></script>
-<script src="atelier-patches.js?v=8"></script>
+<script src="atelier-dsp.js?v=13"></script>
+<script src="atelier-patches.js?v=10"></script>
 <script>
 'use strict';
 // D and DEF come from atelier-patches.js
@@ -101,7 +101,7 @@ let loadWarned = false, liveTick = 0, curTrackUrl = '', recChunks = null, recBlo
 var S = null; // { patch, snaps:{id:[8]}, locks:{}, morph, ramt, sel:{id:unitIdx}, collapsed:{}, nid }
 // every patch replacement goes through here: stops morphs, repairs missing fields, gives the engine a fresh start
 function adopt(ns) { if (!ns || !ns.patch || !Array.isArray(ns.patch.procs) || !Array.isArray(ns.patch.mods) || !Array.isArray(ns.patch.wires)) throw new Error('not a patch');
-  morphs = []; clearInterval(morphTimer); morphTimer = 0; saveMode = {}; if (typeof stopEvolve === 'function' && evolveTimer) { clearInterval(evolveTimer); evolveTimer = 0; }
+  morphs = []; clearInterval(morphTimer); morphTimer = 0; saveMode = {}; lastSplit = null; if (typeof stopEvolve === 'function' && evolveTimer) { clearInterval(evolveTimer); evolveTimer = 0; }
   if (ns.evolve && typeof ns.evolve === 'object') { if (!(ns.evolve.amount >= 0)) ns.evolve.amount = 0.3; if (!(ns.evolve.tau > 0)) ns.evolve.tau = 120; if (!ns.evolve.home || typeof ns.evolve.home !== 'object') ns.evolve.home = {}; for (const k in ns.evolve.home) if (!Number.isFinite(ns.evolve.home[k])) delete ns.evolve.home[k]; } evRngs = {};
   const d = freshState(); for (const k of ['snaps', 'locks', 'sel', 'collapsed']) if (!ns[k] || typeof ns[k] !== 'object') ns[k] = {};
   if (!(ns.morph >= 0)) ns.morph = d.morph; if (!(ns.ramt >= 0)) ns.ramt = d.ramt; if (!ns.nid) ns.nid = 1000; if (!ns.uid) ns.uid = 1;
@@ -109,6 +109,7 @@ function adopt(ns) { if (!ns || !ns.patch || !Array.isArray(ns.patch.procs) || !
   ns.patch.procs = ns.patch.procs.filter(p => p && DEF[p.type] && !DEF[p.type].mod); ns.patch.mods = ns.patch.mods.filter(m => m && DEF[m.type] && DEF[m.type].mod);
   for (const p of ns.patch.procs) { delete p.lastSnap; p.g = p.g || {}; p.units = Array.isArray(p.units) ? p.units : []; p.flags = p.flags || { pairs: 1 }; if (p.lanes === undefined) p.lanes = 255; for (const u of p.units) if (u.uid === undefined) u.uid = ns.uid++; }
   for (const m of ns.patch.mods) m.g = m.g || {};
+  if (ns.patch.out && ns.patch.out.sum === undefined) { ns.patch.out.sum = splitsBands(ns.patch) ? 1 : 0; if (ns.patch.out.sum) ns.patch.out.pan = []; } // older saves: decide once from the patch itself; their narrowed pans summed centred content ~2 dB hot
   const ids = new Set([...ns.patch.procs, ...ns.patch.mods].map(x => x.id)); ns.patch.wires = ns.patch.wires.filter(w => w && ids.has(w.src) && ids.has(w.dst));
   ns.patch.gen = newGen(); S = ns; sendPatch(); render(); }
 const byId = id => S.patch.procs.find(p => p.id === id) || S.patch.mods.find(m => m.id === id);
@@ -127,7 +128,7 @@ async function ensureAudio() {
   if (ctx) { if (ctx.state === 'running') return true; if (await withTimeout(ctx.resume(), 1500) && ctx.state === 'running') return true; return rebuildAudio(); }
   try {
     ctx = new AudioContext({ latencyHint: 'playback' }); ctx.onstatechange = onCtxState;
-    await ctx.audioWorklet.addModule('atelier-dsp.js?v=11'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=11');
+    await ctx.audioWorklet.addModule('atelier-dsp.js?v=13'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=12');
     node = new AudioWorkletNode(ctx, 'atelier-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
     inGain = ctx.createGain(); inGain.connect(node);
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.75;
@@ -151,7 +152,11 @@ function engineView() { // what the worklet receives (A/B bypass sends a pass-th
   const p = JSON.parse(JSON.stringify(S.patch));
   if (bypassAll) { p.procs.forEach(x => x.bypass = true); p.out.guard = 0; p.out.limit = 0; p.out.gain = 0; p.out.match = 0; }
   return p; }
-function sendPatch() { if (node) node.port.postMessage({ t: 'patch', patch: engineView() }); save(); }
+// a Band that splits one band per lane pair across every pair: lanes then add back to the whole, so the output must sum rather than average
+function splitsBands(pt) { const C = pt.lanes; return C >= 4 && pt.procs.some(p => p.type === 'band' && !p.bypass && p.flags && p.flags.pairs && (p.lanes === undefined || (p.lanes & ((1 << C) - 1)) === (1 << C) - 1) && p.units.length >= 2 && (C / 2) % p.units.length === 0); } // one band per pair, or each band repeated on an equal number of pairs
+let lastSplit = null;
+function autoSum() { const now = splitsBands(S.patch); if (lastSplit !== null && now !== lastSplit) { S.patch.out.sum = now ? 1 : 0; if (node && !bypassAll) node.port.postMessage({ t: 'out', out: S.patch.out }); status(now ? 'Band now splits one band per lane pair: lanes add up, so levels stay even.' : 'Lanes average again (no full band split).'); if (typeof renderOut === 'function') renderOut(); } lastSplit = now; }
+function sendPatch() { if (node) node.port.postMessage({ t: 'patch', patch: engineView() }); autoSum(); save(); }
 function sendSet(id, key, unit, n) { if (node && !bypassAll) node.port.postMessage({ t: 'set', id, key, unit, n }); if (typeof rehome === 'function') rehome(id, key, unit, n); saveSoon(); }
 function sendOut() { if (node && !bypassAll) node.port.postMessage({ t: 'out', out: S.patch.out }); save(); }
 let noiseBuf = null, micStream = null;
@@ -366,7 +371,7 @@ function renderOut() { const b = $('outBody'); b.innerHTML = ''; const o = S.pat
   const flex = () => { const f = document.createElement('div'); f.className = 'flex'; b.appendChild(f); return f; };
   const btn = (f, t, fn, on) => { const x = document.createElement('button'); x.className = 'small' + (on ? ' on' : ''); x.textContent = t; x.addEventListener('click', fn); f.appendChild(x); return x; };
   sect('Lanes'); let f = flex(); [2, 4, 8].forEach(n => btn(f, n + ' lanes', () => { S.patch.lanes = n; o.pan = []; o.lev = []; S.patch.procs.forEach(p => p.lanes = 255); sendPatch(); render(); }, S.patch.lanes === n));
-  sect('Bass and safety'); f = flex(); btn(f, 'Bass mono below crossover', () => { o.guard = o.guard ? 0 : 1; sendOut(); renderOut(); }, !!o.guard); btn(f, 'Match loudness (fair A/B)', () => { o.match = o.match ? 0 : 1; sendOut(); renderOut(); }, !!o.match); btn(f, 'Limiter −1 dBFS', () => { o.limit = o.limit ? 0 : 1; sendOut(); renderOut(); }, !!o.limit);
+  sect('Bass and safety'); f = flex(); btn(f, 'Bass mono below crossover', () => { o.guard = o.guard ? 0 : 1; sendOut(); renderOut(); }, !!o.guard); btn(f, 'Match loudness (fair A/B)', () => { o.match = o.match ? 0 : 1; sendOut(); renderOut(); }, !!o.match); btn(f, 'Limiter −1 dBFS', () => { o.limit = o.limit ? 0 : 1; sendOut(); renderOut(); }, !!o.limit); if (S.patch.lanes > 2) btn(f, 'Lanes carry split bands', () => { o.sum = o.sum ? 0 : 1; sendOut(); renderOut(); }, !!o.sum);
   b.appendChild(makeRow('Crossover', OUTD.xover, () => D.unmapV(OUTD.xover, o.xover), n => { o.xover = Math.round(D.mapN(OUTD.xover, n)); sendOut(); }));
   b.appendChild(makeRow('Output gain', OUTD.gain, () => D.unmapV(OUTD.gain, o.gain), n => { o.gain = Math.round(D.mapN(OUTD.gain, n) * 10) / 10; sendOut(); }));
   sect('Lane placement in stereo'); f = flex();
@@ -474,7 +479,7 @@ let saveT = 0; function save() { try { localStorage.setItem('atelier-iris-curren
 // undo / redo: patch states recorded 700 ms after edits settle (morph steps fold into one entry); engine state kept (same patch identity)
 let hist = [], fut = [], histT = 0, applying = false;
 function recordSoon() { if (applying) return; clearTimeout(histT); histT = setTimeout(() => { if (morphs.length) { recordSoon(); return; } const j = JSON.stringify(S.patch); if (hist[hist.length - 1] === j) return; if (hist.length && hist[hist.length - 1].includes('"gen":"' + S.patch.gen + '"') === false) hist = []; hist.push(j); if (hist.length > 60) hist.shift(); fut = []; undoUI(); }, 700); }
-function applyHist(j) { applying = true; morphs = []; S.patch = JSON.parse(j); sendPatch(); render(); applying = false; undoUI(); }
+function applyHist(j) { applying = true; morphs = []; S.patch = JSON.parse(j); lastSplit = splitsBands(S.patch); sendPatch(); if (node && !bypassAll) node.port.postMessage({ t: 'out', out: S.patch.out }); render(); applying = false; undoUI(); }
 function undoUI() { $('undo').disabled = hist.length < 2; $('redo').disabled = !fut.length; }
 $('undo').addEventListener('click', () => { if (hist.length < 2) return; fut.push(hist.pop()); applyHist(hist[hist.length - 1]); });
 $('redo').addEventListener('click', () => { if (!fut.length) return; const j = fut.pop(); hist.push(j); applyHist(j); });

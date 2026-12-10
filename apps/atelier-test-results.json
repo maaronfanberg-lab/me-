@@ -190,7 +190,7 @@
  },
  {
   "name": "Play stress (60 extreme patches): finite, bounded voices",
-  "value": "0 bad, max 2 voices, 986 ms",
+  "value": "0 bad, max 2 voices, 1093 ms",
   "pass": true
  },
  {
@@ -386,7 +386,7 @@
  },
  {
   "name": "Evolve targets: locks, switches, snapshot selector and Viz excluded; feedback cap holds",
-  "value": "44 targets, 0 wrongly included, cap held true",
+  "value": "48 targets, 0 wrongly included, cap held true",
   "pass": true
  },
  {
@@ -462,6 +462,26 @@
  {
   "name": "With music playing, output is identical to the stage-8 engine",
   "value": "max diff 0",
+  "pass": true
+ },
+ {
+  "name": "Lanes carrying split bands add back to flat",
+  "value": "sum on: -0.00, -0.00, 0.00, 0.00, -0.00 dB at 60/200/1000/4000/12000 Hz (averaging: -0.4, -9.5, -12.0, -12.0, -12.0)",
+  "pass": true
+ },
+ {
+  "name": "Sum setting off: identical to the stage-9 engine",
+  "value": "max diff 0",
+  "pass": true
+ },
+ {
+  "name": "Split-band sum stays at unity for any Band mix and spread, 4 or 8 lanes, bands repeated on pairs",
+  "value": "worst 0.000 dB over 54 cases",
+  "pass": true
+ },
+ {
+  "name": "Whole picture per third octave: bass exact and mono, sides balanced, mono-safe, mids widened, flat but for the 8 kHz height lift",
+  "value": "bass -0.01 dB (side -55 dB); worst |L−R| 0.6 dB; lowest mono -2.4 dB; mid width side/mid -10.7 dB; worst level off 8 kHz 0.5 dB; 8 kHz 3.8 dB",
   "pass": true
  }
 ]

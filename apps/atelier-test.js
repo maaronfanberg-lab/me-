@@ -380,3 +380,29 @@ const rms = (a, s0, e0) => { let q = 0; for (let i = s0; i < e0; i++) q += a[i] 
   const a = render(pt, x, y), e8 = new (require('/tmp/atelier-dsp.stage8.js').Engine)(SR); e8.setPatch(JSON.parse(JSON.stringify(pt))); const b = run(e8, x, y); let d = 0; for (let i = 0; i < x.length; i++) d = Math.max(d, Math.abs(a.oL[i] - b.oL[i]), Math.abs(a.oR[i] - b.oR[i]));
   report('With music playing, output is identical to the stage-8 engine', 'max diff ' + d, d === 0); }
 { const f = results.filter(r => !r.pass); console.log(`\nSTAGE9 ${results.length - f.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = f.length ? 1 : 0; }
+
+// ===== Stage 10: split-band level (lanes sum) and the flagship patch =====
+{ const P = require('./atelier-patches.js'), bw = (lo, hi) => ({ uid: lo, pitch: n('band', 'pitch', Math.sqrt(lo * hi), 1), width: n('band', 'width', 12 * Math.log2(hi / lo), 1) });
+  const split = sum => patch({ lanes: 8, out: { guard: 1, xover: 120, limit: 0, gain: 0, pan: [], lev: [], sum }, procs: [band([bw(20, 300), bw(300, 2000), bw(2000, 7000), bw(7000, 20000)], { slope: n('band', 'slope', 4) })] });
+  const lvl = (pt, f) => { const s = sine(SR, f, 0.1), r = render(pt, s, s); return db(rms(r.oL, SR / 2, SR)) - db(rms(s, SR / 2, SR)); };
+  const fr = [60, 200, 1000, 4000, 12000], on = fr.map(f => lvl(split(1), f)), off = fr.map(f => lvl(split(0), f));
+  report('Lanes carrying split bands add back to flat', `sum on: ${on.map(v => v.toFixed(2)).join(', ')} dB at ${fr.join('/')} Hz (averaging: ${off.map(v => v.toFixed(1)).join(', ')})`, on.every(v => Math.abs(v) < 0.1) && off[3] < -10);
+  const x = rngArr(SR * 2, 66), y = rngArr(SR * 2, 67), pt = split(undefined), a = render(pt, x, y), e9 = new (require('/tmp/atelier-dsp.stage9.js').Engine)(SR); e9.setPatch(JSON.parse(JSON.stringify(pt))); const b = run(e9, x, y); let d = 0; for (let i = 0; i < x.length; i++) d = Math.max(d, Math.abs(a.oL[i] - b.oL[i]), Math.abs(a.oR[i] - b.oR[i]));
+  report('Sum setting off: identical to the stage-9 engine', 'max diff ' + d, d === 0);
+  // lane sum follows the splitting Band's live mix and spread (and bands repeated on several pairs): unity in every case
+  { let worst = 0, cases = 0; for (const [C, Us] of [[4, 2], [8, 4], [8, 2]]) { const E = Us === 2 ? [20, 1500, 20000] : [20, 300, 2000, 7000, 20000];
+      for (const mix of [0, 0.5, 1]) for (const spread of [0, 0.3, 1]) { const pt = patch({ lanes: C, out: { guard: 0, xover: 120, limit: 0, gain: 0, pan: [], lev: [], sum: 1 }, procs: [band(E.slice(0, -1).map((lo, i) => bw(lo, E[i + 1])), { mix, spread, slope: n('band', 'slope', 4) })] });
+        for (const f of [200, 4000]) { worst = Math.max(worst, Math.abs(lvl(pt, f))); cases++; } } }
+    report('Split-band sum stays at unity for any Band mix and spread, 4 or 8 lanes, bands repeated on pairs', `worst ${worst.toFixed(3)} dB over ${cases} cases`, worst < 0.05); }
+  // flagship on a mono pink source, per third octave: bass exact and mono; left and right balanced; mono fold-down safe; highs lifted, not lost
+  globalThis.S = { nid: 1, uid: 1 }; const wp = P.FACTORY['Whole picture: bass kept, wide mids, air overhead (8 lanes)']().patch, NN = SR * 8 - (SR * 8) % B, r0 = D.mulberry(1), m = new Float32Array(NN); let b0 = 0, b1 = 0, b2 = 0;
+  for (let i = 0; i < NN; i++) { const w = r0() * 2 - 1; b0 = 0.99765 * b0 + w * 0.099046; b1 = 0.963 * b1 + w * 0.2965164; b2 = 0.57 * b2 + w * 1.0526913; m[i] = (b0 + b1 + b2 + w * 0.1848) * 0.05; }
+  const r = render(wp, m, m), F = new D.FFT(4096), acc = { L: new Float64Array(2048), R: new Float64Array(2048), M: new Float64Array(2048), S: new Float64Array(2048), I: new Float64Array(2048) };
+  for (let s0 = SR * 3; s0 + 4096 <= NN; s0 += 2048) for (const [k, sig] of [['L', i => r.oL[i]], ['R', i => r.oR[i]], ['M', i => (r.oL[i] + r.oR[i]) / 2], ['S', i => (r.oL[i] - r.oR[i]) / 2], ['I', i => m[i]]]) { const re = new Float64Array(4096), im = new Float64Array(4096); for (let i = 0; i < 4096; i++) re[i] = sig(s0 + i) * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / 4096)); F.run(re, im, false); for (let q = 0; q < 2048; q++) acc[k][q] += re[q] ** 2 + im[q] ** 2; }
+  const bd = (A, lo, hi) => { let s = 0; for (let q = Math.ceil(lo * 4096 / SR); q < Math.floor(hi * 4096 / SR); q++) s += A[q]; return 10 * Math.log10(s + 1e-30); };
+  const bass = bd(acc.M, 20, 120) - bd(acc.I, 20, 120), bassSide = bd(acc.S, 20, 120) - bd(acc.M, 20, 120), midW = bd(acc.S, 300, 2000) - bd(acc.M, 300, 2000);
+  let lr = 0, monoLow = 0, flat = 0, lift = 0; for (let f = 315; f <= 13000; f *= 2 ** (1 / 3)) { const lo = f / 2 ** (1 / 6), hi = f * 2 ** (1 / 6), i0 = bd(acc.I, lo, hi), l = bd(acc.L, lo, hi) - i0, rr = bd(acc.R, lo, hi) - i0, mo = bd(acc.M, lo, hi) - i0;
+    lr = Math.max(lr, Math.abs(l - rr)); monoLow = Math.min(monoLow, mo); if (f > 7000 && f < 9000) lift = (l + rr) / 2; else flat = Math.max(flat, Math.abs((l + rr) / 2)); }
+  report('Whole picture per third octave: bass exact and mono, sides balanced, mono-safe, mids widened, flat but for the 8 kHz height lift', `bass ${bass.toFixed(2)} dB (side ${bassSide.toFixed(0)} dB); worst |L−R| ${lr.toFixed(1)} dB; lowest mono ${monoLow.toFixed(1)} dB; mid width side/mid ${midW.toFixed(1)} dB; worst level off 8 kHz ${flat.toFixed(1)} dB; 8 kHz ${lift.toFixed(1)} dB`,
+    Math.abs(bass) < 0.1 && bassSide < -40 && lr < 1.5 && monoLow > -3 && midW > -15 && flat < 1.5 && lift > 2.5); }
+{ const f = results.filter(r => !r.pass); console.log(`\nSTAGE10 ${results.length - f.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = f.length ? 1 : 0; }

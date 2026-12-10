@@ -19,14 +19,14 @@ const FACTORY = {
     b.units[0].width = nv('band', 'width', 2 * 12 * Math.log2(1800 / 20) , 1); b.units[0].pitch = nv('band', 'pitch', 20, 1);
     const t = newProc('time', [0.31, 0.83, 9.7, 14.3].map(ms => U('time', { delay: nv('time', 'delay', ms, 1), gain: nv('time', 'gain', 0, 1) }))); t.g.mix = 1; t.g.fade = 0;
     const ag = newMod('agitation'); ag.g.freq = nv('agitation', 'freq', 0.08); ag.g.amp = 0.06; const v = newProc('viz');
-    p.procs.push(b, t, v); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: t.id, key: 'delay', unit: true, depth: 0.5 }); p.out.pan = [-0.55, 0.55, -1, 1]; return S; },
+    p.procs.push(b, t, v); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: t.id, key: 'delay', unit: true, depth: 0.5 }); p.out.sum = 1; return S; },
   'Granular air on highs (4 lanes)': () => { S = base(4); const p = S.patch;
     const b = newProc('band', [U('band', { pitch: nv('band', 'pitch', 20, 1), width: nv('band', 'width', 2 * 12 * Math.log2(3000 / 20), 1) }), U('band', { pitch: nv('band', 'pitch', 20000, 1), width: nv('band', 'width', 2 * 12 * Math.log2(20000 / 3000), 1) })]); b.g.slope = nv('band', 'slope', 5);
-    const pt = newProc('pitch', [U('pitch', { delay: nv('pitch', 'delay', 140, 1), pitch: nv('pitch', 'pitch', 0, 1) }), U('pitch', { delay: nv('pitch', 'delay', 260, 1), pitch: nv('pitch', 'pitch', 12, 1), gain: nv('pitch', 'gain', -9, 1) })]);
-    pt.lanes = 0b1100; pt.g.feedback = 0.55; pt.g.window = nv('pitch', 'window', 90); pt.g.detect = 0.25; pt.g.rotate = 0.6; pt.g.mix = 0.45;
+    const pt = newProc('pitch', [[140, 0, 0], [155, 0, 0], [260, 12, -9], [280, 12, -9]].map(([d, st, g]) => U('pitch', { delay: nv('pitch', 'delay', d, 1), pitch: nv('pitch', 'pitch', st, 1), gain: nv('pitch', 'gain', g, 1) }))); // a unison and an octave voice on each side
+    pt.lanes = 0b1100; pt.g.gain = nv('pitch', 'gain', 5.5); pt.g.feedback = 0.55; pt.g.window = nv('pitch', 'window', 90); pt.g.detect = 0.25; pt.g.rotate = 0.6; pt.g.mix = 0.45;
     const t = newProc('time', [U('time', { delay: nv('time', 'delay', 0.001, 1) }), U('time', { delay: nv('time', 'delay', 0.6, 1) })]); t.lanes = 0b0011; t.g.mix = 1; t.g.fade = 0; t.units.forEach(u => u.gain = nv('time', 'gain', 0, 1));
     const ag = newMod('agitation'); ag.g.freq = nv('agitation', 'freq', 0.15); ag.g.amp = 0.2;
-    p.procs.push(b, t, pt, newProc('viz')); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: pt.id, key: 'delay', unit: true, depth: 0.4 }); p.out.pan = [-0.6, 0.6, -1, 1]; return S; },
+    p.procs.push(b, t, pt, newProc('viz')); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: pt.id, key: 'delay', unit: true, depth: 0.4 }); p.out.sum = 1; p.out.xover = 150; return S; }, // 150 Hz: the 0.6 ms low-lane delay's L−R stays out of the bass
   'Resonant halo': () => { S = base(2); const p = S.patch;
     const c = newProc('comb', [110, 165, 220, 277.18].map(f => U('comb', { pitch: nv('comb', 'pitch', f, 1), decay: nv('comb', 'decay', 4, 1), gain: nv('comb', 'gain', -18, 1) }))); c.g.damp = 0.4; c.g.warp = 0.12; c.g.mix = 0.25; c.g.spread = 1;
     const ag = newMod('agitation'); ag.g.freq = nv('agitation', 'freq', 0.05); ag.g.amp = 0.03;
@@ -49,6 +49,20 @@ const FACTORY = {
   'Wide air, mono-safe (Space)': () => { S = base(2); const p = S.patch;
     const sp = newProc('space'); sp.g.midW = nv('space', 'midW', 1.15); sp.g.highW = nv('space', 'highW', 1.35); sp.g.midD = 0.25; sp.g.highD = 0.55; sp.g.motion = 0.35;
     p.procs.push(sp, newProc('viz')); return S; },
+  'Whole picture: bass kept, wide mids, air overhead (8 lanes)': () => { S = base(8); const p = S.patch; const bw = (lo, hi) => U('band', { pitch: nv('band', 'pitch', Math.sqrt(lo * hi), 1), width: nv('band', 'width', 12 * Math.log2(hi / lo), 1) });
+    const b = newProc('band', [bw(20, 300), bw(300, 2000), bw(2000, 7000), bw(7000, 20000)]); b.g.slope = nv('band', 'slope', 4); // four bands, one per lane pair
+    const sp = newProc('space'); sp.lanes = 0b00111100; sp.g.midW = nv('space', 'midW', 1.45); sp.g.highW = nv('space', 'highW', 1.25); sp.g.midD = 0.3; sp.g.highD = 0.35; sp.g.motion = 0.3; // mids: wide and gently diffuse
+    const pt = newProc('pitch', [[120, 0, 0], [135, 0, 0], [230, 12, -10], [250, 12, -10]].map(([d, st, g]) => U('pitch', { delay: nv('pitch', 'delay', d, 1), pitch: nv('pitch', 'pitch', st, 1), gain: nv('pitch', 'gain', g, 1) }))); // units alternate lanes: a unison and an octave voice on each side
+    pt.lanes = 0b11000000; pt.g.gain = nv('pitch', 'gain', 4.5); pt.g.feedback = 0.45; pt.g.window = nv('pitch', 'window', 90); pt.g.detect = 0.25; pt.g.rotate = 0.6; pt.g.mix = 0.5; // highs: granular shimmer (wet level set so the top octave stays full: interpolated grains lose some top end)
+    const g = newProc('gain'); g.lanes = 0b11000000; g.g.height = nv('gain', 'height', 0.6); // ... lifted overhead
+    const ag = newMod('agitation'); ag.g.freq = nv('agitation', 'freq', 0.05); ag.g.amp = 0.3;
+    p.procs.push(b, sp, pt, g, newProc('viz')); p.mods.push(ag); p.wires.push({ id: nid('w'), src: ag.id, dst: pt.id, key: 'delay', unit: true, depth: 0.3 }, { id: nid('w'), src: ag.id, dst: sp.id, key: 'motion', unit: false, depth: 0.3 });
+    p.out.sum = 1; S.evolve = { amount: 0.15, tau: 300, home: {} }; return S; },
+  'Overhead shimmer (4 lanes)': () => { S = base(4); const p = S.patch; const bw = (lo, hi) => U('band', { pitch: nv('band', 'pitch', Math.sqrt(lo * hi), 1), width: nv('band', 'width', 12 * Math.log2(hi / lo), 1) });
+    const b = newProc('band', [bw(20, 5000), bw(5000, 20000)]); b.g.slope = nv('band', 'slope', 4);
+    const g = newProc('gain'); g.lanes = 0b1100; g.g.height = nv('gain', 'height', 0.8);
+    const sp = newProc('space'); sp.g.highW = nv('space', 'highW', 1.3); sp.g.highD = 0.5; sp.g.motion = 0.2;
+    p.procs.push(b, g, sp, newProc('viz')); p.out.sum = 1; return S; },
   'Height drift (works on one speaker)': () => { S = base(2); const p = S.patch; const g = newProc('gain'), a = newMod('agitation');
     a.g.freq = nv('agitation', 'freq', 0.05); a.g.cyclic = 1; a.g.amp = 1; a.polyadic = false; p.procs.push(g, newProc('viz')); p.mods.push(a);
     p.wires.push({ id: nid('w'), src: a.id, dst: g.id, key: 'height', unit: false, depth: 0.9 }); return S; },

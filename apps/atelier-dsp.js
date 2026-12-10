@@ -607,20 +607,28 @@ class Engine {
         for (let c = 0; c < C; c++) { if (p.sel.includes(c)) continue; const pb = p.pad[c] || (p.pad[c] = new Float64Array(4096)), x = lanes[c];
           for (let n = 0; n < BLOCK; n++) { const w = (p.padW + n) & 4095; pb[w] = x[n]; x[n] = pb[(w - Lt) & 4095]; } }
         p.padW = (p.padW + BLOCK) & 4095; } }
-    const K = C / 2, pan = o.pan || [], gl = this.gl || (this.gl = new Float64Array(8)), gr = this.gr || (this.gr = new Float64Array(8));
+    // lane sum: averaged copies (K = pairs) by default; with out.sum, K follows the splitting Band's live mix and spread so the whole stays at unity,
+    // and K glides (30 ms) instead of stepping. Settled at the default, the original path runs untouched (bit-identical).
+    const Pp = C / 2; let Kt = Pp; if (o.sum) { const sb = this.splitBand(C); Kt = sb ? Pp * (1 - sb.m) + sb.m * (sb.r + sb.s * (Pp - sb.r)) : 1; }
+    if (this.Kc === undefined || this.KcC !== C) { this.Kc = Kt; this.KcC = C; } const k0 = Pp / this.Kc; this.Kc += (Kt - this.Kc) * (1 - Math.exp(-BLOCK / (0.03 * this.sr))); if (Math.abs(this.Kc - Kt) < 1e-9 * Kt) this.Kc = Kt;
+    const k1 = Pp / this.Kc, kfi = (k1 - k0) / BLOCK, kr = !(k0 === 1 && k1 === 1);
+    const K = Pp, pan = o.pan || [], gl = this.gl || (this.gl = new Float64Array(8)), gr = this.gr || (this.gr = new Float64Array(8));
     for (let c = 0; c < C; c++) { const pp = clamp(pan[c] === undefined ? ((c & 1) ? 1 : -1) : pan[c], -1, 1), th = (pp + 1) * Math.PI / 4, lev = (o.lev && o.lev[c] !== undefined) ? o.lev[c] : 1; gl[c] = Math.cos(th) * lev / K; gr[c] = Math.sin(th) * lev / K; }
     // loudness match: compare 3 s mean-square of input and of the mix, move the gain slowly (2 s), never more than ±12 dB
-    let mg0 = this.matchG, mgi = 0; if (o.match) { let e = 0; for (let n = 0; n < BLOCK; n++) { let l = 0, r = 0; for (let c = 0; c < C; c++) { const v = lanes[c][n]; l += gl[c] * v; r += gr[c] * v; } if (o.guard) { l += bass[n]; r += bass[n]; } e += l * l + r * r; }
+    let mg0 = this.matchG, mgi = 0; if (o.match) { let e = 0; for (let n = 0; n < BLOCK; n++) { let l = 0, r = 0; for (let c = 0; c < C; c++) { const v = lanes[c][n]; l += gl[c] * v; r += gr[c] * v; } if (kr) { const kf = k0 + kfi * n; l *= kf; r *= kf; } if (o.guard) { l += bass[n]; r += bass[n]; } e += l * l + r * r; }
       this.msOut += (e / BLOCK - this.msOut) * (1 - Math.exp(-BLOCK / (3 * this.sr))); if (this.msOut < 1e-30) this.msOut = 0; const want = this.msOut > 1e-10 && this.msIn > 1e-10 ? clamp(Math.sqrt(this.msIn / this.msOut), 0.25, 4) : this.matchG;
       const next = this.matchG + (want - this.matchG) * (1 - Math.exp(-BLOCK / (2 * this.sr))); mgi = (next - this.matchG) / BLOCK; this.matchG = next; } else this.matchG = 1;
     const og = dbToLin(o.gain || 0), LA = 64, ceil = 0.891, att = 1 - Math.exp(-4 / LA), rel = 1 - Math.exp(-1 / (0.08 * this.sr)), B0 = this.limBuf[0], B1 = this.limBuf[1];
-    for (let n = 0; n < BLOCK; n++) { let l = 0, r = 0; for (let c = 0; c < C; c++) { const v = lanes[c][n]; l += gl[c] * v; r += gr[c] * v; }
+    for (let n = 0; n < BLOCK; n++) { let l = 0, r = 0; for (let c = 0; c < C; c++) { const v = lanes[c][n]; l += gl[c] * v; r += gr[c] * v; } if (kr) { const kf = k0 + kfi * n; l *= kf; r *= kf; }
       if (o.guard) { l += bass[n]; r += bass[n]; } const mg = o.match ? mg0 + mgi * n : 1; l *= og * mg; r *= og * mg;
       if (o.limit) { // 64-sample lookahead: gain settles within the lookahead, no instant steps; final clamp guarantees the ceiling
         B0[this.lw & 127] = l; B1[this.lw & 127] = r; let pk = 0; for (let k = 0; k < LA; k++) { const i = (this.lw - k) & 127, a = Math.max(Math.abs(B0[i]), Math.abs(B1[i])); if (a > pk) pk = a; }
         const tgt = pk > ceil ? ceil / pk : 1; this.limG += (tgt - this.limG) * (tgt < this.limG ? att : rel);
         l = clamp(B0[(this.lw - LA) & 127] * this.limG, -ceil, ceil); r = clamp(B1[(this.lw - LA) & 127] * this.limG, -ceil, ceil); this.lw++; }
       outL[n] = l; outR[n] = r; } }
+  // the Band that splits bands across lane pairs (pairs mode, on all lanes, unit count dividing the pairs): its live mix, mean spread, copies per unit
+  splitBand(C) { const Pp = C / 2; if (C < 4) return null; for (const p of this.procs) { if (p.type !== 'band' || p.spec.bypass || !p.spec.flags || !p.spec.flags.pairs || p.Cs !== C) continue;
+      const U = p.spec.units.length; if (U < 2 || Pp % U) continue; let s = 0; for (let i = 0; i < U; i++) s += clamp(p.g('spread', i), 0, 1); return { m: clamp(p.g('mix'), 0, 1), s: s / U, r: Pp / U }; } return null; }
   modDisplay() { const o = {}; for (const w of this.wires) if (this.byId[w.src] && this.byId[w.src].mod) o[w.id] = Array.from(w.vals.slice(0, 16)); return o; }
 }
 

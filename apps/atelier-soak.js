@@ -30,7 +30,7 @@ function soak(name) {
     if (b % stepEvery === 0) { const live = { patch: e.patch }; for (const t of P.evolveTargets(live, () => false)) { const k = P.evolveKey(t); if (evHome[k] === undefined) evHome[k] = P.evolveGet(t); const [lo, hi] = P.evolveBounds(t, evHome[k]);
         const y = P.evolveStep(P.evolveGet(t), evHome[k], 0.1, 10, 0.2, z(), lo, hi); if (t.unit >= 0) t.o.units[t.unit][t.k] = y; else t.o.g[t.k] = y; } }
     // structural events every 20 s: add/remove a unit, bypass/restore a processor, fire Peak
-    if (b > 0 && b % evtEvery === 0) { events++; const pt = JSON.parse(JSON.stringify(e.patch)); const procs = pt.procs.filter(p => p.type !== 'viz');
+    if (b > 0 && b < silFrom && b % evtEvery === 0) { /* no structural changes during the closing silence: it is compared with the last music minute */ events++; const pt = JSON.parse(JSON.stringify(e.patch)); const procs = pt.procs.filter(p => p.type !== 'viz');
       if (procs.length) { const p = procs[Math.floor(rng() * procs.length)], d = D.DEF[p.type], kind = events % 3;
         if (kind === 0 && p.units && d.unit && Object.keys(d.unit).length && p.units.length < (d.max || 16)) { const u = { uid: 5000 + events }; for (const k in d.unit) u[k] = rng(); p.units.push(u); }
         else if (kind === 1 && p.units && p.units.length > 1) p.units.splice(Math.floor(rng() * p.units.length), 1);
