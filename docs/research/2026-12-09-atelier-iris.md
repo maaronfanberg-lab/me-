@@ -146,3 +146,7 @@ Independent review of stage 9: 2 major, 6 minor, all fixed.
 Robot UI test (scripts outside the repo, headless Chrome at phone size): 3 runs of random actions, 8,000 in all (seeds 7, 11 and 23). Actions: taps on every button, select changes, cursor-pad taps, factory-patch loads, undo/redo, Evolve at Amount 100 %, and prompts answered with junk. Health was checked every 250 actions: engine telemetry fresh (largest gap 64 ms), output finite, state serialises, audio context running. Result: 0 errors, 0 unhealthy checks; reload round trip exact apart from the deliberately cleared snapshot marker.
 
 Totals: offline 92/92, soak 9/9 (240 s each), audit 0 flags, browser 142/142 controls, 340 wires, scroll-safe, stage-7 browser checks 6/6, robot 0 errors. Phone load is still unmeasured on the device.
+
+## Phone measurement (2026-12-10)
+
+First on-device number, read from the app's own load meter on Alex's iPhone and reported by him: typically about 6 % of real time, highest seen 12 %. Patch and source not recorded. This closes the "phone CPU unmeasured" limit from stage 2: there is roughly 8× headroom at typical load.
