@@ -174,7 +174,7 @@
  },
  {
   "name": "CPU, heavy 4-lane patch (dev machine, not phone)",
-  "value": "4.0× realtime",
+  "value": "4.2× realtime",
   "pass": true,
   "note": "Band 4, Time 16 taps, Pitch 4, Comb 8"
  },
@@ -190,7 +190,7 @@
  },
  {
   "name": "Play stress (60 extreme patches): finite, bounded voices",
-  "value": "0 bad, max 2 voices, 1444 ms",
+  "value": "0 bad, max 2 voices, 1413 ms",
   "pass": true
  },
  {
@@ -392,6 +392,31 @@
  {
   "name": "Evolve path is deterministic for a given seed",
   "value": "identical",
+  "pass": true
+ },
+ {
+  "name": "Removing a middle unit leaves the other units’ modulation untouched",
+  "value": "unit 1 diff 0, unit 3 diff 0 (stage-6 engine: unit 3 diff 1.304)",
+  "pass": true
+ },
+ {
+  "name": "Unedited polyadic patch: identical to the stage-6 engine",
+  "value": "max diff 0",
+  "pass": true
+ },
+ {
+  "name": "Evolve stays centred on home near and at the edges (Amount 100%)",
+  "value": "0→0.0000, 0.02→0.0200, 0.1→0.1002, 0.5→0.5006, 0.95→0.9500, 1→1.0000 (worst 0.0006)",
+  "pass": true
+ },
+ {
+  "name": "Evolve never reaches an \"infinite\" or \"off\" special value",
+  "value": "9 special-value controls walked at Amount 100%, 0 reached one",
+  "pass": true
+ },
+ {
+  "name": "Feedback set above the 85% cap holds still; below it, the cap holds",
+  "value": "home 0.95 stays 0.95–0.95; home 0.5 max 0.850",
   "pass": true
  }
 ]

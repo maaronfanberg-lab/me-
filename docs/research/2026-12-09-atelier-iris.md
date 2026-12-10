@@ -86,3 +86,22 @@ Checks: spread 0.0782/0.0789 for σ 0.08 and lag-τ autocorrelation 0.355/0.360 
 
 ## Post-change result
 Pending the owner's listening test on iPhone through Audius.
+
+## Stage 7 — review of Evolve, and modulator state that follows its unit (2026-12-10)
+
+Independent review of stage 6 (3 major, 6 minor, 3 nits); every item fixed, each with a measured check:
+- Clamping at 0/1 acted as a reflecting wall, pushing edge controls inward (home 0 → mean 0.153 at Amount 100%). Now the spread narrows to a third of the distance to the nearest edge, and a control at an edge holds still. Measured mean vs home for 0, 0.02, 0.1, 0.5, 0.95, 1: worst error 0.0006 (pass < 0.005).
+- Evolve could reach special values (Comb decay ≥ 0.98 = infinite sustain, pitch 0 = −∞, dB 0). Each control now walks in a safe range: inf params ≤ 0.97, ninf/dB params ≥ 0.002. 9 such controls walked at Amount 100%: 0 reached one.
+- Hand edits, snapshot recall and randomize were slowly undone by the drift. Every deliberate change now becomes that control's home, and a morph in progress owns its control. Browser: edit to 0.2 re-homed to 0.2; a 2 s morph rose monotonically and home ended at exactly 0.9.
+- Feedback set above 85% dropped at once. The cap is now max(0.85, home); a 0.95 home holds at 0.95.
+- Timing: fixed 0.1 s steps counted on real time, so throttled timers catch up (up to 30 s) with the same path. A 5 s stall was caught up in one tick (lag 50 ms).
+- One seeded stream per control: locking one control leaves the others' paths identical (browser check: 4 of 4 unit pitches identical).
+- Back to home morphs processors and modulators alike (difference 0 for both) and reports controls it could not restore.
+- Imported non-numeric home values are dropped, and the worklet ignores non-finite or unknown `set`/`setMany` values (engine alive after NaN, junk id, string).
+- Nits: time-scale default now matches 120 s exactly; a finished morph now lands exactly on its target (it was 0.9000000000000001, found by the new browser check).
+
+Known limit from stage 2, fixed: modulator instance state is now keyed by the destination unit's uid, so removing a middle unit leaves the other units' random paths untouched (unit 3 diff 0; the stage-6 engine gives 1.304). An unedited polyadic patch is bit-identical to stage 6 (max diff 0).
+
+Test fault: the morph monotonic check first ran past the morph's end into normal drift; now limited to the morph window. The audit first showed 2 timing flags while browser tests shared the 2 cores; run alone it shows 0 flags.
+
+Totals: offline 83/83, audit 0 flags, browser 141/141 controls, 337 wires, scroll-safe, stage-6 and stage-7 browser checks pass, no page errors. Phone load still has no number from the device.

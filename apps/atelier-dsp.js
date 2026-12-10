@@ -551,7 +551,9 @@ class Engine {
     ids.forEach(visit); this.cyclic = cyc; this.modOrder = order;
     this.modInst = {}; for (let k = order.length - 1; k >= 0; k--) { const id = order[k]; let n = 0; for (const w of this.wires) if (w.src === id) { w.n = this.instCount(w.dst, w.key, w.unit); n += w.n; } this.modInst[id] = Math.max(1, n); }
     for (const w of this.wires) { if (!this.byId[w.src].mod) continue; w.n = this.instCount(w.dst, w.key, w.unit); if (!w.vals || w.vals.length !== w.n) w.vals = new Float64Array(w.n); }
-    this.outW = {}; for (const id of ids) { let off = 0; this.outW[id] = []; for (const w of this.wires) if (w.src === id) { w.off = off; off += w.n; this.outW[id].push(w); } }
+    this.outW = {}; this.instKeys = {}; for (const id of ids) { let off = 0; this.outW[id] = []; const ks = this.instKeys[id] = [];
+      for (const w of this.wires) if (w.src === id) { w.off = off; off += w.n; this.outW[id].push(w); const t = this.byId[w.dst], perUnit = !t.mod && t.type !== 'gain' && t.ukey && w.n === t.spec.units.length;
+        for (let k = 0; k < w.n; k++) ks.push(w.dst + '|' + w.key + '|' + (w.unit ? 1 : 0) + '|' + (perUnit ? t.ukey(k) : k)); } } // instance state follows its destination unit, not its position
     this.inW = {}; for (const w of this.wires) { const k = w.dst + '|' + w.key + '|' + (w.unit ? 1 : 0); (this.inW[k] || (this.inW[k] = [])).push(w); } }
   assignOf(p, pairs) { const C = p.Cs, U = p.type === 'gain' ? C : p.spec.units.length, k = p.id + ':' + U + ':' + C + ':' + (pairs ? 1 : 0); return this.assignCache[k] || (this.assignCache[k] = assign(U, C, pairs && C % 2 === 0)); }
   // effective value: nominal + sum(depth * scale * m), clamped in normalized space, then mapped (booleans threshold at 0.5)
@@ -563,7 +565,8 @@ class Engine {
   runMods() { const dt = BLOCK / this.sr;
     for (const id of this.modOrder) { const m = this.byId[id].spec, d = m.def, N = this.modInst[id], ows = this.outW[id]; if (!ows.length) continue;
       const poly = m.polyadic !== false, K = poly ? N : 1, sk = id + ':' + m.type; let st = this.mstate[sk];
-      if (!st || st.length !== K) { const prev = st || []; st = []; for (let j = 0; j < K; j++) st.push(prev[j] || new ModState(m.type, hash(this.seed, id, j))); this.mstate[sk] = st; }
+      const ks = this.instKeys[id], sig = poly ? ks.join('#') : '1';
+      if (!st || st.sig !== sig) { const prev = st ? st.byKey : {}, byKey = {}; st = []; for (let j = 0; j < K; j++) { const kk = poly ? ks[j] : 'mono'; const s0 = prev[kk] || new ModState(m.type, hash(this.seed, id, j)); byKey[kk] = s0; st.push(s0); } st.sig = sig; st.byKey = byKey; this.mstate[sk] = st; }
       let outs = this.modOut[sk]; if (!outs || outs.length !== N) outs = this.modOut[sk] = new Float64Array(N);
       const p = this.pobj[m.type] || (this.pobj[m.type] = {});
       for (let j = 0; j < K; j++) { for (const k in d.glob) { const dd = d.glob[k]; let n = m.g[k]; if (n === undefined) n = dd.def; p[k] = mapN(dd, clamp(n + this.modSum(id, k, 0, j), 0, 1)); } if (m.type === 'peak' && m.trig) p.trigger = 1; outs[j] = st[j].step(p, dt); }

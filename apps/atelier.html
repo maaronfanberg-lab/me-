@@ -83,8 +83,8 @@ canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border
 
   <div class="card" id="outCard"><div class="hd"><span class="name">Output and patch</span></div><div class="bd" id="outBody"></div></div>
 </main>
-<script src="atelier-dsp.js?v=8"></script>
-<script src="atelier-patches.js?v=6"></script>
+<script src="atelier-dsp.js?v=9"></script>
+<script src="atelier-patches.js?v=7"></script>
 <script>
 'use strict';
 // D and DEF come from atelier-patches.js
@@ -102,7 +102,7 @@ var S = null; // { patch, snaps:{id:[8]}, locks:{}, morph, ramt, sel:{id:unitIdx
 // every patch replacement goes through here: stops morphs, repairs missing fields, gives the engine a fresh start
 function adopt(ns) { if (!ns || !ns.patch || !Array.isArray(ns.patch.procs) || !Array.isArray(ns.patch.mods) || !Array.isArray(ns.patch.wires)) throw new Error('not a patch');
   morphs = []; clearInterval(morphTimer); morphTimer = 0; saveMode = {}; if (typeof stopEvolve === 'function' && evolveTimer) { clearInterval(evolveTimer); evolveTimer = 0; }
-  if (ns.evolve && typeof ns.evolve === 'object') { if (!(ns.evolve.amount >= 0)) ns.evolve.amount = 0.3; if (!(ns.evolve.tau > 0)) ns.evolve.tau = 120; if (!ns.evolve.home || typeof ns.evolve.home !== 'object') ns.evolve.home = {}; }
+  if (ns.evolve && typeof ns.evolve === 'object') { if (!(ns.evolve.amount >= 0)) ns.evolve.amount = 0.3; if (!(ns.evolve.tau > 0)) ns.evolve.tau = 120; if (!ns.evolve.home || typeof ns.evolve.home !== 'object') ns.evolve.home = {}; for (const k in ns.evolve.home) if (!Number.isFinite(ns.evolve.home[k])) delete ns.evolve.home[k]; } evRngs = {};
   const d = freshState(); for (const k of ['snaps', 'locks', 'sel', 'collapsed']) if (!ns[k] || typeof ns[k] !== 'object') ns[k] = {};
   if (!(ns.morph >= 0)) ns.morph = d.morph; if (!(ns.ramt >= 0)) ns.ramt = d.ramt; if (!ns.nid) ns.nid = 1000; if (!ns.uid) ns.uid = 1;
   ns.patch.out = Object.assign(d.patch.out, ns.patch.out || {}); if (![2, 4, 8].includes(ns.patch.lanes)) ns.patch.lanes = 2; if (!(ns.patch.seed >= 0)) ns.patch.seed = d.patch.seed;
@@ -127,7 +127,7 @@ async function ensureAudio() {
   if (ctx) { if (ctx.state === 'running') return true; if (await withTimeout(ctx.resume(), 1500) && ctx.state === 'running') return true; return rebuildAudio(); }
   try {
     ctx = new AudioContext({ latencyHint: 'playback' }); ctx.onstatechange = onCtxState;
-    await ctx.audioWorklet.addModule('atelier-dsp.js?v=8'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=8');
+    await ctx.audioWorklet.addModule('atelier-dsp.js?v=9'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=9');
     node = new AudioWorkletNode(ctx, 'atelier-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
     inGain = ctx.createGain(); inGain.connect(node);
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.75;
@@ -152,7 +152,7 @@ function engineView() { // what the worklet receives (A/B bypass sends a pass-th
   if (bypassAll) { p.procs.forEach(x => x.bypass = true); p.out.guard = 0; p.out.limit = 0; p.out.gain = 0; p.out.match = 0; }
   return p; }
 function sendPatch() { if (node) node.port.postMessage({ t: 'patch', patch: engineView() }); save(); }
-function sendSet(id, key, unit, n) { if (node && !bypassAll) node.port.postMessage({ t: 'set', id, key, unit, n }); saveSoon(); }
+function sendSet(id, key, unit, n) { if (node && !bypassAll) node.port.postMessage({ t: 'set', id, key, unit, n }); if (typeof rehome === 'function') rehome(id, key, unit, n); saveSoon(); }
 function sendOut() { if (node && !bypassAll) node.port.postMessage({ t: 'out', out: S.patch.out }); save(); }
 let noiseBuf = null, micStream = null;
 function disconnectSrc() { try { if (curSrc && curSrc !== mediaSrc) { curSrc.stop && curSrc.stop(); } curSrc && curSrc.disconnect(); } catch (e) {} curSrc = null; }
@@ -298,7 +298,7 @@ function startMorph(targets) { const T = S.morph * 1000, t0 = performance.now();
   const keys = new Set(items.map(x => x.p.id + x.k + x.i)); morphs = morphs.filter(m => { m.items = m.items.filter(x => !keys.has(x.p.id + x.k + x.i)); return m.items.length; }); morphs.push({ items, t0, T }); if (!morphTimer) morphTimer = setInterval(morphTick, 33); }
 let morphTimer = 0;
 function morphTick() { const now = performance.now();
-  for (const m of morphs) { const u = m.T <= 0 ? 1 : Math.min(1, (now - m.t0) / m.T); for (const x of m.items) { const v = x.isB ? (u >= 0.5 ? x.to : x.from) : x.from + (x.to - x.from) * u; if (x.i < 0) x.p.g[x.k] = v; else if (x.p.units[x.i]) x.p.units[x.i][x.k] = v; else continue; sendSet(x.p.id, x.k, x.i, v); } m.done = u >= 1; }
+  for (const m of morphs) { const u = m.T <= 0 ? 1 : Math.min(1, (now - m.t0) / m.T); for (const x of m.items) { const v = x.isB ? (u >= 0.5 ? x.to : x.from) : u >= 1 ? x.to : x.from + (x.to - x.from) * u; if (x.i < 0) x.p.g[x.k] = v; else if (x.p.units[x.i]) x.p.units[x.i][x.k] = v; else continue; sendSet(x.p.id, x.k, x.i, v); } m.done = u >= 1; }
   morphs = morphs.filter(m => !m.done); refreshRows(); if (!morphs.length) { clearInterval(morphTimer); morphTimer = 0; save(); } }
 function randomize(list) { const targets = []; const a = S.ramt;
   for (const p of list) { const d = DEF[p.type] || DEF[p.type]; for (const k in d.glob) { if (locked(p, k, 'g') || k === 'running' || k === 'trigger' || k === 'snap') continue; const cur = p.g[k] ?? d.glob[k].def; let to = cur + a * (Math.random() - cur); if (RAND_CAP[k]) to = Math.min(to, RAND_CAP[k]); targets.push([p, k, -1, d.glob[k].map === 'bool' ? (Math.random() < a * 0.5 ? 1 - Math.round(cur) : cur) : to]); }
@@ -341,17 +341,25 @@ let patchTimer = 0; function sendPatchSoon() { clearTimeout(patchTimer); patchTi
 // ---------------- output / patch panel ----------------
 const SCOPE = { span: { min: 0.001, max: 10, def: 0.5, map: 'log', u: 's' }, thr: { min: -1, max: 1, def: 0.5, map: 'lin', u: '' } };
 const scopeData = {}; let scopeTick = 0;
-const EVD = { amount: { min: 0, max: 1, def: 0.3, map: 'lin', u: '%' }, tau: { min: 10, max: 1800, def: 0.5, map: 'log', u: 's' } };
-let evolveTimer = 0, evRng = null;
-function startEvolve() { const ev = S.evolve || (S.evolve = { amount: 0.3, tau: 120, home: {} }); evRng = D.mulberry(D.hash(S.patch.seed, 'evolve')); clearInterval(evolveTimer); evolveTimer = setInterval(evolveTick, 100); status('Evolving. Locked controls stay put.'); }
+const EVD = { amount: { min: 0, max: 1, def: 0.3, map: 'lin', u: '%' }, tau: { min: 10, max: 1800, def: Math.log(12) / Math.log(180), map: 'log', u: 's' } };
+let evolveTimer = 0, evRngs = {}, evLast = 0, evTicks = 0;
+// every deliberate change (tap, morph, snapshot, randomize) becomes that control's new home, so the drift never undoes it
+function rehome(id, key, unit, n) { const ev = S.evolve; if (!ev || !ev.home || !Number.isFinite(n)) return; const o = S.patch.procs.find(q => q.id === id) || S.patch.mods.find(q => q.id === id); if (!o) return;
+  ev.home[id + '|' + key + '|' + (unit >= 0 ? (o.units && o.units[unit] ? (o.units[unit].uid ?? unit) : unit) : 'g')] = n; }
+function evRng(key) { return evRngs[key] || (evRngs[key] = D.mulberry(D.hash(S.patch.seed, 'evolve', key))); } // one stream per control: locking or adding one never changes another's path
+function startEvolve() { const ev = S.evolve || (S.evolve = { amount: 0.3, tau: 120, home: {} }); clearInterval(evolveTimer); evLast = performance.now(); evolveTimer = setInterval(evolveTick, 100); status('Evolving. Locked controls stay put.'); }
 function stopEvolve() { clearInterval(evolveTimer); evolveTimer = 0; save(); }
 function setHome() { const ev = S.evolve || (S.evolve = { amount: 0.3, tau: 120, home: {} }); ev.home = {}; for (const t of evolveTargets(S, locked)) ev.home[evolveKey(t)] = evolveGet(t); save(); }
-function backHome() { const ev = S.evolve; if (!ev) return; const tg = []; for (const t of evolveTargets(S, locked)) { const h = ev.home[evolveKey(t)]; if (h !== undefined && t.o.type) tg.push([t.o, t.k, t.unit, h]); } if (tg.length) startMorph(tg.filter(x => DEF[x[0].type] && !DEF[x[0].type].mod)); for (const t of evolveTargets(S, locked)) { const h = ev.home[evolveKey(t)]; if (h !== undefined && DEF[t.o.type].mod) { t.o.g[t.k] = h; sendSet(t.o.id, t.k, -1, h); } } refreshRows(); }
-function evolveTick() { const ev = S.evolve, dt = 0.1, items = []; if (!ev || bypassAll) return;
-  for (const t of evolveTargets(S, locked)) { const key = evolveKey(t); if (ev.home[key] === undefined) ev.home[key] = evolveGet(t);
-    const y = evolveStep(evolveGet(t), ev.home[key], dt, ev.tau, ev.amount * 0.2, gaussPair(evRng), EVOLVE_CAP[t.k]); if (t.unit >= 0) t.o.units[t.unit][t.k] = y; else t.o.g[t.k] = y; items.push([t.o.id, t.k, t.unit, y]); }
-  if (node && items.length) node.port.postMessage({ t: 'setMany', items }); if (++evTick % 3 === 0) refreshRows(); }
-let evTick = 0;
+function backHome() { const ev = S.evolve; if (!ev) return 0; const tg = []; let skipped = 0; const live = new Set();
+  for (const t of evolveTargets(S, locked)) { const key = evolveKey(t), h = ev.home[key]; live.add(key); if (h !== undefined) tg.push([t.o, t.k, t.unit, h]); }
+  for (const k in ev.home) if (!live.has(k)) skipped++; if (tg.length) startMorph(tg); refreshRows(); return skipped; }
+function evolveTick() { const ev = S.evolve, items = []; if (!ev || bypassAll) { evLast = performance.now(); return; }
+  const now = performance.now(), steps = Math.min(300, Math.floor((now - evLast) / 100)); if (steps < 1) return; evLast += steps * 100; if (now - evLast > 100) evLast = now; // fixed 0.1 s steps on real time: throttled timers catch up (up to 30 s), path unchanged
+  const busy = new Set(); for (const m of morphs) for (const x of m.items) busy.add(x.p.id + '|' + x.k + '|' + (x.i >= 0 ? (x.p.units[x.i] ? (x.p.units[x.i].uid ?? x.i) : x.i) : 'g')); // a morph in progress owns its controls
+  for (const t of evolveTargets(S, locked)) { const key = evolveKey(t); if (busy.has(key)) continue; let h = ev.home[key]; if (!Number.isFinite(h)) h = ev.home[key] = evolveGet(t);
+    const [lo, hi] = evolveBounds(t, h), r = evRng(key); let y = evolveGet(t); for (let j = 0; j < steps; j++) y = evolveStep(y, h, 0.1, ev.tau, ev.amount * 0.2, gaussPair(r), lo, hi);
+    if (t.unit >= 0) t.o.units[t.unit][t.k] = y; else t.o.g[t.k] = y; items.push([t.o.id, t.k, t.unit, y]); }
+  if (node && items.length) node.port.postMessage({ t: 'setMany', items }); if (++evTicks % 3 === 0) refreshRows(); }
 const OUTD = { xover: { min: 40, max: 250, def: 0.5, map: 'log', u: 'Hz' }, gain: { min: -24, max: 12, def: 2 / 3, map: 'lin', u: 'dB' }, morph: { min: 0, max: 300, def: 0.1, map: 'sq', u: 's' }, ramt: { min: 0, max: 1, def: 0.3, map: 'lin', u: '%' }, pan: { min: -1, max: 1, def: 0.5, map: 'lin', u: '' }, lev: { min: -60, max: 6, def: 60 / 66, map: 'db', u: 'dB' } };
 function renderOut() { const b = $('outBody'); b.innerHTML = ''; const o = S.patch.out;
   const sect = t => { const s = document.createElement('div'); s.className = 'sect'; s.textContent = t; b.appendChild(s); };
@@ -374,7 +382,7 @@ function renderOut() { const b = $('outBody'); b.innerHTML = ''; const o = S.pat
   if (recBlobUrl) { btn(f, 'Save or share', shareRecording); btn(f, 'Send to new Play', sendRecordingToPlay); }
   sect('Evolve (slow drift around home)'); const ev = S.evolve || (S.evolve = { amount: 0.3, tau: 120, home: {} }); f = flex();
   btn(f, evolveTimer ? 'Stop evolving' : 'Start evolving', () => { evolveTimer ? stopEvolve() : startEvolve(); renderOut(); }, !!evolveTimer);
-  btn(f, 'Set home here', () => { setHome(); status('Home set to the current sound.'); }); btn(f, 'Back to home', () => { stopEvolve(); backHome(); renderOut(); });
+  btn(f, 'Set home here', () => { setHome(); status('Home set to the current sound.'); }); btn(f, 'Back to home', () => { stopEvolve(); const sk = backHome(); renderOut(); status(sk ? `Back to home. ${sk} control${sk > 1 ? 's' : ''} no longer in the patch or now locked/bypassed stayed as they are.` : 'Back to home.'); });
   b.appendChild(makeRow('Evolve amount', EVD.amount, () => ev.amount, n => { ev.amount = n; save(); }));
   b.appendChild(makeRow('Evolve time scale', EVD.tau, () => D.unmapV(EVD.tau, ev.tau), n => { ev.tau = D.mapN(EVD.tau, n); save(); }));
   sect('Morph and randomize'); b.appendChild(makeRow('Morph time', OUTD.morph, () => D.unmapV(OUTD.morph, S.morph), n => { S.morph = D.mapN(OUTD.morph, n); save(); }));

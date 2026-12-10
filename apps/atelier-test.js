@@ -297,9 +297,33 @@ const rms = (a, s0, e0) => { let q = 0; for (let i = s0; i < e0; i++) q += a[i] 
   // E2 targets respect locks, skip booleans/ints/snap/running/trigger and Viz; caps hold
   { const st = P.FACTORY['Granular air on highs (4 lanes)'](); const locked = (o, k, sc) => k === 'window' || (k === 'delay' && sc === 'u'); const T = P.evolveTargets(st, locked);
     const bad = T.filter(t => t.k === 'window' || (t.k === 'delay' && t.unit >= 0) || ['snap', 'running', 'trigger', 'freeze', 'loop', 'all', 'hold', 'infinite', 'repeat'].includes(t.k) || t.o.type === 'viz');
-    let capOk = true; const rng = D.mulberry(3); let x = 0.84; for (let i = 0; i < 2000; i++) { x = P.evolveStep(x, 0.84, 0.1, 5, 0.3, P.gaussPair(rng), P.EVOLVE_CAP.feedback); if (x > 0.85) capOk = false; }
+    let capOk = true; const rng = D.mulberry(3); let x = 0.84; for (let i = 0; i < 2000; i++) { x = P.evolveStep(x, 0.84, 0.1, 5, 0.3, P.gaussPair(rng), 0, P.EVOLVE_CAP.feedback); if (x > 0.85) capOk = false; }
     report('Evolve targets: locks, switches, snapshot selector and Viz excluded; feedback cap holds', `${T.length} targets, ${bad.length} wrongly included, cap held ${capOk}`, bad.length === 0 && T.length > 20 && capOk); }
   // E3 deterministic: same seed, same path
   { const run1 = () => { const r = D.mulberry(D.hash(777, 'evolve')); let x = 0.3; const o = []; for (let i = 0; i < 500; i++) { x = P.evolveStep(x, 0.3, 0.1, 30, 0.1, P.gaussPair(r)); o.push(x); } return o; }; const a = run1(), b = run1();
     report('Evolve path is deterministic for a given seed', a.every((v, i) => v === b[i]) ? 'identical' : 'differs', a.every((v, i) => v === b[i])); } }
 { const failed8 = results.filter(r => !r.pass); console.log(`\nSTAGE6 ${results.length - failed8.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = failed8.length ? 1 : 0; }
+
+// ===== Stage 7: modulator state follows its destination unit =====
+{ const mk = (Dx, units, gen) => ({ lanes: 2, seed: 4242, gen, out: { guard: 0, xover: 120, limit: 0, gain: 0, pan: [], lev: [] }, procs: [{ id: 'c', type: 'comb', bypass: false, g: {}, units }], mods: [{ id: 'a', type: 'agitation', g: { freq: n('agitation', 'freq', 3) }, polyadic: true }], wires: [{ id: 'w', src: 'a', dst: 'c', key: 'pitch', unit: true, depth: 0.4 }] });
+  const U3 = [1, 2, 3].map(u => ({ uid: u, pitch: 0.5 })), U2 = [U3[0], U3[2]], x = rngArr(SR, 71);
+  const trial = (Dx) => { const a = new Dx.Engine(SR); a.setPatch(JSON.parse(JSON.stringify(mk(Dx, U3, 'G')))); const b = new Dx.Engine(SR); b.setPatch(JSON.parse(JSON.stringify(mk(Dx, U3, 'G'))));
+    run(a, x, x); run(b, x, x); b.setPatch(JSON.parse(JSON.stringify(mk(Dx, U2, 'G')))); run(a, x, x); run(b, x, x);
+    return { first: Math.abs(a.wires[0].vals[0] - b.wires[0].vals[0]), last: Math.abs(a.wires[0].vals[2] - b.wires[0].vals[1]) }; };
+  const now = trial(D), old = trial(require('/tmp/atelier-dsp.stage6.js'));
+  report('Removing a middle unit leaves the other units’ modulation untouched', `unit 1 diff ${now.first}, unit 3 diff ${now.last} (stage-6 engine: unit 3 diff ${old.last.toFixed(3)})`, now.first === 0 && now.last === 0 && old.last > 0.01);
+  const pt = mk(D, U3, 'H'), ra = render(pt, x, x), e6 = new (require('/tmp/atelier-dsp.stage6.js').Engine)(SR); e6.setPatch(JSON.parse(JSON.stringify(pt))); const rb = run(e6, x, x); let d = 0; for (let i = 0; i < x.length; i++) d = Math.max(d, Math.abs(ra.oL[i] - rb.oL[i]));
+  report('Unedited polyadic patch: identical to the stage-6 engine', 'max diff ' + d, d === 0); }
+{ const failed9 = results.filter(r => !r.pass); console.log(`\nSTAGE7 ${results.length - failed9.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = failed9.length ? 1 : 0; }
+
+// ===== Stage 7b: Evolve review fixes =====
+{ const P = require('./atelier-patches.js'); const walk = (home, sigma, lo = 0, hi = 1, N = 200000) => { const r = D.mulberry(5); let x = home, s1 = 0, mn = 1, mx = 0; for (let i = 0; i < N; i++) { x = P.evolveStep(x, home, 0.1, 5, sigma, P.gaussPair(r), lo, hi); s1 += x; mn = Math.min(mn, x); mx = Math.max(mx, x); } return { mean: s1 / N, mn, mx }; };
+  let worst = 0, txt = []; for (const h of [0, 0.02, 0.1, 0.5, 0.95, 1]) { const w = walk(h, 0.2); worst = Math.max(worst, Math.abs(w.mean - h)); txt.push(`${h}→${w.mean.toFixed(4)}`); }
+  report('Evolve stays centred on home near and at the edges (Amount 100%)', txt.join(', ') + ` (worst ${worst.toFixed(4)})`, worst < 0.005);
+  const st = P.FACTORY['Resonant halo'](); const T = P.evolveTargets(st, () => false); let badSpecial = 0, checked = 0;
+  for (const t of T) { if (!(t.d.inf || t.d.ninf || t.d.map === 'db')) continue; checked++; const h = P.evolveGet(t), [lo, hi] = P.evolveBounds(t, h), w = walk(h, 0.2, lo, hi, 20000);
+    if ((t.d.inf && w.mx >= 0.98) || ((t.d.ninf || t.d.map === 'db') && w.mn <= 0 && h > 0)) badSpecial++; }
+  report('Evolve never reaches an "infinite" or "off" special value', `${checked} special-value controls walked at Amount 100%, ${badSpecial} reached one`, badSpecial === 0 && checked > 3);
+  const fb = { o: { type: 'time' }, k: 'feedback', unit: -1, d: D.DEF.time.glob.feedback }, [lo1, hi1] = P.evolveBounds(fb, 0.95), w1 = walk(0.95, 0.2, lo1, hi1, 1000), [lo2, hi2] = P.evolveBounds(fb, 0.5), w2 = walk(0.5, 0.2, lo2, hi2);
+  report('Feedback set above the 85% cap holds still; below it, the cap holds', `home 0.95 stays ${w1.mn}–${w1.mx}; home 0.5 max ${w2.mx.toFixed(3)}`, w1.mn === 0.95 && w1.mx === 0.95 && w2.mx <= 0.85); }
+{ const f = results.filter(r => !r.pass); console.log(`\nSTAGE7b ${results.length - f.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = f.length ? 1 : 0; }
