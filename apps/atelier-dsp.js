@@ -64,6 +64,11 @@ const DEF = {
     glob: { position: P(0, 1, 0.5, 'lin', { u: '%', inst: 1 }), duration: P(0.001, 1, 1, 'log', { u: '%', inst: 1 }), rate: P(-4, 4, 0.625, 'lin', { u: '×', inst: 1 }), spread: P(0, 1, 0, 'lin', { u: '%', inst: 1 }), gain: P(-60, 12, 5 / 6, 'db', { u: 'dB', inst: 1 }),
       fade: P(0, 1, 0.1, 'lin', { u: '%' }), slant: P(0, 1, 0.5, 'lin', { u: '%' }), ease: P(0, 1, 0, 'lin', { u: '%' }), declick: P(0, 50, 0.2, 'sq', { u: 'ms' }), loop: P(0, 1, 1, 'bool'), all: P(0, 1, 0, 'bool'), mix: P(0, 1, 1, 'lin', { u: '%' }) } },
   viz: { max: 0, unit: {}, glob: {} },
+  // Iris addition: mono-safe frequency-dependent width. Mid (L+R) is never changed; only the side (L−R) is reshaped per band.
+  space: { max: 0, unit: {}, pairs: 1, glob: { lowW: P(0, 2, 0.5, 'lin', { u: '×' }), midW: P(0, 2, 0.5, 'lin', { u: '×' }), highW: P(0, 2, 0.5, 'lin', { u: '×' }),
+    lowD: P(0, 1, 0, 'lin', { u: '%' }), midD: P(0, 1, 0, 'lin', { u: '%' }), highD: P(0, 1, 0, 'lin', { u: '%' }),
+    xlo: P(80, 1000, Math.log(250 / 80) / Math.log(12.5), 'log', { u: 'Hz' }), xhi: P(1000, 12000, Math.log(4) / Math.log(12), 'log', { u: 'Hz' }),
+    motion: P(0, 1, 0, 'lin', { u: '%' }), crossfeed: P(0, 1, 0, 'lin', { u: '%' }), mix: P(0, 1, 1, 'lin', { u: '%' }) } },
   // modulators
   agitation: { mod: 1, bip: 1, glob: { amp: P(0, 1, 1, 'lin', { u: '%' }), freq: P(0, 50, 0.3, 'cube', { u: 'Hz' }), ease: P(-1, 1, 0.5, 'lin', { u: '%' }), slant: P(-1, 1, 0.5, 'lin', { u: '%' }), cyclic: P(0, 1, 0, 'lin', { u: '%' }), jitter: P(0, 1, 0, 'lin', { u: '%' }), running: P(0, 1, 1, 'bool') } },
   control: { mod: 1, bip: 1, glob: { value: P(-1, 1, 0.5, 'lin', { u: '' }), smooth: P(0, 30, 0.1, 'sq', { u: 's' }), slant: P(-1, 1, 0.5, 'lin', { u: '%' }), delay: P(0, 10, 0, 'sq', { u: 's' }), loop: P(0, 1, 0, 'lin', { u: '%' }), running: P(0, 1, 1, 'bool') } },
@@ -71,7 +76,7 @@ const DEF = {
     repeat: P(0, 16, 0, 'int', { u: '' }), chance: P(0, 1, 1, 'lin', { u: '%' }), amp: P(0, 1, 1, 'lin', { u: '%' }), hold: P(0, 1, 0, 'bool'), infinite: P(0, 1, 0, 'bool'), running: P(0, 1, 1, 'bool') } },
 };
 // every processor except Viz gets a modulatable snapshot selector (1–8); the UI performs the recall
-for (const t of ['band', 'time', 'pitch', 'comb', 'gen', 'gain', 'play']) DEF[t].glob.snap = P(1, 8, 0, 'int', { u: '', ui: 1 });
+for (const t of ['band', 'time', 'pitch', 'comb', 'gen', 'gain', 'play', 'space']) DEF[t].glob.snap = P(1, 8, 0, 'int', { u: '', ui: 1 });
 function mapN(d, n) {
   n = clamp(n, 0, 1);
   switch (d.map) {
@@ -184,7 +189,8 @@ class Time extends Proc {
   prepare() { const C = this.Cs, size = C <= 4 ? 1 << 20 : 1 << 19; this.mask = size - 1;
     while (this.L.length < C) this.L.push({ buf: new Float32Array(size), fb: 0, dc: 0, dcx: 0, dry: new Float64Array(8) }); }
   process(lanes, C) { const speed = this.g('speed'); if (speed !== 1 && Math.abs(speed - 1) > 1e-9) return this.processVar(lanes, C, speed);
-    if (this.varMode) { this.varMode = false; this.w = Math.floor(this.wpos) + 1; }
+    if (this.varMode) { this.varMode = false; this.w = Math.floor(this.wpos) + 1;
+      if (this.g('fade') > 0.05) for (const [, T] of this.us) if (T.pA !== undefined) { T.dB = Math.max(2, this.w - T.pA); T.x = 0; } } // crossfade from the grain's real position
     const U = this.units(), sr = this.eng.sr, mask = this.mask, A = this.eng.assignOf(this, false);
     const fbAmt = this.g('feedback'), rot = this.g('rotate'), bp = this.g('bandpass'), fadeMs = this.g('fade'), fadeS = Math.max(1, fadeMs * sr / 1000), useFade = fadeMs > 0.05;
     const maxD = mask - 8, q = 0.5 + bp * bp * 40, bpw = bp; // filtering amount and resonance both spread over the whole control
@@ -212,8 +218,8 @@ class Time extends Proc {
           wet[c][n] += a * gl * v; } }
       for (let c = 0; c < C; c++) { const L = this.L[c], y = wet[c][n];
         const s = softLimit(y), hp = s - L.dcx + 0.9987 * L.dc; L.dcx = s; L.dc = hp; L.fb = hp; // soft clip + 10 Hz DC blocker in feedback
-        const dry = L.dry[(this.w - 2) & 7]; L.dry[this.w & 7] = lanes[c][n]; wet[c][n] = dry; lanes[c][n] = y; } // wet[] now carries the 2-sample-aligned dry
-      this.w++; }
+        const dry = L.dry[(this.dw - 2) & 7]; L.dry[this.dw & 7] = lanes[c][n]; wet[c][n] = dry; lanes[c][n] = y; } // wet[] now carries the 2-sample-aligned dry
+      this.w++; this.dw++; }
     this.mixOut(lanes, C, wet, true); }
   // Speed != 1: the buffer transport runs at `speed` cells per sample. Input is resampled into the buffer (linear, no
   // anti-alias filter: below 1x fewer cells hold the input, so fidelity drops, as in Atelier). With Repitch/Fade = 0 the
@@ -222,8 +228,8 @@ class Time extends Proc {
   processVar(lanes, C, speed) { const U = this.units(), sr = this.eng.sr, mask = this.mask, A = this.eng.assignOf(this, false);
     const fbAmt = this.g('feedback'), rot = this.g('rotate'), bp = this.g('bandpass'), fadeMs = this.g('fade'), fadeS = Math.max(1, fadeMs * sr / 1000), useFade = fadeMs > 0.05;
     // grains fall behind the write head by (speed-1) cells per sample for up to one Fade period: keep that inside the buffer
-    const maxD = mask - 8 - 4 * BLOCK - (useFade && speed > 1 ? Math.ceil((speed - 1) * fadeS) + 4 : 0), q = 0.5 + bp * bp * 40, bpw = bp;
-    if (!this.varMode) { this.varMode = true; this.varEpoch++; this.dw = this.w; this.wpos = this.w - 1; for (let c = 0; c < C; c++) this.L[c].px = this.L[c].buf[(this.w - 1) & mask]; }
+    const maxD = mask - 8 - 4 * BLOCK - (useFade && speed > 1 ? Math.ceil(2 * (speed - 1) * fadeS) + 4 : 0), q = 0.5 + bp * bp * 40, bpw = bp;
+    if (!this.varMode) { this.varMode = true; this.varEpoch++; this.wpos = this.w - 1; for (let c = 0; c < C; c++) this.L[c].px = this.L[c].buf[(this.w - 1) & mask]; }
     let gsum = 0; const tp = this.tp || (this.tp = []); tp.length = 0;
     for (let i = 0; i < U; i++) { const T = this.ust(i, () => ({ dA: -1, dB: -1, x: 1, svf: [] }));
       const D = clamp(this.u('delay', i) * this.g('scale', i) * sr / 1000 + 2, 2, maxD);
@@ -234,7 +240,6 @@ class Time extends Proc {
       const [g0, gi] = this.rp('g' + this.ukey(i), gl);
       tp.push({ T, D, g0, gi, sp: this.g('spread', i), A: A[i] }); }
     const comp = 1 / Math.sqrt(Math.max(1, gsum)), glide = 1 - Math.exp(-1 / (0.03 * sr)), wet = this.wet; const [f0, fi] = this.rp('fb', fbAmt * comp);
-    const rd = (buf, wi, pos) => lagrange(buf, mask, wi, Math.max(1, wi - pos));
     for (let n = 0; n < BLOCK; n++) { const fb = f0 + fi * n, w0 = this.wpos, w1 = w0 + speed, k0 = Math.floor(w0) + 1, k1 = Math.floor(w1);
       for (let c = 0; c < C; c++) { const L = this.L[c]; const fbSig = (1 - rot) * L.fb + rot * this.L[(c - 1 + C) % C].fb; const x = lanes[c][n] + fb * fbSig;
         if (speed >= 1) { for (let k = k0; k <= k1; k++) { const t = (k - w0) / speed; L.buf[k & mask] = L.px + (x - L.px) * t; } }
@@ -249,7 +254,7 @@ class Time extends Proc {
           if (T.x < 1) T.x = Math.min(1, T.x + 1 / fadeS); if (T.pB > w1 - 2) T.pB = w1 - 2; if (T.pA > w1 - 2) T.pA = w1 - 2;
           const s = Math.sin(T.x * Math.PI / 2); gA = s * s; gB = 1 - gA; pA = T.pA; pB = T.pB; }
         for (let c = 0; c < C; c++) { const a = e.A[c] ? 1 : e.sp; if (a <= 0) continue; const buf = this.L[c].buf;
-          let v = gA * rd(buf, wi, pA); if (gB > 1e-6) v += gB * rd(buf, wi, pB);
+          let v = gA * lagrange(buf, mask, wi, Math.max(1, wi - pA)); if (gB > 1e-6) v += gB * lagrange(buf, mask, wi, Math.max(1, wi - pB));
           if (bp > 0) { const f = T.svf[c]; f.tick(v); v = (1 - bpw) * v + bpw * f.bp * f.k; }
           wet[c][n] += a * gl * v; } }
       for (let c = 0; c < C; c++) { const L = this.L[c], y = wet[c][n];
@@ -414,12 +419,12 @@ class Viz extends Proc {
   constructor(eng, spec) { super(eng, spec); this.rms = new Float64Array(8); this.pk = new Float64Array(8); this.clip = new Float64Array(8); this.cov = new Float64Array(64); this.ring = null; this.rw = 0; this.paused = false; }
   // oscilloscope: 10 s per lane, allocated when the scope is first opened
   scopeOn() { if (!this.ring) { this.rlen = 1 << Math.ceil(Math.log2(this.eng.sr * 10)); this.ring = []; for (let c = 0; c < this.Cs; c++) this.ring.push(new Float32Array(this.rlen)); } }
-  scope(q) { if (!this.ring) this.scopeOn(); this.paused = !!q.paused; const sr = this.eng.sr, M = this.rlen - 1, span = clamp(Math.round(q.span * sr), 32, Math.floor(sr * 10) - 1), cols = q.cols || 300, tl = clamp(q.lane | 0, 0, this.Cs - 1), ref = this.ring[tl];
+  scope(q) { if (!this.ring) this.scopeOn(); if (q.paused && this.paused && this.lastScope) return this.lastScope; this.paused = !!q.paused; const sr = this.eng.sr, M = this.rlen - 1, span = clamp(Math.round(q.span * sr), 32, Math.floor(sr * 10) - 1), cols = q.cols || 300, tl = clamp(q.lane | 0, 0, this.Cs - 1), ref = this.ring[tl];
     let end = this.rw, period = 0;
     if (q.trig === 'edge' || q.trig === 'auto') { // newest rising crossing of the threshold (or of zero) that leaves a full span before it
       const thr = q.trig === 'auto' ? 0 : (q.thr || 0); let found = -1;
-      if (q.trig === 'auto') { const N = 4096, x = []; for (let i = 0; i < N; i++) x.push(ref[(this.rw - N + i) & M]); let best = 0, bv = 0, dipped = false; const e0 = x.reduce((a, v) => a + v * v, 0) + 1e-12;
-        for (let lag = 16; lag < 2000; lag++) { let r = 0; for (let i = 0; i + lag < N; i += 2) r += x[i] * x[i + lag]; r = 2 * r / e0; if (!dipped && r < 0.2) dipped = true; if (dipped && r > bv) { bv = r; best = lag; } if (dipped && bv > 0.3 && r < bv * 0.5) break; }
+      if (q.trig === 'auto') { const N = 2048, x = this.acx || (this.acx = new Float32Array(2048)); let e0 = 1e-12; for (let i = 0; i < N; i++) { x[i] = ref[(this.rw - N + i) & M]; e0 += x[i] * x[i]; } let best = 0, bv = 0, dipped = false;
+        for (let lag = 16; lag < 1000; lag++) { let r = 0; for (let i = 0; i + lag < N; i += 4) r += x[i] * x[i + lag]; r = 4 * r / e0; if (!dipped && r < 0.2) dipped = true; if (dipped && r > bv) { bv = r; best = lag; } if (dipped && bv > 0.3 && r < bv * 0.5) break; }
         period = bv > 0.3 ? best : 0; }
       // trigger point sits at the left edge: newest rising crossing that still leaves a full span after it
       for (let back = span; back < span + sr * 0.5; back++) { const i = this.rw - back; if (ref[(i - 1) & M] < thr && ref[i & M] >= thr) { found = i; break; } }
@@ -428,13 +433,54 @@ class Viz extends Proc {
     for (let c = 0; c < this.Cs; c++) { if (q.mask !== undefined && !((q.mask >> c) & 1)) { out.lanes.push(null); continue; } const r = this.ring[c];
       if (span <= cols * 2) { const a = new Float32Array(span); for (let i = 0; i < span; i++) a[i] = r[(start + i) & M]; out.lanes.push({ raw: a }); }
       else { const mn = new Float32Array(cols), mx = new Float32Array(cols); for (let k = 0; k < cols; k++) { let lo = Infinity, hi = -Infinity; const i0 = start + Math.floor(k * span / cols), i1 = start + Math.floor((k + 1) * span / cols); for (let i = i0; i < i1; i++) { const v = r[i & M]; if (v < lo) lo = v; if (v > hi) hi = v; } mn[k] = lo; mx[k] = hi; } out.lanes.push({ mn, mx }); } }
-    return out; }
+    this.lastScope = out; return out; }
   process(lanes, C) { const a = 1 - Math.exp(-BLOCK / (0.3 * this.eng.sr));
     if (this.ring && !this.paused) { const M = this.rlen - 1; for (let n = 0; n < BLOCK; n++) { for (let c = 0; c < C; c++) this.ring[c][(this.rw + n) & M] = lanes[c][n]; } this.rw += BLOCK; }
     for (let c = 0; c < C; c++) { let s = 0, p = 0; const x = lanes[c]; for (let n = 0; n < BLOCK; n++) { const v = x[n]; s += v * v; const q = Math.abs(v); if (q > p) p = q; } this.rms[c] += a * (s / BLOCK - this.rms[c]); this.pk[c] = Math.max(p, this.pk[c] * 0.97); this.clip[c] = p > 1 ? 750 : Math.max(0, this.clip[c] - 1); }
     for (let c = 0; c < C; c++) for (let d = c; d < C; d++) { let s = 0; const x = lanes[c], y = lanes[d]; for (let n = 0; n < BLOCK; n += 2) s += x[n] * y[n]; this.cov[c * 8 + d] += a * (s * 2 / BLOCK - this.cov[c * 8 + d]); } }
   report() { const C = this.Cs, rho = []; for (let c = 0; c < C; c++) { rho.push([]); for (let d = 0; d < C; d++) { const i = Math.min(c, d) * 8 + Math.max(c, d), den = Math.sqrt(this.cov[c * 9] * this.cov[d * 9]); rho[c].push(den > 1e-12 ? this.cov[i] / den : 0); } }
     return { lanes: this.sel, rms: Array.from(this.rms.slice(0, C), v => Math.sqrt(v)), pk: Array.from(this.pk.slice(0, C)), clip: Array.from(this.clip.slice(0, C), v => v > 0 ? 1 : 0), rho }; }
+}
+
+// ===== SPACE: mono-safe, frequency-dependent width and decorrelation per L/R lane pair =====
+// M = (L+R)/2 is only delayed, never changed, so L+R is an exact delayed copy for any setting (crossfeed aside).
+// The side is reshaped per band with zero-phase FFT masks that sum exactly to 1 (no phase rotation, so a panned source never flips):
+// S' = S + IFFT( W·FFT(S) + Dw·FFT(D(M)) ),  W = Σ_b (w_b − 1)·mask_b,  Dw = Σ_b d_b·mask_b.
+// D is a seeded cascade of Schroeder allpasses (flat magnitude, scrambled phase; Kendall 1995). Latency N − 1 = 2047 samples.
+class Space extends Proc {
+  constructor(eng, spec) { super(eng, spec); const N = 2048; this.N = N; this.H = 512; this.latency = N - 1; this.fft = new FFT(N); this.P = []; this.t = 0; this.blk = 0;
+    this.win = new Float64Array(N); for (let i = 0; i < N; i++) this.win[i] = Math.sqrt(0.5 - 0.5 * Math.cos(TAU * i / N)); this.norm = 2 * this.H / N;
+    this.re = new Float64Array(N); this.im = new Float64Array(N); this.W = new Float64Array(N / 2 + 1); this.Dw = new Float64Array(N / 2 + 1);
+    this.lf = new Float64Array(N / 2 + 1); for (let k = 0; k <= N / 2; k++) this.lf[k] = Math.log2(Math.max(k, 0.5) * eng.sr / N); }
+  prepare() { const C = this.Cs, sr = this.eng.sr, N = this.N, H = this.H;
+    for (let k = 0; k * 2 + 1 < C; k++) { if (this.P[k]) continue; const r = mulberry(hash(this.eng.seed, this.id, k, 'space')), ap = [];
+      for (const ms of [1.7, 2.9, 4.3, 5.9, 7.1]) { const d = Math.round(ms * (1 + 0.25 * (r() - 0.5)) * sr / 1000); ap.push({ d, buf: new Float32Array(1024), w: 0, g0: (r() < 0.5 ? -1 : 1) * (0.45 + 0.2 * r()), g: 0, f: 0.08 + 0.32 * r(), ph: r() * TAU }); }
+      this.P.push({ ap, inS: new Float64Array(N), inD: new Float64Array(N), acc: new Float64Array(N), outQ: new Float64Array(H), dM: new Float64Array(4096), dS: new Float64Array(4096), dw: 0, pos: 0, cnt: (H - (k % (H / BLOCK)) * BLOCK) % H, xf: { l: 0, r: 0, bl: new Float32Array(64), br: new Float32Array(64), w: 0 } }); } }
+  masks() { if (this.maskAt === this.blk) return; this.maskAt = this.blk; const N = this.N, t = 1 / 3; // 1/3-octave raised-cosine crossovers, complementary
+    const w = [this.g('lowW'), this.g('midW'), this.g('highW')], d = [this.g('lowD'), this.g('midD'), this.g('highD')], lo = Math.log2(this.g('xlo')), hi = Math.max(Math.log2(this.g('xhi')), lo + t);
+    const rc = x => x <= -t / 2 ? 1 : x >= t / 2 ? 0 : 0.5 + 0.5 * Math.cos(Math.PI * (x + t / 2) / t); // 1 below the edge, 0 above
+    for (let k = 0; k <= N / 2; k++) { const f = this.lf[k], ml = rc(f - lo), mh = 1 - rc(f - hi), mm = Math.max(0, 1 - ml - mh); this.W[k] = (w[0] - 1) * ml + (w[1] - 1) * mm + (w[2] - 1) * mh; this.Dw[k] = d[0] * ml + d[1] * mm + d[2] * mh; } }
+  frame(Pk) { const N = this.N, re = this.re, im = this.im, win = this.win, W = this.W, Dw = this.Dw;
+    for (let n = 0; n < N; n++) { const i = (Pk.pos + n) & (N - 1); re[n] = Pk.inS[i] * win[n]; im[n] = Pk.inD[i] * win[n]; }
+    this.fft.run(re, im, false);
+    for (let k = 0; k <= N / 2; k++) { const kk = (N - k) & (N - 1), xr = re[k], xi = im[k], yr = re[kk], yi = im[kk];
+      const ar = (xr + yr) / 2, ai = (xi - yi) / 2, br = (xi + yi) / 2, bi = -(xr - yr) / 2; // A = FFT(S), B = FFT(D(M))
+      const Yr = W[k] * ar + Dw[k] * br, Yi = W[k] * ai + Dw[k] * bi; re[k] = Yr; im[k] = Yi; if (kk !== k) { re[kk] = Yr; im[kk] = -Yi; } }
+    this.fft.run(re, im, true);
+    const acc = Pk.acc; for (let n = 0; n < N; n++) acc[n] += re[n] * win[n] * this.norm; for (let n = 0; n < this.H; n++) Pk.outQ[n] = acc[n]; acc.copyWithin(0, this.H); acc.fill(0, N - this.H); }
+  process(lanes, C) { const sr = this.eng.sr, N = this.N, Lt = this.latency, mot = this.g('motion'), [x0, xi] = this.rp('xf', this.g('crossfeed')), [m0, mi] = this.rp('mix', this.g('mix'));
+    const xfA = Math.exp(-TAU * 700 / sr), xfD = Math.round(0.3e-3 * sr); this.blk++;
+    for (let k = 0; k * 2 + 1 < C; k++) { const Pk = this.P[k], L = lanes[2 * k], R = lanes[2 * k + 1];
+      for (const a of Pk.ap) a.g = clamp(a.g0 + mot * 0.5 * Math.sin(a.ph + TAU * a.f * this.t / sr), -0.9, 0.9); // |g| < 1 keeps every allpass stable
+      for (let n = 0; n < BLOCK; n++) { const l = L[n], r = R[n], M = 0.5 * (l + r), Sd = 0.5 * (l - r);
+        let v = M; for (const a of Pk.ap) { const xd = a.buf[(a.w - a.d) & 1023], y = -a.g * v + xd; a.buf[a.w & 1023] = v + a.g * y; a.w++; v = y; }
+        Pk.inS[Pk.pos] = Sd; Pk.inD[Pk.pos] = v; Pk.pos = (Pk.pos + 1) & (N - 1);
+        if (++Pk.cnt >= this.H) { Pk.cnt = 0; this.masks(); this.frame(Pk); }
+        Pk.dM[Pk.dw] = M; Pk.dS[Pk.dw] = Sd; const Md = Pk.dM[(Pk.dw - Lt + 4096) & 4095], Sdd = Pk.dS[(Pk.dw - Lt + 4096) & 4095]; Pk.dw = (Pk.dw + 1) & 4095;
+        const S2 = Sdd + Pk.outQ[Pk.cnt]; let lo2 = Md + S2, ro2 = Md - S2; const c = x0 + xi * n;
+        if (c > 0) { const X = Pk.xf; X.l = (1 - xfA) * lo2 + xfA * X.l; X.r = (1 - xfA) * ro2 + xfA * X.r; X.bl[X.w & 63] = X.l; X.br[X.w & 63] = X.r; const dl = X.bl[(X.w - xfD) & 63], dr = X.br[(X.w - xfD) & 63]; X.w++; const nrm = 1 / (1 + 0.5 * c); lo2 = (lo2 + 0.5 * c * dr) * nrm; ro2 = (ro2 + 0.5 * c * dl) * nrm; }
+        const m = m0 + mi * n, ld = Md + Sdd, rd = Md - Sdd; L[n] = (1 - m) * ld + m * lo2; R[n] = (1 - m) * rd + m * ro2; } }
+    this.t += BLOCK; }
 }
 
 // ---------- modulators ----------
@@ -477,7 +523,7 @@ class ModState {
 }
 
 // ---------- engine ----------
-const PROC = { band: Band, time: Time, pitch: Pitch, comb: Comb, gen: Gen, gain: Gain, play: Play, viz: Viz };
+const PROC = { band: Band, time: Time, pitch: Pitch, comb: Comb, gen: Gen, gain: Gain, play: Play, viz: Viz, space: Space };
 const BASSN = 1 << 16; // 1.36 s at 48 kHz: room for the latency of 32 Band modules
 class Engine {
   constructor(sr) { this.sr = sr; this.C = 2; this.seed = 1; this.procs = []; this.mods = []; this.wires = []; this.byId = {}; this.mstate = {}; this.modOut = {}; this.lanes = []; for (let c = 0; c < 8; c++) this.lanes.push(new Float64Array(BLOCK));

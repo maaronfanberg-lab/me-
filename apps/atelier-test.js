@@ -9,8 +9,8 @@ function patch(over) { return Object.assign({ lanes: 2, seed: 12345, out: { guar
 function render(pt, inL, inR) { const e = new D.Engine(SR); e.setPatch(JSON.parse(JSON.stringify(pt))); const N = inL.length, oL = new Float32Array(N), oR = new Float32Array(N);
   const bl = new Float32Array(B), br = new Float32Array(B), ol = new Float32Array(B), or = new Float32Array(B);
   for (let i = 0; i + B <= N; i += B) { bl.set(inL.subarray(i, i + B)); br.set(inR.subarray(i, i + B)); e.process(bl, br, ol, or); oL.set(ol, i); oR.set(or, i); } return { oL, oR, e }; }
-function rngArr(N, seed) { const r = D.mulberry(seed), a = new Float32Array(N); for (let i = 0; i < N; i++) a[i] = (r() * 2 - 1) * 0.5; return a; }
-function sine(N, f, a = 0.5) { const x = new Float32Array(N); for (let i = 0; i < N; i++) x[i] = a * Math.sin(2 * Math.PI * f * i / SR); return x; }
+function rngArr(N, seed) { N -= N % B; const r = D.mulberry(seed), a = new Float32Array(N); for (let i = 0; i < N; i++) a[i] = (r() * 2 - 1) * 0.5; return a; }
+function sine(N, f, a = 0.5) { N -= N % B; const x = new Float32Array(N); for (let i = 0; i < N; i++) x[i] = a * Math.sin(2 * Math.PI * f * i / SR); return x; }
 function fitPhase(x, f, from, to) { let s = 0, c = 0; for (let i = from; i < to; i++) { s += x[i] * Math.sin(2 * Math.PI * f * i / SR); c += x[i] * Math.cos(2 * Math.PI * f * i / SR); } return { amp: 2 * Math.hypot(s, c) / (to - from), ph: Math.atan2(c, s) }; }
 function domFreq(x, from, len, fLo = 1, fHi = SR / 2) { // zero-padded DFT peak with parabolic interpolation
   const N = 1 << Math.ceil(Math.log2(len * 4)), fft = new D.FFT(N), re = new Float64Array(N), im = new Float64Array(N);
@@ -228,3 +228,51 @@ const silence = n => new Float32Array(n);
   // after the input stops, everything decays; with wraparound the old 200 Hz tone would keep returning
   const tail = peakOf(r.oL, SR * 13, SR * 14); report('Speed 4×, 1 s grains, 10 s delay: no wraparound replay, finite', 'last-second peak ' + tail.toExponential(2) + ', finite ' + r.oL.every(isFinite), r.oL.every(isFinite) && tail < 0.05); }
 { const failed5 = results.filter(r => !r.pass); console.log(`\nSTAGE3b ${results.length - failed5.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = failed5.length ? 1 : 0; }
+
+// ===== Stage 4: Space =====
+{ const sp = g => ({ id: 's', type: 'space', bypass: false, g, units: [] });
+  // Q1 defaults are an exact passthrough
+  { const x = rngArr(SR, 31), y = rngArr(SR, 32), r = render(patch({ procs: [sp({})] }), x, y); let d = 0; for (let i = 2047; i < x.length; i++) d = Math.max(d, Math.abs(r.oL[i] - x[i - 2047]), Math.abs(r.oR[i] - y[i - 2047])); report('Space at defaults is an exact delayed copy (2047 samples)', 'max diff ' + d.toExponential(2), d < 1e-6); }
+  // Q2 mono sum unchanged for random settings (crossfeed off)
+  { const R = D.mulberry(41); let worst = 0; for (let t = 0; t < 12; t++) { const g = {}; for (const k of ['lowW', 'midW', 'highW', 'lowD', 'midD', 'highD', 'xlo', 'xhi', 'motion']) g[k] = R(); const x = rngArr(SR / 2, 50 + t), y = rngArr(SR / 2, 70 + t);
+      const r = render(patch({ lanes: [2, 4, 8][t % 3], procs: [sp(g)] }), x, y); for (let i = 2047; i < x.length; i++) worst = Math.max(worst, Math.abs((r.oL[i] + r.oR[i]) - (x[i - 2047] + y[i - 2047]))); }
+    report('Space keeps the mono sum (L+R) exact (delayed), 12 random settings', 'max error ' + worst.toExponential(2), worst < 1e-5); }
+  // Q3 high-band width 0 removes highs' side; low band untouched
+  { const x = rngArr(SR * 2, 61), y = rngArr(SR * 2, 62), r = render(patch({ procs: [sp({ highW: 0 })] }), x, y);
+    const side = (a, b) => { const s = new Float32Array(a.length); for (let i = 0; i < a.length; i++) s[i] = (a[i] - b[i]) / 2; return s; }, si = side(x, y), so = side(r.oL, r.oR);
+    const bandE = (s, f0, f1, off = 0) => { const N = 16384, fft = new D.FFT(N), re = new Float64Array(N), im = new Float64Array(N); for (let i = 0; i < N; i++) re[i] = s[SR / 2 + off + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); fft.run(re, im, false); let e = 0; for (let k = Math.round(f0 * N / SR); k < Math.round(f1 * N / SR); k++) e += re[k] ** 2 + im[k] ** 2; return 10 * Math.log10(e); };
+    const hiDrop = bandE(si, 10000, 18000) - bandE(so, 10000, 18000, 2047), loChange = bandE(so, 40, 150, 2047) - bandE(si, 40, 150); // output is 2047 samples late
+    report('Space high width 0: highs go mono, lows untouched', `side 10–18 kHz −${hiDrop.toFixed(1)} dB, side 40–150 Hz change ${loChange.toFixed(2)} dB`, hiDrop > 25 && Math.abs(loChange) < 0.3); }
+  // Q4 diffuse decorrelates only its band: mono input, high diffuse 100%
+  { const x = rngArr(SR * 2, 63), r = render(patch({ procs: [sp({ highD: 1, highW: 0.5 })] }), x, x);
+    const corrBand = (a, b, f0, f1) => { const N = 8192, fft = new D.FFT(N); let sab = 0, saa = 0, sbb = 0; for (let s0 = SR / 2; s0 + N <= a.length; s0 += N) { const ar = new Float64Array(N), ai = new Float64Array(N), br = new Float64Array(N), bi = new Float64Array(N); for (let i = 0; i < N; i++) { const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N); ar[i] = a[s0 + i] * w; br[i] = b[s0 + i] * w; } fft.run(ar, ai, false); fft.run(br, bi, false);
+        for (let k = Math.round(f0 * N / SR); k < Math.round(f1 * N / SR); k++) { sab += ar[k] * br[k] + ai[k] * bi[k]; saa += ar[k] ** 2 + ai[k] ** 2; sbb += br[k] ** 2 + bi[k] ** 2; } } return sab / Math.sqrt(saa * sbb); };
+    const hi = corrBand(r.oL, r.oR, 6000, 16000), low = corrBand(r.oL, r.oR, 50, 200);
+    report('Space high diffuse: highs decorrelate, lows stay correlated', `L/R correlation highs ${hi.toFixed(2)}, lows ${low.toFixed(3)}`, hi < 0.5 && low > 0.99); }
+  // Q5 motion + crossfeed finite, bounded
+  { const x = rngArr(SR * 3, 64), y = rngArr(SR * 3, 65), r = render(patch({ lanes: 4, procs: [sp({ midD: 1, highD: 1, motion: 1, crossfeed: 1, highW: 1, midW: 1 })] }), x, y); const pk = Math.max(peakOf(r.oL), peakOf(r.oR));
+    report('Space with full motion and crossfeed stays finite and bounded', 'peak ' + pk.toFixed(3) + ' (input peak 0.5)', r.oL.every(isFinite) && pk < 1.5); } }
+// R-S3 review regressions: leaving Speed with Fade on is click-free; dry path exact across switches; no grain wrap at 4x/1 s/10 s×4
+{ const x = sine(SR * 3, 100); let worstJoin = 0, natural = 0, dryErr = 0;
+  for (const sp of [2, 0.5, 1.37, 0.73]) { const t = { id: 't', type: 'time', bypass: false, g: { mix: 1, fade: n('time', 'fade', 50) }, units: [{ uid: 1, delay: n('time', 'delay', 120, 1), gain: n('time', 'gain', 0, 1) }] };
+    const e = eng(patch({ gen: 'q', procs: [t] })); const seg = 128 * 150; let prev = null;
+    for (let k = 0; k < 4; k++) { t.g.speed = n('time', 'speed', k & 1 ? sp : 1); e.setPatch(JSON.parse(JSON.stringify(patch({ gen: 'q', procs: [t] })))); const r = run(e, x.subarray(k * seg, (k + 1) * seg), x.subarray(k * seg, (k + 1) * seg));
+      if (prev !== null) worstJoin = Math.max(worstJoin, Math.abs(r.oL[0] - prev)); for (let i = 1; i < r.oL.length; i++) natural = Math.max(natural, Math.abs(r.oL[i] - r.oL[i - 1])); prev = r.oL[r.oL.length - 1]; }
+    const t2 = { id: 't', type: 'time', bypass: false, g: { mix: 0, fade: 0 }, units: [{ uid: 1, delay: 0.5, gain: 0.8 }] }, e2 = eng(patch({ gen: 'z', procs: [t2] })), y = rngArr(seg * 4, 77); let pos = 0;
+    for (let k = 0; k < 4; k++) { t2.g.speed = n('time', 'speed', k & 1 ? sp : 1); e2.setPatch(JSON.parse(JSON.stringify(patch({ gen: 'z', procs: [t2] })))); const r = run(e2, y.subarray(pos, pos + seg), y.subarray(pos, pos + seg)); for (let i = 0; i < seg; i++) { const want = pos + i - 2 >= 0 ? y[pos + i - 2] : 0; dryErr = Math.max(dryErr, Math.abs(r.oL[i] - want)); } pos += seg; } }
+  report('Leaving Speed with Fade on is click-free', 'worst join ' + worstJoin.toFixed(4) + ' vs in-signal max ' + natural.toFixed(4), worstJoin <= natural * 1.5);
+  report('Dry path exact across Speed switches (Mix 0)', 'max error ' + dryErr.toExponential(2), dryErr < 1e-6); }
+const lagCheck = (D) => { const SR = 48000, B = 128, n = (k, v, u) => D.unmapV(u ? D.DEF.time.unit[k] : D.DEF.time.glob[k], v); let worst = 0, size = 0;
+  for (const [sp, fade, lanes] of [[4, 1000, 2], [4, 1000, 8], [2, 500, 2]]) { const t = { id: 't', type: 'time', bypass: false, g: { mix: 1, fade: n('fade', fade), speed: n('speed', sp), scale: 1 }, units: [{ uid: 1, delay: 1, gain: n('gain', 0, 1) }], flags: {} };
+    const e = new D.Engine(SR); e.setPatch({ lanes, seed: 1, gen: 'a', out: { guard: 0, xover: 120, limit: 0, gain: 0, pan: [], lev: [] }, procs: [t], mods: [], wires: [] }); const p = e.procs[0]; size = p.mask + 1;
+    const bl = new Float32Array(B), ol = new Float32Array(B), or = new Float32Array(B);
+    for (let b = 0; b < Math.round(SR * 6 / B); b++) { e.process(bl, bl, ol, or); for (const [, T] of p.us) { if (T.pA === undefined) continue; const lagA = p.wpos - T.pA, lagB = T.x < 1 ? p.wpos - T.pB : 0; worst = Math.max(worst, lagA / size, lagB / size); } } }
+  return worst; };
+
+{ const w = lagCheck(D); report('Speed grains never lag past the buffer (4×/1 s and 2×/500 ms, 2 and 8 lanes)', 'worst lag ' + (w * 100).toFixed(2) + '% of buffer (pre-fix engine: 127%)', w < 0.9999); }
+// Q6 a hard-left source stays left at every frequency (no flip at crossovers) with widths above 1 and diffuse on
+{ const x = rngArr(SR * 2, 66), z = silence(x.length), r = render(patch({ procs: [{ id: 's', type: 'space', bypass: false, g: { lowW: 0.75, midW: 0.75, highW: 0.75, midD: 0.3 }, units: [] }] }), x, z);
+  const N = 16384, fft = new D.FFT(N), spec = a => { const re = new Float64Array(N), im = new Float64Array(N); for (let i = 0; i < N; i++) re[i] = a[SR / 2 + 2047 + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); fft.run(re, im, false); return k => re[k] ** 2 + im[k] ** 2; };
+  const SL = spec(r.oL), SRr = spec(r.oR); let worst = -99; for (let b = 0; b < 26; b++) { const f0 = 40 * Math.pow(2, b / 3), f1 = f0 * Math.pow(2, 1 / 3); let el = 0, er = 0; for (let k = Math.round(f0 * N / SR); k < Math.round(f1 * N / SR); k++) { el += SL(k); er += SRr(k); } worst = Math.max(worst, 10 * Math.log10(er / el)); }
+  report('Space: hard-left source stays left in every 1/3-octave band', 'right channel at most ' + worst.toFixed(1) + ' dB relative to left', worst < -3); }
+{ const failed6 = results.filter(r => !r.pass); console.log(`\nSTAGE4 ${results.length - failed6.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = failed6.length ? 1 : 0; }

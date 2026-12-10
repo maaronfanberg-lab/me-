@@ -67,5 +67,10 @@ Limit: Chrome CPU throttling does not slow the audio thread, so phone CPU still 
 - Re-run: 62/62 engine checks; audit 0 flags; browser: 127/127 controls reach the engine, 301 wires, scroll-safe, no page errors.
 - Independent review of stage 3 could not run (usage limit reached mid-review); queued for the next session.
 
+## Stage 3 review fixes and Stage 4 (Space), same day
+Independent review of stage 3: 4 major, 6 minor, all fixed with regression checks — UI recall to a snapshot with fewer units stopped the drawing loop (now re-renders; rows guard missing units); leaving Speed with Fade on clicked (now crossfades from the grain's real position; join 0.0065 vs 0.0131 in-signal); outgoing grains could lag 127 % of the buffer (reserve doubled; now ≤ 99.95 %, check fails on the old engine); dry path misaligned 2 samples after Speed (one shared counter; error 0); saved lastSnap could auto-recall on reload; scope work uncounted on the audio thread (cheaper autocorrelation, cached while paused, counted in the load meter, 7.5 Hz requests); trigger-lane label on lane subsets; per-block closure/array allocations; Play record button state; recorder memory (WAV built straight from chunks).
+Space (Iris addition, research basis: Kendall 1995 decorrelation; mid/side): M is only delayed, so L+R is exact for any setting (error 8.9e-8); side reshaped per band with zero-phase FFT masks that sum to 1 (a first IIR-crossover version was rejected: its phase flips the side 180° at the crossover, which would throw a hard-left source right). Results: defaults = exact 2047-sample delay; high width 0 removes 10–18 kHz side by 143 dB with lows unchanged (0.00 dB); high diffuse takes highs' L/R correlation to 0.00 while lows stay 1.000; a hard-left source stays ≥ 12 dB left in every 1/3-octave band; 11/11 controls audible (sweep now also judges the stereo image via the side signal, since a spatial control can reshape the image while barely changing the full mix).
+Totals: 71/71 engine checks, audit 0 flags, browser 139/139 controls, 337 wires, scroll-safe, no page errors.
+
 ## Post-change result
 Pending the owner's listening test on iPhone through Audius.

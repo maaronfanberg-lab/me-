@@ -82,16 +82,16 @@ canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border
 
   <div class="card" id="outCard"><div class="hd"><span class="name">Output and patch</span></div><div class="bd" id="outBody"></div></div>
 </main>
-<script src="atelier-dsp.js?v=4"></script>
-<script src="atelier-patches.js?v=3"></script>
+<script src="atelier-dsp.js?v=6"></script>
+<script src="atelier-patches.js?v=4"></script>
 <script>
 'use strict';
 // D and DEF come from atelier-patches.js
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const NAMES = { band: 'Band', time: 'Time', pitch: 'Pitch', comb: 'Comb', gen: 'Gen', gain: 'Gain', play: 'Play', viz: 'Viz', agitation: 'Agitation', control: 'Control', peak: 'Peak' };
+const NAMES = { space: 'Space', band: 'Band', time: 'Time', pitch: 'Pitch', comb: 'Comb', gen: 'Gen', gain: 'Gain', play: 'Play', viz: 'Viz', agitation: 'Agitation', control: 'Control', peak: 'Peak' };
 const AXES = { band: ['pitch', 'gain', 'width'], time: ['delay', 'gain', 'cutoff'], pitch: ['delay', 'pitch', 'gain'], comb: ['pitch', 'decay', 'gain'], gen: ['pitch', 'gain'], play: ['start', 'pitch', 'gain'] };
- const LABEL = { snap: 'Snapshot', speed: 'Speed', sineG: 'Sine gain', sineT: 'Sine PM', triG: 'Tri gain', triT: 'Saw→tri', rectG: 'Rect gain', rectT: 'Pulse width', noiseG: 'Noise gain', noiseT: 'Noise LP→BP', dscale: 'Decay scale', all: 'All play (invert)', amp: 'Amplitude', freq: 'Frequency' };
+ const LABEL = { snap: 'Snapshot', speed: 'Speed', lowW: 'Low width', midW: 'Mid width', highW: 'High width', lowD: 'Low diffuse', midD: 'Mid diffuse', highD: 'High diffuse', xlo: 'Low/mid split', xhi: 'Mid/high split', crossfeed: 'Headphone crossfeed', sineG: 'Sine gain', sineT: 'Sine PM', triG: 'Tri gain', triT: 'Saw→tri', rectG: 'Rect gain', rectT: 'Pulse width', noiseG: 'Noise gain', noiseT: 'Noise LP→BP', dscale: 'Decay scale', all: 'All play (invert)', amp: 'Amplitude', freq: 'Frequency' };
 const RAND_CAP = { feedback: 0.85 };
 const API = 'https://api.audius.co/v1', APP = 'AtelierIris';
 
@@ -105,7 +105,7 @@ function adopt(ns) { if (!ns || !ns.patch || !Array.isArray(ns.patch.procs) || !
   if (!(ns.morph >= 0)) ns.morph = d.morph; if (!(ns.ramt >= 0)) ns.ramt = d.ramt; if (!ns.nid) ns.nid = 1000; if (!ns.uid) ns.uid = 1;
   ns.patch.out = Object.assign(d.patch.out, ns.patch.out || {}); if (![2, 4, 8].includes(ns.patch.lanes)) ns.patch.lanes = 2; if (!(ns.patch.seed >= 0)) ns.patch.seed = d.patch.seed;
   ns.patch.procs = ns.patch.procs.filter(p => p && DEF[p.type] && !DEF[p.type].mod); ns.patch.mods = ns.patch.mods.filter(m => m && DEF[m.type] && DEF[m.type].mod);
-  for (const p of ns.patch.procs) { p.g = p.g || {}; p.units = Array.isArray(p.units) ? p.units : []; p.flags = p.flags || { pairs: 1 }; if (p.lanes === undefined) p.lanes = 255; for (const u of p.units) if (u.uid === undefined) u.uid = ns.uid++; }
+  for (const p of ns.patch.procs) { delete p.lastSnap; p.g = p.g || {}; p.units = Array.isArray(p.units) ? p.units : []; p.flags = p.flags || { pairs: 1 }; if (p.lanes === undefined) p.lanes = 255; for (const u of p.units) if (u.uid === undefined) u.uid = ns.uid++; }
   for (const m of ns.patch.mods) m.g = m.g || {};
   const ids = new Set([...ns.patch.procs, ...ns.patch.mods].map(x => x.id)); ns.patch.wires = ns.patch.wires.filter(w => w && ids.has(w.src) && ids.has(w.dst));
   ns.patch.gen = newGen(); S = ns; sendPatch(); render(); }
@@ -121,7 +121,7 @@ async function ensureAudio() {
   if (ctx) { await ctx.resume(); return true; }
   try {
     ctx = new AudioContext({ latencyHint: 'playback' });
-    await ctx.audioWorklet.addModule('atelier-dsp.js?v=4'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=4');
+    await ctx.audioWorklet.addModule('atelier-dsp.js?v=6'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=6');
     node = new AudioWorkletNode(ctx, 'atelier-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
     inGain = ctx.createGain(); inGain.connect(node);
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.75;
@@ -194,7 +194,7 @@ function makeRow(label, d, getN, setN, opts = {}) {
 const rows = {}; // id -> array of rows (for refresh)
 function render() { renderRack(); renderMods(); renderOut(); }
 function addBar() {
-  const a = $('addProc'); a.innerHTML = ''; ['band', 'time', 'pitch', 'comb', 'gen', 'gain', 'play', 'viz'].forEach(t => { const b = document.createElement('button'); b.className = 'small'; b.textContent = '+ ' + NAMES[t];
+  const a = $('addProc'); a.innerHTML = ''; ['band', 'time', 'pitch', 'comb', 'gen', 'gain', 'play', 'space', 'viz'].forEach(t => { const b = document.createElement('button'); b.className = 'small'; b.textContent = '+ ' + NAMES[t];
     b.addEventListener('click', () => { const p = newProc(t, DEF[t].max ? [unitDefaults(t)] : []); S.patch.procs.push(p); sendPatch(); render(); }); a.appendChild(b); });
   const m = $('addMod'); m.innerHTML = ''; ['agitation', 'control', 'peak'].forEach(t => { const b = document.createElement('button'); b.className = 'small'; b.textContent = '+ ' + NAMES[t];
     b.addEventListener('click', () => { S.patch.mods.push(newMod(t)); sendPatch(); render(); }); m.appendChild(b); }); }
@@ -215,7 +215,8 @@ function renderRack() { const rack = $('rack'); rack.innerHTML = '';
       const oc = document.createElement('canvas'); oc.className = 'viz'; oc.dataset.scope = p.id; oc.style.height = '170px'; bd.appendChild(oc);
       const f = document.createElement('div'); f.className = 'flex'; f.style.margin = '6px 0';
       ['free', 'edge', 'auto'].forEach(t => { const b = document.createElement('button'); b.className = 'small' + (sc.trig === t ? ' on' : ''); b.textContent = { free: 'Free', edge: 'Rising edge', auto: 'Autocorrelation' }[t]; b.addEventListener('click', () => { sc.trig = t; save(); renderRack(); }); f.appendChild(b); });
-      const lb = document.createElement('button'); lb.className = 'small'; lb.textContent = 'Trigger lane ' + laneLabel(sc.lane); lb.addEventListener('click', () => { sc.lane = (sc.lane + 1) % countBits(p.lanes, S.patch.lanes); save(); renderRack(); }); f.appendChild(lb);
+      const own = []; for (let c = 0; c < S.patch.lanes; c++) if ((p.lanes >> c) & 1) own.push(c); if (!own.length) own.push(0); if (!(sc.lane < own.length)) sc.lane = 0;
+      const lb = document.createElement('button'); lb.className = 'small'; lb.textContent = 'Trigger lane ' + laneLabel(own[sc.lane]); lb.addEventListener('click', () => { sc.lane = (sc.lane + 1) % own.length; save(); renderRack(); }); f.appendChild(lb);
       const pb = document.createElement('button'); pb.className = 'small' + (sc.paused ? ' on' : ''); pb.textContent = sc.paused ? 'Paused' : 'Pause'; pb.addEventListener('click', () => { sc.paused = !sc.paused; save(); renderRack(); }); f.appendChild(pb); bd.appendChild(f);
       bd.appendChild(makeRow('Time span', SCOPE.span, () => D.unmapV(SCOPE.span, sc.span), n => { sc.span = D.mapN(SCOPE.span, n); save(); }));
       if (sc.trig === 'edge') bd.appendChild(makeRow('Threshold', SCOPE.thr, () => D.unmapV(SCOPE.thr, sc.thr), n => { sc.thr = Math.round(D.mapN(SCOPE.thr, n) * 100) / 100; save(); })); }
@@ -236,7 +237,7 @@ function renderRack() { const rack = $('rack'); rack.innerHTML = '';
       if (['band', 'gen', 'comb', 'pitch', 'play'].includes(p.type)) btn('Quantize', () => { quantize(p); sendPatch(); renderRack(); });
       if (['time', 'pitch', 'comb'].includes(p.type)) btn('Clear', () => node && node.port.postMessage({ t: 'clear', id: p.id }));
       bd.appendChild(tools);
-      if (p.units.length) { const i = Math.min(sel ?? 0, p.units.length - 1); for (const k in d.unit) { const r = makeRow(k[0].toUpperCase() + k.slice(1), d.unit[k], () => p.units[i][k] ?? d.unit[k].def, n => { p.units[i][k] = n; sendSet(p.id, k, i, n); }, { lockKey: p.id + '|' + k + '|u', modKey: p.id + '|' + k + '|1', live: { p, key: k, unit: i } }); bd.appendChild(r); rows[p.id].push(r); } }
+      if (p.units.length) { const i = Math.min(sel ?? 0, p.units.length - 1); for (const k in d.unit) { const r = makeRow(k[0].toUpperCase() + k.slice(1), d.unit[k], () => (p.units[i] ? p.units[i][k] : undefined) ?? d.unit[k].def, n => { if (!p.units[i]) return; p.units[i][k] = n; sendSet(p.id, k, i, n); }, { lockKey: p.id + '|' + k + '|u', modKey: p.id + '|' + k + '|1', live: { p, key: k, unit: i } }); bd.appendChild(r); rows[p.id].push(r); } }
     }
     if (p.type === 'play') { const f = document.createElement('div'); f.className = 'flex'; f.style.margin = '6px 0'; const rb = document.createElement('button'); rb.className = 'small'; rb.textContent = 'Record input'; rb.dataset.rec = p.id;
       rb.addEventListener('click', () => { const on = rb.textContent.startsWith('Record'); node && node.port.postMessage({ t: 'rec', id: p.id, on }); rb.textContent = on ? 'Stop recording' : 'Record input'; rb.classList.toggle('on', on); });
@@ -355,16 +356,20 @@ function renderOut() { const b = $('outBody'); b.innerHTML = ''; const o = S.pat
 // ---------------- recorder and import ----------------
 let lastRec = null;
 function onRecChunk(m) { if (!recChunks) recChunks = []; recChunks.push([m.L, m.R]); if (!m.last) return;
-  const n = recChunks.reduce((a, c) => a + c[0].length, 0), L = new Float32Array(n), R = new Float32Array(n); let o = 0; for (const [l, r] of recChunks) { L.set(l, o); R.set(r, o); o += l.length; }
-  recChunks = null; lastRec = { L, R }; recBlobUrl = URL.createObjectURL(wavBlob(L, R, ctx.sampleRate)); status('Recorded ' + (n / ctx.sampleRate).toFixed(1) + ' s.'); renderOut(); }
+  const sr = ctx.sampleRate, n = recChunks.reduce((a, c) => a + c[0].length, 0), buf = new ArrayBuffer(44 + n * 8); wavHeader(new DataView(buf), n, sr); const f = new Float32Array(buf, 44, n * 2); let o = 0;
+  while (recChunks.length) { const [l, r] = recChunks.shift(); for (let i = 0; i < l.length; i++) { f[2 * (o + i)] = l[i]; f[2 * (o + i) + 1] = r[i]; } o += l.length; } // each chunk is released as it is copied
+  recChunks = null; lastRec = { frames: n }; recBlobUrl = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })); status('Recorded ' + (n / sr).toFixed(1) + ' s.'); renderOut(); }
+function wavHeader(v, n, sr) { const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 8, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 3, true); v.setUint16(22, 2, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 8, true); v.setUint16(32, 8, true); v.setUint16(34, 32, true); w(36, 'data'); v.setUint32(40, n * 8, true); }
 function wavBlob(L, R, sr) { const n = L.length, buf = new ArrayBuffer(44 + n * 8), v = new DataView(buf); const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
   w(0, 'RIFF'); v.setUint32(4, 36 + n * 8, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 3, true); v.setUint16(22, 2, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 8, true); v.setUint16(32, 8, true); v.setUint16(34, 32, true); w(36, 'data'); v.setUint32(40, n * 8, true);
   const f = new Float32Array(buf, 44, n * 2); for (let i = 0; i < n; i++) { f[2 * i] = L[i]; f[2 * i + 1] = R[i]; } return new Blob([buf], { type: 'audio/wav' }); }
 async function shareRecording() { const name = 'atelier-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.wav'; const blob = await (await fetch(recBlobUrl)).blob(); const file = new File([blob], name, { type: 'audio/wav' });
   try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; } } catch (e) { if (e.name === 'AbortError') return; }
   const a = document.createElement('a'); a.href = recBlobUrl; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
-function sendRecordingToPlay() { if (!lastRec) return; const p = newProc('play', [Object.assign(unitDefaults('play'), { play: 1 })]); p.g.mix = 1; S.patch.procs.push(p); sendPatch(); render(); loadIntoPlay(p.id, lastRec.L, lastRec.R); }
-function loadIntoPlay(id, L, R) { const max = ctx.sampleRate * 60; const l = L.slice(0, max), r = (R || L).slice(0, max); node.port.postMessage({ t: 'load', id, L: l, R: r }, [l.buffer, r.buffer]); status('Loaded ' + (Math.min(L.length, max) / ctx.sampleRate).toFixed(1) + ' s into Play.'); }
+async function sendRecordingToPlay() { if (!lastRec || !recBlobUrl) return; const ab = await (await fetch(recBlobUrl)).arrayBuffer(), n = Math.min((ab.byteLength - 44) / 8, ctx.sampleRate * 60), f = new Float32Array(ab, 44, n * 2), L = new Float32Array(n), R = new Float32Array(n);
+  for (let i = 0; i < n; i++) { L[i] = f[2 * i]; R[i] = f[2 * i + 1]; } const p = newProc('play', [Object.assign(unitDefaults('play'), { play: 1 })]); p.g.mix = 1; S.patch.procs.push(p); sendPatch(); render(); loadIntoPlay(p.id, L, R); }
+function loadIntoPlay(id, L, R) { const rb = document.querySelector(`[data-rec="${id}"]`); if (rb) { rb.textContent = 'Record input'; rb.classList.remove('on'); } const max = ctx.sampleRate * 60; const l = L.slice(0, max), r = (R || L).slice(0, max); node.port.postMessage({ t: 'load', id, L: l, R: r }, [l.buffer, r.buffer]); status('Loaded ' + (Math.min(L.length, max) / ctx.sampleRate).toFixed(1) + ' s into Play.'); }
 async function decodeInto(id, arrayBuf) { const ab = await ctx.decodeAudioData(arrayBuf); loadIntoPlay(id, ab.getChannelData(0), ab.numberOfChannels > 1 ? ab.getChannelData(1) : null); }
 function pickFileForPlay(id) { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'audio/*'; inp.addEventListener('change', async () => { const f = inp.files[0]; if (!f) return; if (!(await ensureAudio())) return; status('Decoding ' + f.name + '…'); try { await decodeInto(id, await f.arrayBuffer()); } catch (e) { status('Could not read that file: ' + e.message, true); } }); inp.click(); }
 async function loadTrackIntoPlay(id) { if (!curTrackUrl) { status('Play an Audius track first.', true); return; } if (!(await ensureAudio())) return; status('Fetching the first minute of the track…');
@@ -376,7 +381,7 @@ function onTele(t) { tele = t; const ld = Math.round((t.load || 0) * 100); $('la
   $('outMeter').style.width = Math.min(100, t.pk / 0.891 * 100) + '%'; $('outMeter').style.background = t.pk > 0.88 ? 'var(--warn)' : 'var(--acc2)';
   if (t.snaps) for (const id in t.snaps) { const p = byId(id); if (!p) continue; const k = t.snaps[id] - 1, sn = S.snaps[id];
     if (p.lastSnap === undefined) { p.lastSnap = k; continue; } // first report after load: note it, never auto-recall
-    if (p.lastSnap !== k) { p.lastSnap = k; if (sn && sn[k] && p.cur !== k) { p.cur = k; recall(p, sn[k]); document.querySelectorAll(`[data-snaps="${id}"] button`).forEach((b, j) => b.classList.toggle('cur', j === k)); } } }
+    if (p.lastSnap !== k) { p.lastSnap = k; if (sn && sn[k] && p.cur !== k) { p.cur = k; const u0 = p.units.length; recall(p, sn[k]); if (p.units.length !== u0) { renderRack(); continue; } document.querySelectorAll(`[data-snaps="${id}"] button`).forEach((b, j) => b.classList.toggle('cur', j === k)); } } }
   const rt = $('recTime'); if (rt) rt.textContent = t.recSec >= 0 ? t.recSec.toFixed(1) + ' s' : (recBlobUrl ? 'ready' : '');
   for (const id in t.play) { const el = document.querySelector(`[data-playlen="${id}"]`); if (el) el.textContent = t.play[id].len.toFixed(1) + ' s recorded (max 60)' + (t.play[id].rec ? ' · recording' : ''); } }
 function sizeCanvas(cv) { const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1; if (cv.width !== Math.round(r.width * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); } const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); return [g, r.width, r.height]; }
@@ -406,7 +411,7 @@ function draw() {
     g.strokeStyle = '#1d2128'; [100, 1000, 10000].forEach(f => { const x = Math.log(f / 20) / Math.log(1000) * W; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); });
     g.strokeStyle = '#c9a35b'; g.beginPath(); for (let px = 0; px < W; px++) { const f = 20 * Math.pow(1000, px / W), k = Math.min(N - 1, Math.round(f / sr * 2 * N)); const y = H * (1 - (a[k] + 100) / 90); px ? g.lineTo(px, y) : g.moveTo(px, y); } g.stroke();
     if (S.patch.out.guard) { const x = Math.log(S.patch.out.xover / 20) / Math.log(1000) * W; g.strokeStyle = '#6fa3c7'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); g.setLineDash([]); } });
-  if (node && ++scopeTick % 4 === 0) document.querySelectorAll('canvas[data-scope]').forEach(cv => { const p = byId(cv.dataset.scope); if (!p || p.bypass) return; const sc = p.scope; node.port.postMessage({ t: 'scope', id: p.id, span: sc.span, cols: Math.max(60, Math.round(cv.clientWidth)), trig: sc.trig, thr: sc.thr, lane: sc.lane, paused: sc.paused }); });
+  if (node && ++scopeTick % 8 === 0) document.querySelectorAll('canvas[data-scope]').forEach(cv => { const p = byId(cv.dataset.scope); if (!p || p.bypass) return; const sc = p.scope; node.port.postMessage({ t: 'scope', id: p.id, span: sc.span, cols: Math.max(60, Math.round(cv.clientWidth)), trig: sc.trig, thr: sc.thr, lane: sc.lane, paused: sc.paused }); });
   document.querySelectorAll('canvas[data-scope]').forEach(cv => { const [g, W, H] = sizeCanvas(cv); g.clearRect(0, 0, W, H); const m = scopeData[cv.dataset.scope]; g.strokeStyle = '#1d2128'; g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.stroke();
     if (!m) { g.fillStyle = '#5c5a56'; g.fillText('waiting for audio', 10, 20); return; }
     m.lanes.forEach((l, c) => { if (!l) return; g.strokeStyle = LANEC[c % 8]; g.fillStyle = LANEC[c % 8]; g.globalAlpha = 0.85; const y = v => H / 2 - v * H * 0.45;

@@ -46,6 +46,9 @@ const FACTORY = {
     slow.g.freq = nv('agitation', 'freq', 0.1); slow.g.amp = 0.6; mid.g.freq = nv('agitation', 'freq', 1); mid.g.amp = 0.3; fast.g.freq = nv('agitation', 'freq', 10); fast.g.amp = 0.05;
     p.procs.push(g, c, newProc('viz')); p.mods.push(slow, mid, fast);
     for (const m of [slow, mid, fast]) p.wires.push({ id: nid('w'), src: m.id, dst: g.id, key: 'sineT', unit: false, depth: 0.6 }, { id: nid('w'), src: m.id, dst: g.id, key: 'gain', unit: true, depth: 0.25 }); return S; },
+  'Wide air, mono-safe (Space)': () => { S = base(2); const p = S.patch;
+    const sp = newProc('space'); sp.g.midW = nv('space', 'midW', 1.15); sp.g.highW = nv('space', 'highW', 1.35); sp.g.midD = 0.25; sp.g.highD = 0.55; sp.g.motion = 0.35;
+    p.procs.push(sp, newProc('viz')); return S; },
   'Clean start (Viz only)': () => { S = base(2); S.patch.procs.push(newProc('viz')); return S; },
 };
 

@@ -67,8 +67,9 @@ function bands(x) { const N = 16384, fft = new D.FFT(N), out = new Float64Array(
   for (let s = SR / 2; s + N <= x.length; s += N / 2) { const re = new Float64Array(N), im = new Float64Array(N); for (let i = 0; i < N; i++) re[i] = x[s + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); fft.run(re, im, false); for (let k = 0; k < N / 2; k++) acc[k] += re[k] * re[k] + im[k] * im[k]; frames++; }
   for (let b = 0; b < 28; b++) { const f0 = 25 * Math.pow(2, b / 3), f1 = f0 * Math.pow(2, 1 / 3); let e = 0; for (let k = Math.floor(f0 * N / SR); k < Math.ceil(f1 * N / SR); k++) e += acc[k]; out[b] = 10 * Math.log10(e / Math.max(1, frames) + 1e-20); } return out; }
 function distance(a, b) { const A = bands(a.oL), Bb = bands(b.oL), A2 = bands(a.oR), B2 = bands(b.oR); let s = 0, n = 0; for (let i = 0; i < 28; i++) { if (A[i] < -100 && Bb[i] < -100) continue; s += (A[i] - Bb[i]) ** 2 + (A2[i] - B2[i]) ** 2; n += 2; }
-  let d = 0, ref = 0; for (let i = SR / 2; i < a.oL.length; i++) { d += (a.oL[i] - b.oL[i]) ** 2 + (a.oR[i] - b.oR[i]) ** 2; ref += a.oL[i] ** 2 + a.oR[i] ** 2; }
-  return { spec: Math.sqrt(s / Math.max(1, n)), wave: 10 * Math.log10(d / (ref + 1e-20) + 1e-15) }; }
+  let d = 0, ref = 0, ds = 0, rs = 0; for (let i = SR / 2; i < a.oL.length; i++) { d += (a.oL[i] - b.oL[i]) ** 2 + (a.oR[i] - b.oR[i]) ** 2; ref += a.oL[i] ** 2 + a.oR[i] ** 2; const sa = a.oL[i] - a.oR[i], sb = b.oL[i] - b.oR[i]; ds += (sa - sb) ** 2; rs += sa * sa; }
+  // the stereo image is judged on the side signal (L−R): a spatial control can reshape it while barely touching the full mix
+  return { spec: Math.sqrt(s / Math.max(1, n)), wave: 10 * Math.log10(d / (ref + 1e-20) + 1e-15), side: 10 * Math.log10(ds / (rs + 1e-20) + 1e-15) }; }
 const nv = (t, k, v, unit) => D.unmapV(unit ? D.DEF[t].unit[k] : D.DEF[t].glob[k], v);
 // context per processor: a setting where every control has something to act on
 const CTX = {
@@ -78,6 +79,7 @@ const CTX = {
   comb: () => ({ lanes: 2, g: { mix: 0.5, damp: 0.3, warp: 0.2, phase: 0.2, predelay: nv('comb', 'predelay', 20) }, units: [110, 220, 330].map(f => ({ pitch: nv('comb', 'pitch', f, 1), decay: nv('comb', 'decay', 1.5, 1), gain: nv('comb', 'gain', -12, 1) })) }),
   gen: () => ({ lanes: 2, g: { mix: 1, gain: nv('gen', 'gain', 0), duck: nv('gen', 'duck', 0.4), react: nv('gen', 'react', 0.05), select: nv('gen', 'select', 4), sineG: 0.5, triG: 0.5, rectG: 0.5, noiseG: 0.5, sineT: 0.3, triT: 0.5, rectT: 0.3, noiseT: 0.5 }, units: [110, 330, 880].map(f => ({ pitch: nv('gen', 'pitch', f, 1), gain: nv('gen', 'gain', -6, 1) })) }),
   gain: () => ({ lanes: 2, g: { gain: nv('gain', 'gain', -12), muffle: 0.5, distance: 0.5 }, units: [] }),
+  space: () => ({ lanes: 2, g: { lowW: 0.2, midW: 0.55, highW: 0.9, lowD: 0, midD: 0.3, highD: 0.8, motion: 0.3, crossfeed: 0.3 }, units: [] }), // bands set differently so the split points have something to move
   play: () => ({ lanes: 2, g: { mix: 0.7, fade: 0.2, duration: nv('play', 'duration', 0.5), position: 0.5 }, units: [0, 1].map(k => ({ start: nv('play', 'start', 0.2 * k, 1), pitch: nv('play', 'pitch', k ? 7 : 0, 1), gain: nv('play', 'gain', -3, 1), play: 1 })), rec: 1 }),
 };
 function procPatch(type, ctx, edit) { const g = Object.assign({}, D.DEF[type].glob ? Object.fromEntries(Object.entries(D.DEF[type].glob).map(([k, d]) => [k, d.def])) : {}, ctx.g); const units = ctx.units.map((u, i) => Object.assign({ uid: i + 1 }, Object.fromEntries(Object.entries(D.DEF[type].unit).map(([k, d]) => [k, d.def])), u));
@@ -91,10 +93,10 @@ for (const type of Object.keys(CTX)) { const ctx0 = CTX[type](), base0 = renderC
   // 'snap' (snapshot selector) is performed by the UI, so it is verified in the browser test (scripts: stage 3 UI), not here
   const params = [...Object.keys(d.glob).filter(k => !d.glob[k].ui).map(k => ({ k, unit: false })), ...Object.keys(d.unit).map(k => ({ k, unit: true }))];
   for (const { k, unit } of params) { let best = { spec: 0, wave: -150 }, finite = true; let ctx = ctx0, base = base0; const need = NEEDS[type + '.' + k]; if (need) { ctx = CTX[type](); need(ctx); base = renderCtx(type, ctx); }
-    for (const nval of [0, 1]) { const r = renderCtx(type, ctx, p => { if (unit) p.units[0][k] = nval; else p.g[k] = nval; }); if (!r.oL.every(isFinite)) finite = false; const dd = distance(base, r); if (dd.spec > best.spec) best.spec = dd.spec; if (dd.wave > best.wave) best.wave = dd.wave; }
-    const pass = finite && (best.spec >= 0.5 || best.wave >= -30); // audible: ≥0.5 dB spectral change, or difference signal within 30 dB of the output
-    OUT.controls.push({ type, key: k, scope: unit ? 'unit' : 'global', specDb: +best.spec.toFixed(2), diffDb: +best.wave.toFixed(1), finite, pass });
-    if (!pass) log(`FLAG ${type}.${unit ? 'unit.' : ''}${k}: spectral ${best.spec.toFixed(2)} dB, difference ${best.wave.toFixed(1)} dB${finite ? '' : ', NON-FINITE'}`); }
+    best.side = -150; for (const nval of [0, 1]) { const r = renderCtx(type, ctx, p => { if (unit) p.units[0][k] = nval; else p.g[k] = nval; }); if (!r.oL.every(isFinite)) finite = false; const dd = distance(base, r); if (dd.spec > best.spec) best.spec = dd.spec; if (dd.wave > best.wave) best.wave = dd.wave; if (dd.side > best.side) best.side = dd.side; }
+    const pass = finite && (best.spec >= 0.5 || best.wave >= -30 || best.side >= -20); // audible: spectrum ≥ 0.5 dB, or mix difference within 30 dB, or stereo-image (side) difference within 20 dB // audible: ≥0.5 dB spectral change, or difference signal within 30 dB of the output
+    OUT.controls.push({ type, key: k, scope: unit ? 'unit' : 'global', specDb: +best.spec.toFixed(2), diffDb: +best.wave.toFixed(1), sideDb: +best.side.toFixed(1), finite, pass });
+    if (!pass || type === 'space') log(`${pass ? 'ok  ' : 'FLAG'} ${type}.${unit ? 'unit.' : ''}${k}: spectral ${best.spec.toFixed(2)} dB, difference ${best.wave.toFixed(1)} dB, side ${best.side.toFixed(1)} dB${finite ? '' : ', NON-FINITE'}`); }
   const rows = OUT.controls.filter(c => c.type === type); log(`${type}: ${rows.filter(c => c.pass).length}/${rows.length} controls have an audible effect`); }
 
 // ================= 3. modulator controls: each parameter changes the modulation signal =================

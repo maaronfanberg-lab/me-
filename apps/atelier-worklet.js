@@ -14,7 +14,8 @@ class AtelierProcessor extends AudioWorkletProcessor {
       else if (m.t === 'out' && eng.patch) { Object.assign(eng.out, m.out); if (m.out.xover) { eng.hpL.set(m.out.xover, sampleRate); eng.hpR.set(m.out.xover, sampleRate); eng.lpM.set(m.out.xover, sampleRate); } }
       else if (m.t === 'trig') { const o = eng.byId[m.id]; if (o && o.spec) o.spec.trig = m.down; }
       else if (m.t === 'rec') { const p = eng.byId[m.id]; if (p && p.setRec) p.setRec(m.on); }
-      else if (m.t === 'scope') { const p = eng.byId[m.id]; if (p && p.scope) { const r = p.scope(m); this.port.postMessage(r, r.lanes.flatMap(l => l ? (l.raw ? [l.raw.buffer] : [l.mn.buffer, l.mx.buffer]) : [])); } }
+      else if (m.t === 'scope') { const p = eng.byId[m.id]; if (p && p.scope) { const t0 = Date.now(), r = p.scope(m); this.busy += Date.now() - t0; // scope work counts toward the load meter
+        if (r === p.sentScope) return; p.sentScope = r; this.port.postMessage(r, r.lanes.flatMap(l => l ? (l.raw ? [l.raw.buffer] : [l.mn.buffer, l.mx.buffer]) : [])); } }
       else if (m.t === 'load') { const p = eng.byId[m.id]; if (p && p.load) p.load(m.L, m.R); }
       else if (m.t === 'recOut') { if (m.on) { this.rec = { L: new Float32Array(8192), R: new Float32Array(8192), n: 0 }; this.recFrames = 0; this.recMax = m.max || sampleRate * 180; } else { this.flushRec(true); this.rec = null; } }
       else if (m.t === 'clear') { const p = eng.byId[m.id]; if (p) { if (p.L) for (const L of p.L) if (L.buf) L.buf.fill(0); if (p.sh) for (const S of p.sh) S.bufs.forEach(b => b && b.fill(0)); if (p.st) for (const row of p.st) row.forEach(S => S && S.buf.fill(0)); } }
