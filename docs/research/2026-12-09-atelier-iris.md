@@ -236,3 +236,27 @@ Fixes found while measuring (before the review):
 - **Test fault:** the click check first used sample-step size, which a moving room legitimately raises; it now measures broadband residue.
 
 Totals: offline 109/109, audit 0 flags, soak 12/12, browser 150/150 controls with 364 wires, Room UI 3/3, stage-10 UI 7/7, stage-7 UI 6/6, robot 1,500 actions with 0 errors.
+
+## Stage 12 — Lossless sources (2026-12-12)
+
+Observed (documented): Audius streams 320 kbps at 48 kHz, and when an artist enables downloads, listeners can get the original lossless upload (help.audius.co/product/supported-files). The track object carries `is_original_available`, `is_downloadable`, `download_conditions`, `orig_filename`, and a signed `download.url` with mirrors on the same content-node `/tracks/cidstream/` route the stream uses (checked on live trending data, 2026-12-12). In a sample of five trending tracks, one was a free WAV original, one a WAV behind a follow gate, and one an "original" that was itself an MP3.
+
+Implementation:
+- **Lossless when available** (a toggle, on by default, remembered on the device). For a track with a free WAV/FLAC/AIFF original (no follow or other gate), the app fetches the track fresh (the signature is time-limited).
+- **Header check.** It reads only the first 64 KB of the original (main host, then mirrors) to confirm the format and plays it. If it can't be reached or won't play, it falls back to the 320 kbps stream on its own.
+- **Readout.** A line under the search box states the source (e.g. "Original · Lossless WAV · 24-bit · 96 kHz" or "Audius stream · MP3 320 kbps · 48 kHz"), plus the device's output rate and the 32-bit float processing. Local files get the same readout.
+- **Track list.** Tracks with a free lossless original are tagged "Lossless".
+
+Limits (documented and inferred): the browser resamples to the device's output rate (an iPhone's built-in output runs at 48 kHz; WebKit takes the rate from AVAudioSession). Bluetooth earbuds re-encode lossy; a wired USB-C DAC is needed for the lossless file to arrive intact. Lossless files are 5–10× larger to download.
+
+Measured:
+- **Header parsing.** All WAV (PCM, extensible, float, extra chunks), FLAC, AIFF and MP3 cases read correctly. Files made by ffmpeg agree with ffprobe. The first version missed the float flag in extensible WAV, found by the ffmpeg file and fixed.
+- **Higher sample rates.** All 13 factory patches at 44.1 and 96 kHz are finite, under the −1 dBFS ceiling and within 0.4 dB of input level.
+- **Browser, with Audius stood in by local files:**
+  - The lossless original plays with an accurate readout.
+  - A gated track uses the stream.
+  - An unreachable original falls back to the stream.
+  - With the toggle off, the stream is used.
+  - The test caught a load-order bug, a setting read before it was declared, that stopped the page's script; fixed.
+  - The test first assumed the player's address would show the redirected file; corrected.
+- **Totals:** offline 111/111, browser 150/150 controls, robot 1,000 actions with 0 errors. Real Audius originals can't be fetched from this workspace; the first real check is on the phone.

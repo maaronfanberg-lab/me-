@@ -70,7 +70,7 @@ canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border
   <div class="card" id="srcCard"><div class="hd"><span class="name">Source</span>
     <button class="small" data-src="audius">Audius</button><button class="small" data-src="file">File</button><button class="small" data-src="mic">Mic</button><button class="small" data-src="noise">Pink noise</button><button class="small" data-src="none">None</button></div>
     <div class="bd">
-      <div id="audiusBox"><div class="flex"><input id="q" type="search" placeholder="Search Audius or paste a track link" style="flex:1;min-width:180px"><button id="find">Find</button><button id="playBtn">Play</button></div>
+      <div id="audiusBox"><div class="flex"><input id="q" type="search" placeholder="Search Audius or paste a track link" style="flex:1;min-width:180px"><button id="find">Find</button><button id="playBtn">Play</button><button id="hiresBtn" type="button">Lossless when available</button></div><div id="quality" class="mut" style="font-size:12px;margin:4px 0"></div>
         <div class="tracks" id="tracks"></div></div>
       <input id="file" type="file" accept="audio/*" style="display:none">
       <div class="status" id="status"></div>
@@ -85,6 +85,7 @@ canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border
 </main>
 <script src="atelier-dsp.js?v=15"></script>
 <script src="atelier-patches.js?v=12"></script>
+<script src="atelier-hires.js?v=2"></script>
 <script>
 'use strict';
 // D and DEF come from atelier-patches.js
@@ -172,7 +173,7 @@ async function connectSource(kind, prompt = true) {
   if (kind === 'mic') { try { if (!micStream) micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); const s = ctx.createMediaStreamSource(micStream); s.connect(inGain); curSrc = s; status('Mic live. Keep the volume low if speakers are near the mic.'); } catch (e) { status('Mic unavailable: ' + e.message, true); } }
   if (kind === 'file' && prompt) $('file').click();
 }
-$('file').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; await ensureAudio(); audio.src = URL.createObjectURL(f); try { await audio.play(); $('playBtn').textContent = 'Pause'; status('Playing ' + f.name); } catch (err) { status(err.message, true); } });
+$('file').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; await ensureAudio(); audio.src = URL.createObjectURL(f); try { showQuality(f.name + ' · ' + describeSource(parseAudioHeader(new Uint8Array(await f.slice(0, 65536).arrayBuffer())), 'file')); } catch (err) {} try { await audio.play(); $('playBtn').textContent = 'Pause'; status('Playing ' + f.name); } catch (err) { status(err.message, true); } });
 document.querySelectorAll('[data-src]').forEach(b => b.addEventListener('click', async () => { await ensureAudio(); connectSource(b.dataset.src); }));
 $('go').addEventListener('click', ensureAudio);
 $('ab').addEventListener('click', () => { bypassAll = !bypassAll; $('ab').textContent = bypassAll ? 'Processing off' : 'Processing on'; $('ab').classList.toggle('on', !bypassAll); if (node) node.port.postMessage({ t: 'patch', patch: engineView() }); });
@@ -181,13 +182,32 @@ let fine = true; $('stepBtn').addEventListener('click', () => { fine = !fine; $(
 function status(t, warn) { $('status').textContent = t; $('status').className = 'status' + (warn ? ' warn' : ''); }
 
 async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }
+let hiRes = true; try { hiRes = localStorage.getItem('atelier-hires') !== '0'; } catch (e) {} /* declared before its first use */
+$('hiresBtn').addEventListener('click', () => { hiRes = !hiRes; try { localStorage.setItem('atelier-hires', hiRes ? '1' : '0'); } catch (e) {} paintHires(); status(hiRes ? 'Lossless originals will play when the artist allows it (larger downloads).' : 'Always the 320 kbps stream.'); }); paintHires();
 $('find').addEventListener('click', async () => { const q = $('q').value.trim(); status('Loading…');
   try { let list; if (/^https?:\/\//.test(q)) { const d = (await getJSON(`${API}/resolve?url=${encodeURIComponent(q)}&app_name=${APP}`)).data; list = d ? [d] : []; }
     else if (q) list = (await getJSON(`${API}/tracks/search?query=${encodeURIComponent(q)}&limit=30&app_name=${APP}`)).data; else list = (await getJSON(`${API}/tracks/trending?limit=30&app_name=${APP}`)).data;
     tracks = (list || []).filter(t => t && t.id && t.is_streamable !== false && !t.stream_conditions); const box = $('tracks'); box.innerHTML = '';
-    tracks.forEach(t => { const b = document.createElement('button'); b.type = 'button'; b.innerHTML = `${esc(t.title)}<br><small>${esc(t.user && t.user.name)}</small>`; b.addEventListener('click', () => startTrack(t)); box.appendChild(b); });
+    tracks.forEach(t => { const b = document.createElement('button'); b.type = 'button'; b.innerHTML = `${esc(t.title)}<br><small>${esc(t.user && t.user.name)}${isLosslessTrack(t) ? ' · Lossless' : ''}</small>`; b.addEventListener('click', () => startTrack(t)); box.appendChild(b); });
     status(tracks.length ? 'Tap a track.' : 'No playable tracks found.', !tracks.length); } catch (e) { status('Audius did not answer: ' + e.message, true); } });
-async function startTrack(t) { if (!(await ensureAudio())) return; if (srcKind !== 'audius') connectSource('audius'); curTrackIdx = tracks.indexOf(t); curTrackUrl = `${API}/tracks/${t.id}/stream?app_name=${APP}`; audio.src = curTrackUrl;
+// lossless originals: when the artist allows a free download of a WAV/FLAC/AIFF original, play that instead of the 320 kbps stream
+function showQuality(src) { const q = $('quality'); if (!q) return; const out = ctx ? +(ctx.sampleRate / 1000).toFixed(1) : null; q.dataset.src = src || '';
+  q.textContent = (src || '') + (out ? ` → output ${out} kHz, 32-bit float processing` : ''); }
+function paintHires() { const b = $('hiresBtn'); if (b) b.classList.toggle('on', hiRes); }
+async function probeHeader(url) { // reads only the first 64 KB, then stops the download
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 7000);
+  try { const r = await fetch(url, { signal: ac.signal, mode: 'cors' }); if (!r.ok || !r.body) return null; const rd = r.body.getReader(), parts = []; let got = 0;
+    while (got < 65536) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; } try { ac.abort(); } catch (e) {}
+    const buf = new Uint8Array(got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; } return parseAudioHeader(buf); }
+  catch (e) { return null; } finally { clearTimeout(timer); } }
+async function losslessUrl(t) { try { const d = (await getJSON(`${API}/tracks/${t.id}?app_name=${APP}`)).data, dl = d && d.download; if (!dl || !dl.url) return null;
+    const base = new URL(dl.url), cands = [dl.url, ...(dl.mirrors || []).map(m => { try { const u = new URL(dl.url); u.host = new URL(m).host; return u.toString(); } catch (e) { return null; } })].filter(Boolean);
+    for (const u of cands) { const info = await probeHeader(u); if (info && info.lossless) return { url: u, info }; } } catch (e) {} return null; }
+async function startTrack(t) { if (!(await ensureAudio())) return; if (srcKind !== 'audius') connectSource('audius'); curTrackIdx = tracks.indexOf(t); const myIdx = curTrackIdx;
+  const stream = `${API}/tracks/${t.id}/stream?app_name=${APP}`; let url = stream, q = describeSource(null, 'stream');
+  if (hiRes && isLosslessTrack(t)) { status('Fetching the lossless original…'); const L = await losslessUrl(t); if (curTrackIdx !== myIdx) return; if (L) { url = L.url; q = 'Original · ' + describeSource(L.info); } else q += ' (lossless original could not be reached)'; }
+  curTrackUrl = url; audio.src = url; showQuality(q);
+  if (url !== stream) audio.addEventListener('error', function fb() { audio.removeEventListener('error', fb); if (curTrackIdx !== myIdx) return; curTrackUrl = stream; audio.src = stream; showQuality(describeSource(null, 'stream') + ' (lossless original would not play here)'); audio.play().catch(() => {}); }, { once: true });
   setMediaSession(t); try { await audio.play(); $('playBtn').textContent = 'Pause'; status('Playing: ' + t.title); } catch (e) { status('Playback failed: ' + e.message, true); } }
 let curTrackIdx = -1;
 function setMediaSession(t) { if (!('mediaSession' in navigator)) return; try { const art = t.artwork || {};
