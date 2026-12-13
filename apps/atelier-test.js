@@ -487,3 +487,61 @@ const rms = (a, s0, e0) => { let q = 0; for (let i = s0; i < e0; i++) q += a[i] 
     [{ is_original_available: true, is_downloadable: true, orig_filename: 'a.mp3' }, false], [{ is_original_available: false, is_downloadable: false, orig_filename: 'a.flac' }, false], [{ is_original_available: true, is_downloadable: true, orig_filename: 'b.FLAC' }, true], [{ is_original_available: true, is_downloadable: true, orig_filename: 'c.aiff', access: { download: false } }, false]];
   const wrong = T.filter(([t, w]) => H.isLosslessTrack(t) !== w).length; report('Lossless rule: only free WAV/FLAC/AIFF originals (no follow gate, download allowed)', `${T.length - wrong}/${T.length} cases`, wrong === 0); }
 { const f = results.filter(r => !r.pass); console.log(`\nSTAGE12 ${results.length - f.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = f.length ? 1 : 0; }
+
+// ===== Stage 13: Speaker tune — measurement pipeline on a simulated speaker in a room, and the engine's correction stage =====
+{ const Tn = require('./atelier-tune.js'), filt = (x, list) => { const y = Float64Array.from(x); for (const c of list) { let z1 = 0, z2 = 0; for (let i = 0; i < y.length; i++) { const v = y[i], o = c.b0 * v + z1; z1 = c.b1 * v - c.a1 * o + z2; z2 = c.b2 * v - c.a2 * o; y[i] = o; } } return y; };
+  const hp2 = f => { const w = 2 * Math.PI * f / SR, c = Math.cos(w), al = Math.sin(w) / (2 * 0.707), a0 = 1 + al; return { b0: (1 + c) / 2 / a0, b1: -(1 + c) / a0, b2: (1 + c) / 2 / a0, a1: -2 * c / a0, a2: (1 - al) / a0 }; };
+  // a coloured small speaker: bass roll-off below 75 Hz, +7 dB hump at 130 Hz, −6 dB hole at 2 kHz, −7 dB treble shelf; a room with early reflections; an imperfect phone mic; noise; unknown latency
+  const speaker = [hp2(75), hp2(75), Tn.biquad('peak', 130, 0.9, 7, SR), Tn.biquad('peak', 2000, 0.8, -6, SR), Tn.biquad('high', 8000, 0.7, -7, SR)], mic = [hp2(35), Tn.biquad('peak', 6000, 2, 1.5, SR)];
+  const refl = [[0, 1], [0.0042, 0.55], [0.0067, 0.45], [0.0091, 0.4], [0.0128, 0.3], [0.017, 0.25], [0.023, 0.2], [0.031, 0.15]];
+  const sys = (x, pos, withMic) => { const s0 = filt(x, speaker), N = s0.length + Math.round(0.06 * SR) + 3000, y = new Float64Array(N), lat = withMic ? 1234 + pos * 7 : 0; for (const [t, g] of refl) { const d = Math.round(t * (1 + 0.08 * pos) * SR) + lat; for (let i = 0; i + d < N && i < s0.length; i++) y[i + d] += g * s0[i]; }
+    if (!withMic) return Float32Array.from(y); const o = filt(y, mic), nz = D.mulberry(77 + pos); for (let i = 0; i < o.length; i++) o[i] = o[i] * 0.3 + (nz() * 2 - 1) * 0.3 * 0.003; return Float32Array.from(o); };
+  const sw = Tn.makeSweep(SR, 20, 20000, 3), sig = new Float32Array(SR / 2 + sw.x.length + SR); sig.set(sw.x, SR / 2);
+  const res = Tn.analyse([0, 1, 2].map(p => sys(sig, p, true)), sw, D.FFT), G = Tn.GRID, imp = new Float32Array(SR); imp[0] = 1;
+  const truth = Tn.average([0, 1, 2].map(p => Tn.response(sys(imp, p, false).subarray(0, SR), SR, D.FFT)));
+  const mid = G.map((f, i) => (f >= 400 && f <= 2500 ? i : -1)).filter(i => i >= 0), dev = (arr) => { const off = mid.reduce((s, i) => s + arr[i] - Tn.target(G[i]), 0) / mid.length, lo = Math.max(100, 1.5 * res.fLow); let w = 0, s2 = 0, n2 = 0; G.forEach((f, i) => { if (f < lo || f > 10000) return; const d = arr[i] - off - Tn.target(f); w = Math.max(w, Math.abs(d)); s2 += d * d; n2++; }); return { w, rms: Math.sqrt(s2 / n2) }; };
+  const before = dev(truth), after = dev(G.map((f, i) => truth[i] + Tn.eqDb(res.filters, f, SR)));
+  report('Speaker tune: a coloured speaker in a room is brought close to the target (true response, 3 positions)', `RMS ${before.rms.toFixed(2)} → ${after.rms.toFixed(2)} dB, worst ${before.w.toFixed(1)} → ${after.w.toFixed(1)} dB over the speaker's range; ${res.filters.length} filters`, after.rms < 0.4 * before.rms && after.w < 3.5 && res.filters.length <= 10);
+  const eq = f => Tn.eqDb(res.filters, f, SR), boostMax = Math.max(...G.map(eq)), belowRoll = Math.max(...G.filter(f => f < 0.8 * res.fLow).map(eq)), treble = Math.max(...G.filter(f => f > 10500 && f < 20000).map(eq));
+  report('Speaker tune: safety — at most +6 dB, no boost below the speaker’s bass roll-off, no treble boost above 10 kHz', `largest boost ${boostMax.toFixed(1)} dB; below roll-off (${res.fLow.toFixed(0)} Hz) ${belowRoll.toFixed(2)} dB; above 10.5 kHz ${treble.toFixed(2)} dB`, boostMax <= 6.05 && belowRoll <= 0.6 && treble <= 0.6);
+  // engine: the applied correction matches the prediction (sines at 8 frequencies), and no correction = identical to stage 12
+  const op = (peq) => patch({ out: { guard: 0, xover: 120, limit: 0, gain: 0, pan: [], lev: [], peq, peqPre: peq ? res.preGain : 0 }, procs: [{ id: 'v', type: 'viz', bypass: false, g: {}, units: [] }] });
+  let worst = 0; for (const f of [60, 130, 300, 800, 2000, 4000, 8000, 12000]) { const s0 = sine(SR, f, 0.1), r = render(op(res.filters), s0, s0), got = db(rms(r.oL, SR / 2, SR)) - db(rms(s0, SR / 2, SR)), want = Tn.eqDb(res.filters, f, SR) + res.preGain; worst = Math.max(worst, Math.abs(got - want)); }
+  report('Speaker tune: the engine applies exactly the predicted correction (with its headroom)', `worst ${worst.toFixed(3)} dB over 8 frequencies`, worst < 0.05);
+  const x = rngArr(SR, 31), y = rngArr(SR, 32), pt = op(undefined), a = render(pt, x, y), e12 = new (require('/tmp/atelier-dsp.stage12.js').Engine)(SR); e12.setPatch(JSON.parse(JSON.stringify(pt))); const b = run(e12, x, y); let d = 0; for (let i = 0; i < x.length; i++) d = Math.max(d, Math.abs(a.oL[i] - b.oL[i]), Math.abs(a.oR[i] - b.oR[i]));
+  report('Speaker tune off: identical to the stage-12 engine', 'max diff ' + d, d === 0);
+  // switching the correction on mid-tone: a 50 ms crossfade, no click
+  { const e = new D.Engine(SR); e.setPatch(JSON.parse(JSON.stringify(op(undefined)))); const t = sine(SR, 1000, 0.3), o = new Float32Array(t.length), bl = new Float32Array(B), br = new Float32Array(B);
+    for (let i = 0; i < t.length; i += B) { if (i === SR / 2 - (SR / 2) % B) { e.out.peq = res.filters; e.out.peqPre = res.preGain; } e.process(t.subarray(i, i + B), t.subarray(i, i + B), bl, br); o.set(bl, i); }
+    const F2 = new D.FFT(4096), re = new Float64Array(4096), im = new Float64Array(4096); for (let i = 0; i < 4096; i++) re[i] = o[SR / 2 - 2048 + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / 4096)); F2.run(re, im, false); let hf = 0, tot = 0; for (let q = 0; q < 2048; q++) { const p2 = re[q] ** 2 + im[q] ** 2; tot += p2; if (q * SR / 4096 > 5000) hf += p2; }
+    report('Speaker tune: switching the correction on is click-free', `broadband residue ${(10 * Math.log10(hf / tot)).toFixed(1)} dB`, 10 * Math.log10(hf / tot) < -60); } }
+{ const f = results.filter(r => !r.pass); console.log(`\nSTAGE13 ${results.length - f.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = f.length ? 1 : 0; }
+// ===== Stage 13b: Speaker tune review checks =====
+{ const Tn = require('./atelier-tune.js'), G = Tn.GRID;
+  // a perfect system (the recording is the sweep itself) measures flat — the sweep's own band edges are divided out
+  { const sw = Tn.makeSweep(SR, 20, 20000, 3), rec = new Float32Array(SR / 2 + sw.x.length + SR); rec.set(sw.x, SR / 2); const w = Tn.windowIR(Tn.deconvolve(rec, sw, D.FFT), SR), r = Tn.response(w.ir, SR, D.FFT), ref = r[G.findIndex(f => f >= 1000)];
+    let worst = 0; G.forEach((f, i) => { if (f >= 25 && f <= 18000) worst = Math.max(worst, Math.abs(r[i] - ref)); }); report('Speaker tune: a perfect system measures flat (25 Hz – 18 kHz)', `worst ${worst.toFixed(2)} dB`, worst < 0.5); }
+  // a narrow seat null at 150 Hz is not mistaken for the speaker's bass roll-off (roll-off at ~60 Hz)
+  { const meas = G.map(f => (f < 60 ? -24 * Math.log2(60 / f) : 0) - 12 * Math.exp(-((Math.log2(f / 150)) ** 2) / (2 * 0.05 ** 2)) + Tn.target(f)), c = Tn.correction(meas);
+    report('Speaker tune: a seat null at 150 Hz is not taken for bass roll-off', `roll-off found at ${c.fLow.toFixed(0)} Hz`, c.fLow < 80); }
+  // measured only to 3.8 kHz (a call-quality Bluetooth link): nothing above it is boosted, nothing spreads down from the missing band
+  { const meas = G.map(f => (f > 3800 ? -40 : 0) + Tn.target(f)), c = Tn.correction(meas, { fMax: 0.5 * 5600 }), fl = Tn.fitPEQ(c.curve, SR, 10, c.boostLim), top = Math.max(...G.filter(f => f > 2800).map(f => Tn.eqDb(fl, f, SR)));
+    report('Speaker tune: a narrowband measurement boosts nothing it did not measure', `largest boost above 2.8 kHz ${top.toFixed(2)} dB`, top < 0.3); }
+  // 150 random rooms and speakers: the fitted EQ never exceeds its boost limits (≤ +6, ≤ +3 at 100–500 Hz, ≤ +4 above 500 Hz, 0 above 10 kHz and below the roll-off)
+  { const r = D.mulberry(13); let worst = -99, wf = 0, t0 = Date.now();
+    for (let k = 0; k < 150; k++) { const roll = 40 + 80 * r(), bumps = [0, 1, 2, 3, 4].map(() => [50 * Math.pow(300, r()), (r() * 2 - 1) * 9, 0.05 + 0.4 * r()]);
+      const meas = G.map(f => (f < roll ? -24 * Math.log2(roll / f) : 0) + bumps.reduce((s, [fc, g, w]) => s + g * Math.exp(-((Math.log2(f / fc)) ** 2) / (2 * w * w)), 0) + Tn.target(f) + (r() - 0.5));
+      const c = Tn.correction(meas), fl = Tn.fitPEQ(c.curve, SR, 10, c.boostLim), e = Tn.eqOn(fl, G, SR); G.forEach((f, i) => { if (f < 25 || f > 18000) return; const v = e[i] - c.boostLim[i]; if (v > worst) { worst = v; wf = f; } }); }
+    report('Speaker tune: 150 random rooms — the EQ never exceeds its boost limits', `worst excess ${worst.toFixed(2)} dB (at ${wf.toFixed(0)} Hz); ${((Date.now() - t0) / 150).toFixed(0)} ms per fit`, worst <= 0.15); } }
+{ const f = results.filter(r => !r.pass); console.log(`\nSTAGE13b ${results.length - f.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = f.length ? 1 : 0; }
+// ===== Stage 13c: Speaker tune engine — pass-through with a correction loaded, and a new correction crossfading in =====
+{ const flat = [{ type: 'peak', f: 1000, q: 1, g: 0 }], x = rngArr(SR, 41), y = rngArr(SR, 42); let worst = 0; const txt = [];
+  for (const C of [4, 8]) { const pt = patch({ lanes: C, out: { guard: 0, xover: 120, limit: 0, gain: 0, match: 0, sum: 0, pan: [], lev: [], peq: flat, peqPre: 0 }, procs: [{ id: 'b', type: 'band', bypass: true, g: {}, units: [{ uid: 1 }, { uid: 2 }], flags: { pairs: 1 } }] });
+    const r = render(pt, x, y), lv = db(rms(r.oL, SR / 4, SR)) - db(rms(x, SR / 4, SR)); worst = Math.max(worst, Math.abs(lv)); txt.push(`${C} lanes ${lv.toFixed(3)} dB`); }
+  report('Processing off with a correction loaded stays a pass-through (4 and 8 lanes)', txt.join(', '), worst < 0.01);
+  const A = [{ type: 'peak', f: 800, q: 1, g: -6 }], Bf = [{ type: 'peak', f: 3000, q: 1, g: 4 }], e = new D.Engine(SR); e.setPatch(JSON.parse(JSON.stringify(patch({ out: { guard: 0, xover: 120, limit: 0, gain: 0, pan: [], lev: [], peq: A, peqPre: -1 }, procs: [{ id: 'v', type: 'viz', bypass: false, g: {}, units: [] }] }))));
+  const t = sine(SR, 1000, 0.3), o = new Float32Array(t.length), bl = new Float32Array(B), br = new Float32Array(B);
+  for (let i = 0; i < t.length; i += B) { if (i === SR / 2 - (SR / 2) % B) { e.out.peq = Bf; e.out.peqPre = -4; } e.process(t.subarray(i, i + B), t.subarray(i, i + B), bl, br); o.set(bl, i); }
+  const F2 = new D.FFT(4096), re = new Float64Array(4096), im = new Float64Array(4096); for (let i = 0; i < 4096; i++) re[i] = o[SR / 2 - 2048 + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / 4096)); F2.run(re, im, false); let hf = 0, tot = 0; for (let q = 0; q < 2048; q++) { const p2 = re[q] ** 2 + im[q] ** 2; tot += p2; if (q * SR / 4096 > 5000) hf += p2; }
+  report('A new correction replacing the old one crossfades without a click', `broadband residue ${(10 * Math.log10(hf / tot)).toFixed(1)} dB`, 10 * Math.log10(hf / tot) < -60); }
+{ const f = results.filter(r => !r.pass); console.log(`\nSTAGE13c ${results.length - f.length}/${results.length} passed`); require('fs').writeFileSync(__dirname + '/atelier-test-results.json', JSON.stringify(results, null, 1)); process.exitCode = f.length ? 1 : 0; }

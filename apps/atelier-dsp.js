@@ -11,6 +11,12 @@ function mulberry(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5
 function hash(...xs) { let h = 2166136261 >>> 0; for (const x of xs) { const s = String(x); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } h ^= 0x9e37; h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; }
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 const dbToLin = d => d <= -60 ? 0 : Math.pow(10, d / 20);
+// RBJ biquad from a type ('peak' | 'low' | 'high' shelf), frequency, Q and gain in dB — used by Speaker tune
+function rbjFilter(type, f, q, g, sr) { const A = Math.pow(10, g / 40), w = TAU * Math.min(f, 0.45 * sr) / sr, c = Math.cos(w), sn = Math.sin(w), al = sn / (2 * q); let b0, b1, b2, a0, a1, a2;
+  if (type === 'peak') { b0 = 1 + al * A; b1 = -2 * c; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * c; a2 = 1 - al / A; }
+  else { const sq = 2 * Math.sqrt(A) * al; if (type === 'low') { b0 = A * ((A + 1) - (A - 1) * c + sq); b1 = 2 * A * ((A - 1) - (A + 1) * c); b2 = A * ((A + 1) - (A - 1) * c - sq); a0 = (A + 1) + (A - 1) * c + sq; a1 = -2 * ((A - 1) + (A + 1) * c); a2 = (A + 1) + (A - 1) * c - sq; }
+    else { b0 = A * ((A + 1) + (A - 1) * c + sq); b1 = -2 * A * ((A - 1) + (A + 1) * c); b2 = A * ((A + 1) + (A - 1) * c - sq); a0 = (A + 1) - (A - 1) * c + sq; a1 = 2 * ((A - 1) - (A + 1) * c); a2 = (A + 1) - (A - 1) * c - sq; } }
+  return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }; }
 // Pade soft limiter (stmlib SoftLimit): unity slope at 0, saturates near |x| = 3
 const softLimit = x => { if (x > 3) return 1; if (x < -3) return -1; return x * (27 + x * x) / (27 + 9 * x * x); };
 // soft safety that is exactly linear below |x| = 2
@@ -696,7 +702,7 @@ class Engine {
   latency() { let L = 0; for (const p of this.procs) if (!p.spec.bypass) L += p.latency; return L; }
   active() { return this.procs.some(p => !p.spec.bypass); }
   process(inL, inR, outL, outR) { const C = this.C, o = this.out, lanes = this.lanes;
-    if (!this.patch || (!this.active() && !o.guard && !o.limit && !o.gain)) { outL.set(inL); outR.set(inR); return; }
+    if (!this.patch || (!this.active() && !o.guard && !o.limit && !o.gain && !(o.peq && (o.peq.length || o.peqPre)) && !this.peqX)) { outL.set(inL); outR.set(inR); return; }
     this.runMods();
     const bass = this.bassBlk, Lc = Math.min(this.latency(), BASSN - BLOCK - 1);
     if (this.lcCur < 0) { this.lcCur = Lc; this.lcX = 1; } else if (Lc !== this.lcCur) { this.lcOld = this.lcCur; this.lcCur = Lc; this.lcX = 0; } // latency changed: crossfade the bass read point
@@ -730,9 +736,22 @@ class Engine {
     let mg0 = this.matchG, mgi = 0; if (o.match) { let e = 0; for (let n = 0; n < BLOCK; n++) { let l = 0, r = 0; for (let c = 0; c < C; c++) { const v = lanes[c][n]; l += gl[c] * v; r += gr[c] * v; } if (kr) { const kf = k0 + kfi * n; l *= kf; r *= kf; } if (o.guard) { l += bass[n]; r += bass[n]; } e += l * l + r * r; }
       this.msOut += (e / BLOCK - this.msOut) * (1 - Math.exp(-BLOCK / (3 * this.sr))); if (this.msOut < 1e-30) this.msOut = 0; const want = this.msOut > 1e-10 && this.msIn > 1e-10 ? clamp(Math.sqrt(this.msIn / this.msOut), 0.25, 4) : this.matchG;
       const next = this.matchG + (want - this.matchG) * (1 - Math.exp(-BLOCK / (2 * this.sr))); mgi = (next - this.matchG) / BLOCK; this.matchG = next; } else this.matchG = 1;
+    // speaker correction (Speaker tune): parametric filters measured in the room, applied to the final left/right before the limiter, with their pre-gain;
+    // switching it on or off crossfades over 50 ms. With no correction the path is untouched.
+    // a new filter set (or headroom) crossfades from the old one over 50 ms; the comparison 'off' state keeps the headroom with no filters, so on/off compares tone, not level
+    const act = !!(o.peq && (o.peq.length || o.peqPre)); if (o.peq !== this.peqRef || (o.peqPre || 0) !== this.peqPreRef) { this.peqRef = o.peq; this.peqPreRef = o.peqPre || 0;
+      const mk = () => ({ F: o.peq.map(f => { const c = rbjFilter(f.type, f.f, f.q, f.g, this.sr); c.zl = [0, 0]; c.zr = [0, 0]; return c; }), G: dbToLin(o.peqPre || 0) });
+      if (act) { if (this.peqCur && (this.peqX || 0) > 0) { this.peqOld = this.peqCur; this.peqXf = 0; } this.peqCur = mk(); } }
+    const peqT = act ? 1 : 0; if (this.peqX === undefined) this.peqX = peqT; const px0 = this.peqX; if (px0 !== peqT) this.peqX = peqT > px0 ? Math.min(1, px0 + BLOCK / (0.05 * this.sr)) : Math.max(0, px0 - BLOCK / (0.05 * this.sr)); const px1 = this.peqX, pC = this.peqCur;
+    const pO = this.peqOld, xf0 = this.peqXf === undefined ? 1 : this.peqXf, xf1 = pO ? Math.min(1, xf0 + BLOCK / (0.05 * this.sr)) : 1; this.peqXf = xf1; if (pO && xf1 >= 1) this.peqOld = null;
+    const runPeq = (P, l, r) => { let cl = l * P.G, cr = r * P.G; for (let q = 0; q < P.F.length; q++) { const c = P.F[q], zl = c.zl, zr = c.zr; let y = c.b0 * cl + zl[0]; zl[0] = c.b1 * cl - c.a1 * y + zl[1]; zl[1] = c.b2 * cl - c.a2 * y; cl = y; y = c.b0 * cr + zr[0]; zr[0] = c.b1 * cr - c.a1 * y + zr[1]; zr[1] = c.b2 * cr - c.a2 * y; cr = y; } this.p2[0] = cl; this.p2[1] = cr; };
+    if (!this.p2) this.p2 = new Float64Array(2);
     const og = dbToLin(o.gain || 0), LA = 64, ceil = 0.891, att = 1 - Math.exp(-4 / LA), rel = 1 - Math.exp(-1 / (0.08 * this.sr)), B0 = this.limBuf[0], B1 = this.limBuf[1];
     for (let n = 0; n < BLOCK; n++) { let l = 0, r = 0; for (let c = 0; c < C; c++) { const v = lanes[c][n]; l += gl[c] * v; r += gr[c] * v; } if (kr) { const kf = k0 + kfi * n; l *= kf; r *= kf; }
       if (o.guard) { l += bass[n]; r += bass[n]; } const mg = o.match ? mg0 + mgi * n : 1; l *= og * mg; r *= og * mg;
+      if ((px0 > 0 || px1 > 0) && pC) { runPeq(pC, l, r); let cl = this.p2[0], cr = this.p2[1];
+        if (pO) { runPeq(pO, l, r); const y = xf0 + (xf1 - xf0) * (n + 1) / BLOCK; cl = this.p2[0] + (cl - this.p2[0]) * y; cr = this.p2[1] + (cr - this.p2[1]) * y; }
+        const x = px0 + (px1 - px0) * (n + 1) / BLOCK; l = l + (cl - l) * x; r = r + (cr - r) * x; }
       if (o.limit) { // 64-sample lookahead: gain settles within the lookahead, no instant steps; final clamp guarantees the ceiling
         B0[this.lw & 127] = l; B1[this.lw & 127] = r; let pk = 0; for (let k = 0; k < LA; k++) { const i = (this.lw - k) & 127, a = Math.max(Math.abs(B0[i]), Math.abs(B1[i])); if (a > pk) pk = a; }
         const tgt = pk > ceil ? ceil / pk : 1; this.limG += (tgt - this.limG) * (tgt < this.limG ? att : rel);

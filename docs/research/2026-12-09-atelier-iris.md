@@ -260,3 +260,63 @@ Measured:
   - The test caught a load-order bug, a setting read before it was declared, that stopped the page's script; fixed.
   - The test first assumed the player's address would show the redirected file; corrected.
 - **Totals:** offline 111/111, browser 150/150 controls, robot 1,000 actions with 0 errors. Real Audius originals can't be fetched from this workspace; the first real check is on the phone.
+
+## Stage 13 — Speaker tune: measured correction of the listener's own speakers (2026-12-12)
+
+Observed (user): Alex wants his older Bose speakers to sound like far more expensive ones.
+
+What can and cannot transfer:
+- **Documented.** Toole (Acoustics Today, 2013) and the Harman research: a room curve can wobble because of flaws in the speaker's amplitude response or because its directivity changes with frequency. Equalization can compensate for the first but not the second, and dips caused by non-minimum-phase interference should not be equalized. In-room targets that listeners prefer slope gently downward rather than being flat.
+- **Inferred.** Bass extension, maximum level, distortion, dispersion and imaging come from the hardware; EQ cannot add them. A smooth, even tonal balance at the listening spot is the audible quality EQ can deliver.
+
+Method:
+- **Measurement.** An exponential sine sweep with its amplitude-compensated inverse filter (Farina, AES 108th Convention, 2000, preprint 5093), played straight to the speakers, bypassing the engine. The phone's microphone records it with voice processing off.
+- **Analysis.** FFT deconvolution gives the impulse response, windowed 5 ms before to 300 ms after its peak. The response is smoothed at 1/6 octave below 500 Hz and 1/3 above, and up to 3 positions are averaged in power.
+- **Target.** Flat to 100 Hz, then −0.8 dB per octave.
+- **Correction rules:**
+  - Measurement and target are aligned over 400–2500 Hz.
+  - No boost below the speaker's own bass roll-off, with a half-octave ease-in.
+  - At most +3 dB boost in the room-dominated 100–500 Hz region (cut peaks, leave dips).
+  - Above 500 Hz, broad trends only (1-octave smoothing, ±4 dB).
+  - Above 10 kHz, cut only (phone microphones vary most up there; Faber Acoustical's measurements and others).
+  - Overall limits +6 / −12 dB.
+- **Fit.** A greedy parametric-EQ fit (up to 10 peaking filters) by 1/3-octave error area, then coordinate refinement.
+- **Engine.** The engine applies the filters to the final left/right before the limiter, with headroom equal to the largest boost, and switching crosses over 50 ms. The correction stays on for the Processing on/off comparison, because it belongs to the playback system, not to the patch.
+
+iOS caveat (documented behaviour, inferred effect): opening the microphone can switch a Bluetooth speaker to a call-quality link, which loses the treble. The app detects missing treble (more than 30 dB below the midrange at 7, 9 or 12 kHz), says so, and corrects only below it.
+
+Measured, on a simulated coloured small speaker (bass roll-off below 75 Hz, +7 dB hump at 130 Hz, −6 dB hole at 2 kHz, −7 dB treble shelf) in a room with early reflections, through a simulated imperfect phone mic with noise and unknown latency:
+- **Accuracy.** The true response's deviation from target over the speaker's range went from 2.46 to 0.67 dB RMS (worst 6.0 → 2.4 dB), with 8 filters.
+- **Safety.** Largest boost 2.3 dB; no boost below the roll-off (−0.02 dB) or above 10.5 kHz (−0.02 dB).
+- **Noise.** Unaffected until the room noise is as loud as the sweep (RMS 0.73 dB at 0 dB signal-to-noise), because the sweep's long duration gives the analysis a large margin over noise.
+- **Engine.** Applies exactly the predicted correction (worst 0.000 dB); with no correction, identical to stage 12; switching on leaves −103.8 dB broadband residue.
+
+Browser, with a stand-in microphone that "hears" a coloured speaker:
+- 3 positions produce a saved correction; measured vs corrected deviation 3.11 → 0.70 dB RMS.
+- The toggle, persistence through a reload, Clear, the plot, and staying on during Processing off all work.
+
+Found while testing:
+- A first fit spent every filter on the boost cliff at the bass roll-off; fixed with the ease-in and area-based fitting.
+- The first simulation scored against a single position; it now scores against the position average.
+- The new code reused the name of an existing page variable (`micStream`), which stopped the page script; renamed. The browser test caught it.
+- A browser check expected the speaker's 130 Hz hump at 130 Hz, but the stand-in room's reflections move the measured peak to 200 Hz; the check now compares measured and corrected deviation.
+
+Not yet known: the real phone microphone and real Bose in Alex's room. The first real measurement is his.
+
+Independent review of stage 13: 2 critical, 3 major, 7 minor findings; all fixed, each with a check.
+- **Critical 1. Correction off and Clear did nothing in the running engine.** The worklet merged settings with Object.assign, which never removes a key. It now deletes the correction when it is absent. The browser test asks the running engine what it holds: no filters after off, nothing after Clear.
+- **Critical 2. Processing off with a correction loaded was no longer a pass-through.** Up to +6/+12 dB on 4/8 lanes, with the limiter forced off. The bypass view now also resets sum, pan and lane levels. Measured: 0.000 dB on 4 and 8 lanes.
+- **Major:**
+  - The microphone and the play-and-record session stayed open on most paths. Now the microphone opens and closes for every measurement, and the session returns to playback on every exit (browser check: all tracks ended).
+  - A capture node left over after an audio rebuild broke later measurements; there is now a new node per measurement, disconnected afterwards.
+  - The narrowband fallback still boosted unmeasured treble, up to +4.6 dB. The correction is now recomputed with the measurement cut at half the detected edge (check: 0.00 dB boost above it).
+- **Minor:**
+  - The fit could exceed its limits slightly (fuzz: +6.5 dB total, +1.5 dB above 10.5 kHz). It now has a penalty plus a final pass in which every contributing filter shares the cut. Above 500 Hz filters stay broad (Q ≤ 1.5), and the treble allowance eases to zero between 8 and 10 kHz. Check: 150 random rooms, worst excess 0.13 dB.
+  - Roll-off detection took the highest null under 200 Hz. It now scans upward and needs a third of an octave within 10 dB (check: a seat null at 150 Hz leaves the roll-off at 46 Hz).
+  - Single-bin normalisation left the sweep's band edges in the result. It now divides by the full reference spectrum (a perfect system measures within 0.48 dB of flat from 25 Hz to 18 kHz).
+  - The sweep now starts only once the microphone delivers audio.
+  - The analysis now yields so the status paints first, and the fit caches coefficients (about 0.25 s per fit here).
+  - The engine compares filter-set references instead of serialising them each block, and crossfades a replaced correction (−102.4 dB residue).
+  - The Use button is hidden while measuring, music resumes after Use, and Correction off keeps the same headroom, so the comparison is tone, not loudness.
+
+Totals: offline 122/122, audit 0 flags, soak 12/12, browser 150/150 controls with 364 wires, Speaker tune UI 9/9, lossless UI 5/5, Room UI 3/3, stage-10 UI 7/7, stage-7 UI 6/6, robot 1,200 actions with 0 errors.

@@ -174,7 +174,7 @@
  },
  {
   "name": "CPU, heavy 4-lane patch (dev machine, not phone)",
-  "value": "6.7× realtime",
+  "value": "6.9× realtime",
   "pass": true,
   "note": "Band 4, Time 16 taps, Pitch 4, Comb 8"
  },
@@ -190,7 +190,7 @@
  },
  {
   "name": "Play stress (60 extreme patches): finite, bounded voices",
-  "value": "0 bad, max 2 voices, 825 ms",
+  "value": "0 bad, max 2 voices, 849 ms",
   "pass": true
  },
  {
@@ -557,6 +557,61 @@
  {
   "name": "Lossless rule: only free WAV/FLAC/AIFF originals (no follow gate, download allowed)",
   "value": "6/6 cases",
+  "pass": true
+ },
+ {
+  "name": "Speaker tune: a coloured speaker in a room is brought close to the target (true response, 3 positions)",
+  "value": "RMS 2.47 → 0.72 dB, worst 6.0 → 2.5 dB over the speaker's range; 7 filters",
+  "pass": true
+ },
+ {
+  "name": "Speaker tune: safety — at most +6 dB, no boost below the speaker’s bass roll-off, no treble boost above 10 kHz",
+  "value": "largest boost 2.0 dB; below roll-off (81 Hz) -0.07 dB; above 10.5 kHz -0.02 dB",
+  "pass": true
+ },
+ {
+  "name": "Speaker tune: the engine applies exactly the predicted correction (with its headroom)",
+  "value": "worst 0.000 dB over 8 frequencies",
+  "pass": true
+ },
+ {
+  "name": "Speaker tune off: identical to the stage-12 engine",
+  "value": "max diff 0",
+  "pass": true
+ },
+ {
+  "name": "Speaker tune: switching the correction on is click-free",
+  "value": "broadband residue -102.9 dB",
+  "pass": true
+ },
+ {
+  "name": "Speaker tune: a perfect system measures flat (25 Hz – 18 kHz)",
+  "value": "worst 0.48 dB",
+  "pass": true
+ },
+ {
+  "name": "Speaker tune: a seat null at 150 Hz is not taken for bass roll-off",
+  "value": "roll-off found at 46 Hz",
+  "pass": true
+ },
+ {
+  "name": "Speaker tune: a narrowband measurement boosts nothing it did not measure",
+  "value": "largest boost above 2.8 kHz 0.00 dB",
+  "pass": true
+ },
+ {
+  "name": "Speaker tune: 150 random rooms — the EQ never exceeds its boost limits",
+  "value": "worst excess 0.13 dB (at 71 Hz); 249 ms per fit",
+  "pass": true
+ },
+ {
+  "name": "Processing off with a correction loaded stays a pass-through (4 and 8 lanes)",
+  "value": "4 lanes 0.000 dB, 8 lanes 0.000 dB",
+  "pass": true
+ },
+ {
+  "name": "A new correction replacing the old one crossfades without a click",
+  "value": "broadband residue -102.4 dB",
   "pass": true
  }
 ]

@@ -83,9 +83,10 @@ canvas.viz { width:100%; height:150px; display:block; background:#0e1014; border
 
   <div class="card" id="outCard"><div class="hd"><span class="name">Output and patch</span></div><div class="bd" id="outBody"></div></div>
 </main>
-<script src="atelier-dsp.js?v=15"></script>
+<script src="atelier-dsp.js?v=17"></script>
 <script src="atelier-patches.js?v=12"></script>
 <script src="atelier-hires.js?v=2"></script>
+<script src="atelier-tune.js?v=2"></script>
 <script>
 'use strict';
 // D and DEF come from atelier-patches.js
@@ -130,7 +131,7 @@ async function ensureAudio() {
   if (ctx) { if (ctx.state === 'running') return true; if (await withTimeout(ctx.resume(), 1500) && ctx.state === 'running') return true; return rebuildAudio(); }
   try {
     ctx = new AudioContext({ latencyHint: 'playback' }); ctx.onstatechange = onCtxState;
-    await ctx.audioWorklet.addModule('atelier-dsp.js?v=15'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=15');
+    await ctx.audioWorklet.addModule('atelier-dsp.js?v=17'); await ctx.audioWorklet.addModule('atelier-worklet.js?v=17');
     node = new AudioWorkletNode(ctx, 'atelier-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
     inGain = ctx.createGain(); inGain.connect(node);
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.75;
@@ -152,7 +153,8 @@ async function rebuildAudio() { const src = audio ? audio.src : '', t = audio ? 
   if (ok) status('Audio restored.'); return ok; }
 function engineView() { // what the worklet receives (A/B bypass sends a pass-through patch)
   const p = JSON.parse(JSON.stringify(S.patch));
-  if (bypassAll) { p.procs.forEach(x => x.bypass = true); p.out.guard = 0; p.out.limit = 0; p.out.gain = 0; p.out.match = 0; }
+  if (bypassAll) { p.procs.forEach(x => x.bypass = true); p.out.guard = 0; p.out.limit = 0; p.out.gain = 0; p.out.match = 0; p.out.sum = 0; p.out.pan = []; p.out.lev = []; } // a true pass-through, whatever the lane settings
+  if (tune && tune.filters && tune.filters.length) { p.out.peq = tune.on ? tune.filters : []; p.out.peqPre = tune.preGain; } else { delete p.out.peq; delete p.out.peqPre; } // Correction off keeps the headroom: the comparison is tone, not loudness // the speaker correction belongs to the playback system: it stays on for the Processing on/off comparison
   return p; }
 // a Band that splits one band per lane pair across every pair: lanes then add back to the whole, so the output must sum rather than average
 function splitsBands(pt) { const C = pt.lanes; return C >= 4 && pt.procs.some(p => p.type === 'band' && !p.bypass && p.flags && p.flags.pairs && (p.lanes === undefined || (p.lanes & ((1 << C) - 1)) === (1 << C) - 1) && p.units.length >= 2 && (C / 2) % p.units.length === 0); } // one band per pair, or each band repeated on an equal number of pairs
@@ -160,7 +162,7 @@ let lastSplit = null;
 function autoSum() { const now = splitsBands(S.patch); if (lastSplit !== null && now !== lastSplit) { S.patch.out.sum = now ? 1 : 0; if (node && !bypassAll) node.port.postMessage({ t: 'out', out: S.patch.out }); status(now ? 'Band now splits one band per lane pair: lanes add up, so levels stay even.' : 'Lanes average again (no full band split).'); if (typeof renderOut === 'function') renderOut(); } lastSplit = now; }
 function sendPatch() { if (node) node.port.postMessage({ t: 'patch', patch: engineView() }); autoSum(); save(); }
 function sendSet(id, key, unit, n) { if (node && !bypassAll) node.port.postMessage({ t: 'set', id, key, unit, n }); if (typeof rehome === 'function') rehome(id, key, unit, n); saveSoon(); }
-function sendOut() { if (node && !bypassAll) node.port.postMessage({ t: 'out', out: S.patch.out }); save(); }
+function sendOut() { if (node) node.port.postMessage({ t: 'out', out: engineView().out }); save(); }
 let noiseBuf = null, micStream = null;
 function disconnectSrc() { try { if (curSrc && curSrc !== mediaSrc) { curSrc.stop && curSrc.stop(); } curSrc && curSrc.disconnect(); } catch (e) {} curSrc = null; }
 async function connectSource(kind, prompt = true) {
@@ -182,6 +184,54 @@ let fine = true; $('stepBtn').addEventListener('click', () => { fine = !fine; $(
 function status(t, warn) { $('status').textContent = t; $('status').className = 'status' + (warn ? ' warn' : ''); }
 
 async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }
+// ===== Speaker tune: play a sweep through the speakers, record it with the phone's microphone, derive a correction (atelier-tune.js) =====
+let tune = null, tuneRecs = [], tuneBusy = false; try { tune = JSON.parse(localStorage.getItem('atelier-tune') || 'null'); } catch (e) {}
+function saveTune() { try { tune ? localStorage.setItem('atelier-tune', JSON.stringify(tune)) : localStorage.removeItem('atelier-tune'); } catch (e) {} }
+function tuneLine() { if (tuneBusy) return 'Measuring…'; if (tuneRecs.length) return `${tuneRecs.length} of 3 positions measured. Move the phone a hand's width and measure again, or use what you have.`;
+  if (!tune) return 'Phone at your listening spot, microphone toward the speakers, quiet room, normal volume. A 3-second sweep plays.';
+  return `${tune.on ? 'On' : 'Off'} · ${tune.filters.length} filters · ${tune.preGain.toFixed(1)} dB headroom · bass from ${Math.round(tune.fLow)} Hz${tune.narrow ? ' · treble above ' + (tune.narrow / 1000).toFixed(1) + ' kHz not measured (call-quality link)' : ''} · ${tune.date}`; }
+function drawTune(cv) { const g = cv.getContext('2d'), W = cv.width, H = cv.height, G = Tune.GRID, fx = f => Math.log(f / 20) / Math.log(1000) * W, fy = d => H / 2 - d * (H / 40);
+  g.fillStyle = getComputedStyle(document.body).getPropertyValue('--bg') || '#111'; g.clearRect(0, 0, W, H); g.strokeStyle = 'rgba(128,128,128,.35)'; g.lineWidth = 1; for (const f of [100, 1000, 10000]) { g.beginPath(); g.moveTo(fx(f), 0); g.lineTo(fx(f), H); g.stroke(); } g.beginPath(); g.moveTo(0, fy(0)); g.lineTo(W, fy(0)); g.stroke();
+  const line = (vals, col) => { g.strokeStyle = col; g.lineWidth = 1.5; g.beginPath(); G.forEach((f, i) => { const x = fx(f), y = fy(vals(f, i)); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); };
+  const sr = ctx ? ctx.sampleRate : 48000, rel = (f, i) => tune.meas[i] - tune.offset;
+  line((f) => Tune.target(f), 'rgba(160,160,160,.9)'); line(rel, '#e0a050'); line((f, i) => rel(f, i) + Tune.eqDb(tune.filters, f, sr) + tune.preGain * 0, '#60c0e0');
+  g.fillStyle = '#e0a050'; g.font = '11px system-ui'; g.fillText('measured', 6, 12); g.fillStyle = '#60c0e0'; g.fillText('corrected', 70, 12); g.fillStyle = 'rgba(160,160,160,.9)'; g.fillText('target', 140, 12); }
+let tuneWasPlaying = false;
+function closeMic(stream, cap, src) { try { stream && stream.getTracks().forEach(t => t.stop()); } catch (e) {} try { src && src.disconnect(); cap && cap.disconnect(); } catch (e) {} setPlaybackSession(); } // every exit: microphone off, back to the playback session
+async function measureSpeakers() { if (tuneBusy) return; if (!(await ensureAudio())) return; tuneBusy = true; renderOut(); let stream = null, cap = null, src = null;
+  try { if (!tuneRecs.length) tuneWasPlaying = !!(audio && !audio.paused); if (audio) audio.pause();
+    try { if ('audioSession' in navigator) navigator.audioSession.type = 'play-and-record'; } catch (e) {} // iOS: recording needs the play-and-record session
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    const sr = ctx.sampleRate, sw = Tune.makeSweep(sr, 20, 20000, 3);
+    cap = new AudioWorkletNode(ctx, 'atelier-capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }); const mute = ctx.createGain(); mute.gain.value = 0; cap.connect(mute).connect(ctx.destination); src = ctx.createMediaStreamSource(stream); src.connect(cap);
+    const rec = await new Promise((res, rej) => { const parts = []; let got = 0; const to = setTimeout(() => rej(new Error('the microphone did not deliver audio')), (sw.T + 10) * 1000);
+      cap.port.onmessage = e => { const m = e.data;
+        if (m.t === 'live') { // the microphone is running: start the sweep shortly after and record until 1.5 s past its end
+          const lead = 0.25, play = ctx.createBufferSource(), buf = ctx.createBuffer(2, sw.x.length, sr); for (let c = 0; c < 2; c++) buf.getChannelData(c).set(sw.x.map(v => v * 0.5));
+          play.buffer = buf; play.connect(ctx.destination); play.start(ctx.currentTime + 0.1); cap.port.postMessage({ t: 'until', frames: m.n + Math.round((lead + sw.T + 1.5) * sr) }); }
+        else if (m.t === 'chunk') { parts.push(m.d); got += m.d.length; }
+        else if (m.t === 'done') { clearTimeout(to); const out = new Float32Array(got); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } res(out); } };
+      cap.port.postMessage({ t: 'start', frames: Math.round(30 * sr) }); });
+    closeMic(stream, cap, src); stream = null;
+    let pk = 0; for (const v of rec) pk = Math.max(pk, Math.abs(v));
+    if (pk < 0.003) { status('Too quiet for the microphone — turn the volume up and measure again.', true); return; }
+    if (pk > 0.98) { status('The microphone overloaded — turn the volume down a little and measure again.', true); return; }
+    tuneRecs.push(rec);
+    if (tuneRecs.length >= 3) { tuneBusy = false; await finishTune(); return; }
+    status(`Position ${tuneRecs.length} measured. Move the phone a hand's width and measure again (3 is best), or use what you have.`);
+  } catch (e) { status('Measurement did not work: ' + e.message, true); }
+  finally { if (stream) closeMic(stream, cap, src); tuneBusy = false; renderOut(); } }
+async function finishTune() { if (!tuneRecs.length || tuneBusy) return; tuneBusy = true; status('Working out the correction…'); renderOut(); await new Promise(r => setTimeout(r, 60)); // let the status paint before the analysis
+  try { const sr = ctx.sampleRate, sw = Tune.makeSweep(sr, 20, 20000, 3); let r = Tune.analyse(tuneRecs, sw, D.FFT);
+    // a Bluetooth link that fell back to call quality while the microphone was open shows as missing treble: correct only well below where it ends
+    const G = Tune.GRID, band = (lo, hi) => { const ix = G.map((f, i) => (f >= lo && f <= hi ? i : -1)).filter(i => i >= 0); return ix.reduce((s, i) => s + r.meas[i], 0) / ix.length; }, mid = band(400, 2500);
+    let narrow = 0; for (const fe of [7000, 9000, 12000]) if (mid - band(fe * 0.9, fe * 1.1) > 30) { narrow = fe * 0.8; break; }
+    if (narrow) r = Tune.analyse(tuneRecs, sw, D.FFT, { fMax: 0.5 * narrow });
+    tune = { on: true, filters: r.filters, preGain: r.preGain, fLow: r.fLow, meas: r.meas.map(v => +v.toFixed(2)), offset: r.offset, narrow: narrow ? 0.5 * narrow : 0, date: new Date().toLocaleDateString() }; tuneRecs = []; saveTune(); sendOut();
+    status(`Speaker correction on: ${r.filters.length} filters.${narrow ? ' The treble was not measured (the Bluetooth link dropped to call quality while the microphone was on); a wired or AirPlay connection measures the full range.' : ''} Tap Correction to compare.`);
+    if (tuneWasPlaying && audio) audio.play().catch(() => {}); }
+  catch (e) { status('Could not work out a correction: ' + e.message, true); }
+  finally { tuneBusy = false; renderOut(); } }
 let hiRes = true; try { hiRes = localStorage.getItem('atelier-hires') !== '0'; } catch (e) {} /* declared before its first use */
 $('hiresBtn').addEventListener('click', () => { hiRes = !hiRes; try { localStorage.setItem('atelier-hires', hiRes ? '1' : '0'); } catch (e) {} paintHires(); status(hiRes ? 'Lossless originals will play when the artist allows it (larger downloads).' : 'Always the 320 kbps stream.'); }); paintHires();
 $('find').addEventListener('click', async () => { const q = $('q').value.trim(); status('Loading…');
@@ -411,6 +461,12 @@ function renderOut() { const b = $('outBody'); b.innerHTML = ''; const o = S.pat
   btn(f, 'Set home here', () => { setHome(); status('Home set to the current sound.'); }); btn(f, 'Back to home', () => { stopEvolve(); const sk = backHome(); renderOut(); status(sk ? `Back to home. ${sk} control${sk > 1 ? 's' : ''} no longer in the patch or now locked/bypassed stayed as they are.` : 'Back to home.'); });
   b.appendChild(makeRow('Evolve amount', EVD.amount, () => ev.amount, n => { ev.amount = n; save(); }));
   b.appendChild(makeRow('Evolve time scale', EVD.tau, () => D.unmapV(EVD.tau, ev.tau), n => { ev.tau = D.mapN(EVD.tau, n); save(); }));
+  sect('Speaker tune (measure your speakers, correct their sound)'); f = flex();
+  btn(f, tuneRecs.length ? `Measure position ${tuneRecs.length + 1}` : 'Measure speakers', () => measureSpeakers());
+  if (tuneRecs.length && !tuneBusy) btn(f, `Use ${tuneRecs.length} measurement${tuneRecs.length > 1 ? 's' : ''}`, () => finishTune());
+  if (tune && tune.filters) { btn(f, 'Correction', () => { tune.on = !tune.on; saveTune(); sendOut(); renderOut(); status(tune.on ? 'Speaker correction on.' : 'Speaker correction off.'); }, !!tune.on); btn(f, 'Clear', () => { tune = null; tuneRecs = []; saveTune(); sendOut(); renderOut(); status('Speaker correction cleared.'); }); }
+  const tl = document.createElement('div'); tl.className = 'mut'; tl.style.fontSize = '12px'; tl.textContent = tuneLine(); b.appendChild(tl);
+  if (tune && tune.meas) { const cv = document.createElement('canvas'); cv.width = 340; cv.height = 130; cv.style.width = '100%'; cv.style.maxWidth = '340px'; cv.style.touchAction = 'pan-y'; b.appendChild(cv); drawTune(cv); }
   sect('Morph and randomize'); b.appendChild(makeRow('Morph time', OUTD.morph, () => D.unmapV(OUTD.morph, S.morph), n => { S.morph = D.mapN(OUTD.morph, n); save(); }));
   b.appendChild(makeRow('Random amount', OUTD.ramt, () => S.ramt, n => { S.ramt = n; save(); }));
   f = flex(); btn(f, 'Randomize whole patch', () => randomize([...S.patch.procs.filter(p => p.type !== 'viz'), ...S.patch.mods])); btn(f, 'New seed', () => { S.patch.seed = (Math.random() * 1e9) | 0; sendPatch(); renderOut(); });

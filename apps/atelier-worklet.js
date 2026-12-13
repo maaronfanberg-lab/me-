@@ -12,7 +12,8 @@ class AtelierProcessor extends AudioWorkletProcessor {
         if (!Number.isFinite(m.n) || !o.def) return; const spec = o.spec; if (m.unit >= 0) { if (spec.units && spec.units[m.unit]) spec.units[m.unit][m.key] = m.n; } else spec.g[m.key] = m.n;
       }
       else if (m.t === 'setMany' && eng.patch) { for (const [id, key, unit, n] of m.items) { const o = eng.byId[id]; if (!o || !o.def || !Number.isFinite(n)) continue; const spec = o.spec; if (unit >= 0) { if (spec.units && spec.units[unit]) spec.units[unit][key] = n; } else spec.g[key] = n; } }
-      else if (m.t === 'out' && eng.patch) { Object.assign(eng.out, m.out); if (m.out.xover) { eng.hpL.set(m.out.xover, sampleRate); eng.hpR.set(m.out.xover, sampleRate); eng.lpM.set(m.out.xover, sampleRate); } }
+      else if (m.t === 'outKeys') this.port.postMessage({ t: 'outKeys', keys: Object.keys(eng.out), peq: eng.out.peq ? eng.out.peq.length : -1, pre: eng.out.peqPre });
+      else if (m.t === 'out' && eng.patch) { Object.assign(eng.out, m.out); if (!('peq' in m.out)) { delete eng.out.peq; delete eng.out.peqPre; } /* Object.assign never removes a key: a correction switched off must go */ if (m.out.xover) { eng.hpL.set(m.out.xover, sampleRate); eng.hpR.set(m.out.xover, sampleRate); eng.lpM.set(m.out.xover, sampleRate); } }
       else if (m.t === 'trig') { const o = eng.byId[m.id]; if (o && o.spec) o.spec.trig = m.down; }
       else if (m.t === 'rec') { const p = eng.byId[m.id]; if (p && p.setRec) p.setRec(m.on); }
       else if (m.t === 'scope') { const p = eng.byId[m.id]; if (p && p.scope) { const t0 = Date.now(), r = p.scope(m); this.busy += Date.now() - t0; // scope work counts toward the load meter
@@ -41,3 +42,14 @@ class AtelierProcessor extends AudioWorkletProcessor {
   }
 }
 registerProcessor('atelier-processor', AtelierProcessor);
+// Speaker tune: records the microphone for a fixed number of frames and posts it in chunks (mono: the average of the input channels)
+class AtelierCapture extends AudioWorkletProcessor {
+  constructor() { super(); this.on = false; this.port.onmessage = e => { const m = e.data; if (m.t === 'start') { this.on = true; this.n = 0; this.max = m.frames; this.live = false; this.cur = new Float32Array(8192); this.ci = 0; } else if (m.t === 'until') this.max = m.frames; else if (m.t === 'stop') this.on = false; }; }
+  process(inputs) { const x = inputs[0]; if (!this.on || !x || !x[0]) return true; const a = x[0], b = x[1] || a;
+    if (!this.live && this.n >= 2048) { this.live = true; this.port.postMessage({ t: 'live', n: this.n }); } // the microphone is delivering: the page starts the sweep now
+    for (let i = 0; i < a.length; i++) { this.cur[this.ci++] = 0.5 * (a[i] + b[i]); this.n++;
+      if (this.ci === 8192) { this.port.postMessage({ t: 'chunk', d: this.cur }, [this.cur.buffer]); this.cur = new Float32Array(8192); this.ci = 0; }
+      if (this.n >= this.max) { this.port.postMessage({ t: 'chunk', d: this.cur.slice(0, this.ci) }); this.port.postMessage({ t: 'done' }); this.on = false; break; } }
+    return true; }
+}
+registerProcessor('atelier-capture', AtelierCapture);
